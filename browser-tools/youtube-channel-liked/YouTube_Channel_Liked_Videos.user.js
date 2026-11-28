@@ -266,8 +266,8 @@
                 try { writeCache(all); } catch (error) { cacheError = ` · Could not save the cache (${error.message}).`; }
             }
             run.status.textContent = found ? `${found} liked video${found === 1 ? '' : 's'}` : 'No liked videos found on this channel.';
-            if (unknown) run.status.textContent += ` · ${unknown} playlist entries had no channel ID or link.`;
-            run.status.textContent += cachedAt ? ` · Saved ${new Date(cachedAt).toLocaleString()}.` : cacheError;
+            if (unknown) run.status.textContent += ` · ${unknown} playlist entries had no channel ID or link`;
+            run.status.textContent += cachedAt ? ` · Saved ${new Date(cachedAt).toLocaleString()}` : cacheError;
             const refresh = element('button','ycl-retry','Refresh');
             refresh.onclick = () => { const {page, group, tab} = run; close(); open(page, group, tab, true); };
             run.status.append(' ', refresh);
