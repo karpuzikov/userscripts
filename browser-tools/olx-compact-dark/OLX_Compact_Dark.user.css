@@ -1,7 +1,7 @@
 /* ==UserStyle==
 @name           OLX - Compact Dark
 @namespace      github.com/karpuzikov/userscripts
-@version        1.6.2
+@version        1.7.0
 @description    Dark OLX (ua, pl, ro, bg, pt, kz, uz) in OLX's own colors, full-width layout, sidebar filters, multi-column results, compact ad page, no ad slots
 @author         karpuzikov
 @license        MIT
@@ -55,8 +55,21 @@
 html, body, #mainContent { background: #12151B !important; color-scheme: dark; }
 /* hardcoded light page wrappers -> transparent, hardcoded white panels -> surface */
 #mainContent > div > div, #mainContent > div > div > div, #mainContent > div > div > div > div:not([data-testid]) { background-color: transparent !important; }
-/* Home page, wide screens: OLX sets an inline `background: #F2F4F5 !important` on the centered column; a stylesheet cannot beat it, so paint the page color over it. */
-[data-testid="home-page"]::before { content: ""; position: absolute; inset: 0; z-index: -1; background: #12151B !important; }
+/* ===== Home page: full width, no gaps, search in the header, no business banner / footer ===== */
+/* OLX sets inline `background: #F2F4F5 !important` + `z-index: 21` on the centered column; a stylesheet cannot beat the inline background, so a page-colored layer covers it. z-index is reset so the fixed header search stays above the header. */
+[data-testid="home-page"] { z-index: auto !important; display: block !important; width: auto !important; max-width: none !important; margin: 0 !important; }
+[data-testid="home-page"]::before { content: ""; position: absolute; inset: 0; z-index: 0; background: #12151B !important; }
+[data-testid="home-page"] > * { position: relative; }
+[data-testid="home-page"] > div, [data-testid="home-page"] > div > div { max-width: none !important; background-color: transparent !important; }
+[data-testid="home-page"] > div:has([data-testid="search-form"]) { max-height: 0 !important; overflow: hidden !important; }
+[data-testid="home-page"] div:has(> [data-testid="home-categories-menu"]) { padding: 8px 0 !important; margin: 0 16px !important; }
+[data-testid="home-page"] div:has(> h2):not(:has(> [data-testid="home-categories-menu-row"])) { padding: 16px 0 !important; margin: 0 16px !important; }
+[data-testid="home-page"] h2 { margin: 0 0 16px !important; }
+[data-testid="home-categories-menu-row"] > a { margin-bottom: 8px !important; }
+[data-testid="home-categories-menu-row"] img { width: 56px !important; height: 56px !important; }
+[data-testid="home-categories-menu-row"] p { margin-top: 8px !important; font-size: 13px !important; }
+[data-testid="home-page"] div:has(> [data-testid="l-card"]) { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)) !important; gap: 8px !important; padding: 0 !important; }
+[data-testid="business-banner"], [data-testid="site-information"] { display: none !important; }
 :is([data-testid="aside"] > div, [data-testid="main"] > div:not([data-testid]), [data-testid="main"] > section) { background-color: #1E2026 !important; }
 [data-testid="main"] > section * { background-color: transparent !important; }
 :is([data-testid="notification-hub-dropdown"], [data-testid="qa-skeleton-item"]) { background: #1E2026 !important; }
