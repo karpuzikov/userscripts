@@ -1,7 +1,7 @@
 # OLX - Compact Dark - Continuity
 
 ## Product
-- Version: 1.7.0 - Under construction ⚠️ (user testing in Stylus on their own browser ongoing).
+- Version: 1.7.1 - Under construction ⚠️ (user testing in Stylus on their own browser ongoing).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Style: `browser-tools/olx-compact-dark/OLX_Compact_Dark.user.css` (Stylus UserCSS). Stylus updates via `@updateURL` (raw `main`); bump `@version` on every change.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -30,6 +30,8 @@
 
 - Home page v1.7.0: full width; search lives in the header (z-index of the home column reset so the fixed header search is not hidden); categories 56px icons, section gaps 16px, VIP grid `minmax(320px,1fr)`; business banner and site-info footer hidden. Page 3483px -> 2468px tall at 1833px wide. Checked live at 1833px by screenshot, not at other widths.
 - Home page (olx.ua/uk/) at wide widths (about 1400px and up): the centered column has inline `background: #F2F4F5 !important` set by OLX scripts; fixed with a `::before` page-colored layer (v1.6.2). Checked live at 2560px by screenshot; narrow widths were already dark.
+
+- My ads page (/myaccount/) v1.7.1: header block (title, balance, tabs) had a white background (white text on white); made transparent. Checked live at 1833px, logged in. Other account pages not checked.
 
 ## Known limits
 - Search bar `right: 782px` is fixed; a wider header (long account name, more items on other sites) can overlap.
