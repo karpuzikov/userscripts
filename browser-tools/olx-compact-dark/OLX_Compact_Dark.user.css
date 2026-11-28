@@ -1,0 +1,249 @@
+/* ==UserStyle==
+@name           OLX - Compact Dark
+@namespace      github.com/karpuzikov/userscripts
+@version        1.6.1
+@description    Dark OLX (ua, pl, ro, bg, pt, kz, uz) in OLX's own colors, full-width layout, sidebar filters, multi-column results, compact ad page, no ad slots
+@author         karpuzikov
+@license        MIT
+@homepageURL    https://github.com/karpuzikov/userscripts/tree/main/browser-tools/olx-compact-dark
+@supportURL     https://github.com/karpuzikov/userscripts/issues
+@updateURL      https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/olx-compact-dark/OLX_Compact_Dark.user.css
+==/UserStyle== */
+
+@-moz-document domain("olx.ua"), domain("olx.pl"), domain("olx.ro"), domain("olx.bg"), domain("olx.pt"), domain("olx.kz"), domain("olx.uz") {
+
+/* ===== Dark: remap OLX tokens to OLX's own dark primitives (no new colors) ===== */
+:root, #hydrate-root, #hydrate-root * {
+  --colorsBackgroundSecondary: #12151B !important;          /* DarkGray01 - page */
+  --colorsBackgroundPrimary: #1E2026 !important;            /* DarkGray03 - surfaces */
+  --colorsBackgroundElevated: #191C22 !important;           /* DarkGray02 */
+  --colorsBackgroundDisabled: #35373C !important;           /* DarkGray04 */
+  --colorsBackgroundActionSecondary: #DACCD20F !important;  /* DarkGray03A */
+  --colorsBackgroundAccentSubtle: #085C5D !important;       /* DarkTeal02 */
+  --colorsBackgroundPhoto: #1E2026CC !important;
+  --colorsBackgroundStatusSuccessSubtle: #085C5D !important;
+  --colorsBackgroundStatusWarningSubtle: #71674E !important;
+  --colorsBackgroundStatusErrorSubtle: #5D142C !important;
+  --colorsForegroundPrimary: #FFFFFF !important;            /* DarkGray07 */
+  --colorsForegroundSecondary: #C3C4C5 !important;          /* DarkGray06 */
+  --colorsForegroundDisabled: #888A8D !important;           /* DarkGray05 */
+  --colorsForegroundPlaceholder: #C3C4C5 !important;
+  --colorsForegroundActionPrimary: #FFFFFF !important;
+  --colorsForegroundOnLight: #FFFFFF !important;
+  --colorsForegroundOnPhoto: #FFFFFF !important;
+  --colorsForegroundOnAccentSubtle: #C8F8F6 !important;
+  --colorsForegroundStatusSuccess: #3CDED8 !important;
+  --colorsForegroundStatusWarning: #F0C22F !important;
+  --colorsForegroundStatusError: #D95B43 !important;
+  --colorsBorderStrong: #888A8D !important;
+  --colorsBorderMedium: #35373C !important;
+  --colorsBorderSubtle: #35373C !important;
+  --colorsBorderDisabled: #35373C !important;
+  --colorsBorderActionPrimary: #C3C4C5 !important;
+  --colorsBorderInverse: #35373C !important;
+  /* legacy primitives used by older components */
+  --primitivesColorsLightGray02Gray: #191C22 !important;
+  --primitivesColorsLightGray03Gray: #12151B !important;
+  --primitivesColorsLightGray03GrayA: #DACCD20F !important;
+  --primitivesColorsLightGray04Gray: #35373C !important;
+  --primitivesColorsLightGray04GrayA: #FBF8F726 !important;
+  --primitivesColorsLightGray05Gray: #888A8D !important;
+  --primitivesColorsLightGray06Gray: #C3C4C5 !important;
+  --primitivesColorsLightGray07Charcoal: #FFFFFF !important;
+  --primitivesColorsLightHuesGradient: #1E2026 !important;
+}
+html, body, #mainContent { background: #12151B !important; color-scheme: dark; }
+/* hardcoded light page wrappers -> transparent, hardcoded white panels -> surface */
+#mainContent > div > div, #mainContent > div > div > div, #mainContent > div > div > div > div:not([data-testid]) { background-color: transparent !important; }
+:is([data-testid="aside"] > div, [data-testid="main"] > div:not([data-testid]), [data-testid="main"] > section) { background-color: #1E2026 !important; }
+[data-testid="main"] > section * { background-color: transparent !important; }
+:is([data-testid="notification-hub-dropdown"], [data-testid="qa-skeleton-item"]) { background: #1E2026 !important; }
+:is([data-testid="breadcrumbs"] a, [data-testid="seller_card"] p, [data-testid="seller_card"] span, [data-testid="ad-footer-bar-section"] span) { color: #C3C4C5 !important; }
+
+/* related-ads carousels under the ad + footer */
+#mainContent > div > div:has([data-testid="main"]) > div:not(:has([data-testid="main"], [data-testid="search-form"])) :is(div, section):not([data-testid="l-card"] *) { background-color: transparent !important; }
+[data-testid="ad-card"] > div { background-color: #1E2026 !important; }
+
+/* ===== Noise ===== */
+[data-testid="qa-advert-slot"], [data-cy^="baxter-slot"], ins[id*="anchor"], #footerContent, section:has([data-cy="seo-similar-searches"]) { display: none !important; }
+
+/* ===== Header: search moves into the top bar ===== */
+[data-testid="app-header"] { top: 0 !important; } /* OLX slides the header away on scroll; the search lives in it now */
+[data-testid="app-header"] > div { max-width: none !important; height: 48px !important; padding: 0 16px !important; }
+[data-testid="app-header"] [data-testid="post-new-ad-button"] { height: 36px !important; min-height: 36px !important; }
+#mainContent { padding-top: 48px !important; }
+:is(form > [data-testid="searchbar-container"], [data-testid="search-form"]) { position: fixed !important; top: 6px !important; left: 100px !important; right: 782px !important; width: auto !important; z-index: 1031 !important; height: 36px !important; margin: 0 !important; }
+#mainContent > div > div:has([data-testid="main"]) > div:has([data-testid="search-form"]) { height: 0 !important; min-height: 0 !important; margin: 0 !important; }
+form:is([data-testid="listing-filters-form"], :has(> [data-testid="search-form"])) :is([data-testid="searchbar-container"], [data-testid="search-form"]) :is([role="presentation"], [role="group"]:has(> [role="presentation"]), div:has(> [role="group"] > [role="presentation"]), [data-testid="search-autosuggession"], [data-testid="location-autocomplete"], div:has(> [data-testid="search-autosuggession"]), div:has(> [data-testid="location-autocomplete"]), div:has(> [data-testid="search-submit"]), [data-testid="search-submit"]) { height: 36px !important; min-height: 36px !important; }
+
+/* ===== Listing page ===== */
+#mainContent > div > div:has(> form[data-testid="listing-filters-form"]) { max-width: none !important; width: auto !important; z-index: auto !important; margin: 0 !important; padding: 8px 16px !important; }
+/* flatten OLX wrappers so toolbar pieces from different blocks share one grid row */
+form[data-testid="listing-filters-form"] > :nth-child(2),
+#listing-filters,
+#listing-filters > div:has([data-testid="top-listing-filters"]),
+#listing-filters > div:has([data-testid="top-listing-filters"]) > div,
+#listing-filters > div:has([data-testid="view-type-container"]),
+#listing-filters [data-testid="filters-container"] { display: contents !important; }
+#listing-filters > h3, #listing-filters > div:has(h1[data-testid="heading"]), #listing-filters [data-testid="filters-container"] > nav, #listing-filters > div:empty { display: none !important; }
+/* grid: row 1 = toolbar, row 2 = sticky filters | results */
+form[data-testid="listing-filters-form"] { display: grid !important; grid-template-columns: 420px max-content minmax(0, 1fr) max-content max-content; grid-template-rows: auto auto 1fr; column-gap: 16px; row-gap: 8px; align-items: center; }
+form[data-testid="listing-filters-form"] > :nth-child(2) > div:first-child { grid-row: 1; grid-column: 1 / 3; display: flex !important; flex-wrap: nowrap !important; gap: 28px; }
+form[data-testid="listing-filters-form"] > :nth-child(2) > div:first-child > div { margin: 0 !important; }
+form[data-testid="listing-filters-form"] > :nth-child(2) label { line-height: 1.2; white-space: nowrap; font-size: 13px !important; margin-left: 6px !important; }
+/* 3: checkbox box border was hardcoded charcoal (invisible on dark) */
+form[data-testid="listing-filters-form"] [data-testid="checkbox-field"] + div { border-color: #888A8D !important; }
+/* "save search": outlined text button without the heart (heart = "favourite ad" everywhere else) */
+form[data-testid="listing-filters-form"] [data-testid="fav-search-btn"] { grid-row: 1; grid-column: 3; justify-self: start; width: auto !important; min-width: 0 !important; height: 30px !important; min-height: 30px !important; padding: 0 8px !important; border: 1px solid #35373C !important; border-radius: 4px !important; background: transparent !important; font-size: 13px !important; white-space: nowrap; }
+form[data-testid="listing-filters-form"] [data-testid="fav-search-btn"] ._2Wenr { display: none !important; }
+/* only olx.ua's Ukrainian label ("Додати в обране") is misleading; other sites already say "follow search" */
+html[lang="uk"] form[data-testid="listing-filters-form"] [data-testid="fav-search-btn"] { font-size: 0 !important; }
+html[lang="uk"] form[data-testid="listing-filters-form"] [data-testid="fav-search-btn"] > span::after { content: "Зберегти пошук"; font-size: 13px; }
+form[data-testid="listing-filters-form"] > :nth-child(4) { grid-row: 1; grid-column: 3; justify-self: center; width: auto !important; margin: 0 !important; padding: 0 !important; }
+form[data-testid="listing-filters-form"] > :nth-child(4) > div { margin: 0 !important; padding: 0 !important; }
+form[data-testid="listing-filters-form"] > :nth-child(4) { min-width: 0; max-width: calc(100% - 300px); } /* centered; keeps clear of the heart on both sides */
+form[data-testid="listing-filters-form"] [data-testid="listing-count-msg"] { font-size: 13px !important; margin: 0 !important; padding: 0 !important; display: block !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#listing-filters div:has(> [data-testid="top-listing-filters"]) { display: contents !important; }
+#listing-filters [data-testid="top-listing-filters"] { grid-row: 1; grid-column: 4; }
+#listing-filters [data-testid="filter-clear-all"] { grid-row: 2; grid-column: 1; justify-self: stretch; }
+#listing-filters div:has(> [data-testid="view-type-container"]) { grid-row: 1; grid-column: 5; display: flex !important; flex-wrap: nowrap !important; align-items: center; gap: 8px; margin: 0 !important; padding: 0 !important; }
+#listing-filters > div:has([data-testid="category-filter"]) { grid-row: 3; grid-column: 1; align-self: start; position: sticky; top: 56px; max-height: calc(100vh - 64px); overflow: hidden auto; scrollbar-width: thin; }
+form[data-testid="listing-filters-form"] > :nth-child(5) { grid-row: 2 / span 2; grid-column: 2 / -1; align-self: start; }
+
+/* toolbar controls: small */
+#listing-filters [data-testid="top-listing-filters"] * { font-size: 13px !important; min-height: 0 !important; padding-top: 0 !important; padding-bottom: 0 !important; scrollbar-width: none; }
+#listing-filters [data-testid="top-listing-filters"] button { height: 30px !important; padding: 0 8px !important; }
+#listing-filters [data-testid="view-type-container"] { height: 30px !important; }
+#listing-filters div:has(> [data-testid="currency-item-selected"]) { height: 30px !important; gap: 6px; }
+#listing-filters [data-testid="top-listing-filters"] { overflow: visible !important; margin: 0 !important; }
+#listing-filters [data-testid="filter-clear-all"] { font-size: 13px !important; height: 30px !important; min-height: 30px !important; padding: 0 8px !important; margin: 0 !important; white-space: nowrap; border: 1px solid var(--colorsBorderStrong) !important; border-radius: 4px !important; background: transparent !important; text-decoration: none !important; box-shadow: none !important; }
+#listing-filters [data-testid="filter-clear-all"] * { text-decoration: none !important; }
+#listing-filters div:has(> [data-testid="view-type-container"]) * { font-size: 13px !important; }
+#listing-filters div:has(> [data-testid="view-type-container"]) > div { margin: 0 !important; padding: 0 !important; }
+#listing-filters div:has(> [data-testid="view-type-container"]) :is(button, [role="button"], [role="group"], [role="presentation"]):not([data-testid="view-type-container"] *) { height: 30px !important; min-height: 30px !important; }
+
+/* filters: 2 small columns, price row full width */
+#listing-filters div:has(> div > [data-testid="category-filter"]) { grid-template-columns: 1fr 1fr !important; grid-auto-flow: row dense !important; gap: 4px 8px !important; }
+#listing-filters div:has(> div > [data-testid="category-filter"]) > div { grid-column: auto !important; margin: 0 !important; min-width: 0; }
+#listing-filters div:has(> div > [data-testid="category-filter"]) > div:has(> [data-testid="range-filter"]) { grid-column: 1 / -1 !important; }
+#listing-filters :is([data-testid="category-filter"], [data-testid="category-filter-level-3"], [data-testid="multi-select-filter"], [data-testid="range-filter"]) > span,
+#listing-filters :is([data-testid="multi-select-filter"], [data-testid="range-filter"], [data-testid="category-filter-level-3"]) label { font-size: 12px !important; margin-bottom: 2px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#listing-filters :is([data-testid="category-filter"], [data-testid="category-filter-level-3"], [data-testid="multi-select-filter"], [data-testid="range-filter"]) :is(input, button, span) { font-size: 13px !important; }
+#listing-filters :is([role="presentation"], [role="group"]:has(> [role="presentation"]), div:has(> [role="group"] > [role="presentation"]), [data-testid="multi-select"] > button, [data-testid="category-dropdown"], div:has(> [data-testid="category-dropdown"]), [data-testid$="-flyout-toggle"]) { height: 30px !important; min-height: 30px !important; }
+#listing-filters .react-aria-ComboBox { height: auto !important; min-height: 0 !important; }
+#listing-filters [data-testid="range-filter"] > div { height: auto !important; padding: 0 !important; gap: 8px; }
+form[data-testid="listing-filters-form"] [data-testid="clear-btn"] { height: 24px !important; width: 24px !important; }
+/* 5: inner inset = vertical gap (search 36px tall, 20px icon -> 8px; filters 30px tall -> 7px) */
+:is([data-testid="searchbar-container"], [data-testid="search-form"]) [role="presentation"] { padding-left: 5px !important; padding-right: 5px !important; }
+#listing-filters :is([role="presentation"], [data-testid="multi-select"] > button, [data-testid="category-dropdown"]) { padding-left: 7px !important; padding-right: 7px !important; }
+
+/* cards */
+[data-testid="listing-grid"] { grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)) !important; gap: 8px !important; }
+[data-testid="listing-grid"] > div:not([data-testid="l-card"]) { display: none !important; }
+[data-testid="l-card"] { margin: 0 !important; }
+[data-testid="l-card"] div[type="list"]:has(> a img) > a,
+[data-testid="l-card"] div[type="list"]:has(> a img) > a > div,
+[data-testid="l-card"] div[type="list"]:has(> a img) > a > div > div,
+[data-testid="l-card"] div[type="list"]:has(> a img) img { width: 100% !important; height: 100% !important; object-fit: cover; }
+[data-testid="l-card"] [data-testid="ad-card-title"] { flex-direction: column !important; align-items: flex-start !important; gap: 2px; }
+[data-testid="l-card"] [data-testid="ad-card-title"] > a { max-width: 100%; padding-right: 0 !important; }
+[data-testid="l-card"] h4 { font-size: 15px !important; line-height: 1.25 !important; margin: 0 !important; display: -webkit-box !important; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+[data-testid="l-card"] [data-testid="listing-seller-info-wrapper"] { display: none !important; }
+[data-testid="l-card"] [data-testid="ad-price"] { font-size: 15px !important; margin: 0 !important; }
+[data-testid="l-card"] [data-testid="ad-card-title"] + * { margin-top: 4px !important; }
+[data-testid="l-card"] div:has(> [data-testid="location-date"]) { margin-top: 4px !important; }
+[data-testid="l-card"] [data-testid="location-date"] { font-size: 12px !important; margin: 0 !important; }
+[data-testid="l-card"] [data-testid="location-date"] ~ div { display: none !important; }
+
+/* below results */
+section:has(> [data-testid="pagination-wrapper"]) { margin: 0 !important; padding: 0 !important; }
+/* nothing below the page selector: drop the ad box and spacing after the grid */
+.listing-grid-container { margin-bottom: 0 !important; }
+.listing-grid-container > div:has([data-testid="qa-advert-slot"]):not(:has([data-testid="l-card"], [data-testid="listing-grid"])) { display: none !important; }
+#mainContent { min-height: 0 !important; }
+[data-testid="pagination-wrapper"] { margin: 8px 0 !important; }
+
+/* ===== Ad page: full width, gallery | details | seller ===== */
+#mainContent > div > div:has([data-testid="main"]) { max-width: none !important; width: auto !important; margin: 0 !important; padding: 0 16px 8px !important; }
+#mainContent > div > div:has([data-testid="main"]) > div:has([data-testid="breadcrumbs"]) { height: auto !important; min-height: 0 !important; padding: 6px 0 !important; }
+div:has(> [data-testid="main"]) { grid-template-columns: minmax(0, 1fr) 360px !important; gap: 12px !important; padding: 0 !important; }
+[data-testid="main"] { grid-column: 1 !important; display: grid !important; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; align-items: start; margin: 0 !important; padding: 0 !important; }
+[data-testid="aside"] { grid-column: 2 !important; margin: 0 !important; padding: 0 !important; }
+[data-testid="aside"] > div { margin: 0 0 8px !important; padding: 12px !important; }
+[data-testid="main"] > [data-testid="image-galery-container"] { position: sticky; top: 56px; height: calc(100vh - 72px) !important; max-height: 760px; margin: 0 !important; padding: 0 !important; }
+[data-testid="image-galery-container"] :is(.swiper, .swiper-wrapper, .swiper-slide, .swiper-zoom-container) { height: 100% !important; }
+[data-testid="main"] > div:not([data-testid]) { margin: 0 !important; padding: 12px !important; }
+[data-testid="main"] > section { display: none !important; } /* duplicate "contact seller" block; the button is in the aside */
+[data-testid="ad-parameters-container"] { display: flex !important; flex-wrap: wrap; gap: 4px 6px !important; margin: 0 0 8px !important; padding: 0 !important; }
+[data-testid="ad-parameters-container"] > * { margin: 0 !important; }
+[data-testid="ad_description"] { margin: 0 !important; padding: 0 !important; }
+[data-testid="ad_description"] > div:last-child { font-size: 15px !important; line-height: 1.45 !important; color: var(--colorsForegroundPrimary) !important; }
+div:has(> [data-testid="to-back"]) { padding: 6px 0 !important; height: auto !important; }
+[data-testid="to-back"] { height: 24px !important; margin-right: 12px !important; }
+
+
+/* ===== Guideline (applies to everything above) =====
+   4px grid | control height: 36 header, 30 elsewhere, checkbox 16
+   text: 15 title/price, 13 controls/body, 12 labels/meta
+   gaps: 4 label->control, 8 between controls/cards, 16 between groups
+   radius 4 | 1px #35373C on fields + text buttons, no border on icon buttons | icons 16 inside controls */
+
+/* search group: one outline around query | location | button */
+:is(form > [data-testid="searchbar-container"], [data-testid="search-form"]) { border: 1px solid #35373C !important; border-radius: 4px !important; overflow: hidden; background: #1E2026 !important; }
+:is([data-testid="searchbar-container"], [data-testid="search-form"]) :is([role="presentation"], [role="group"]:has(> [role="presentation"]), div:has(> [role="group"] > [role="presentation"]), [data-testid="search-autosuggession"], [data-testid="location-autocomplete"], div:has(> [data-testid="search-autosuggession"]), div:has(> [data-testid="location-autocomplete"]), div:has(> [data-testid="search-submit"]), [data-testid="search-submit"]) { height: 34px !important; min-height: 34px !important; border: 0 !important; border-radius: 0 !important; }
+:is([data-testid="searchbar-container"], [data-testid="search-form"]) div:has(> [data-testid="location-autocomplete"]),
+:is([data-testid="searchbar-container"], [data-testid="search-form"]) [data-testid="search-submit"] { border-left: 1px solid #35373C !important; }
+:is([data-testid="searchbar-container"], [data-testid="search-form"]) [role="presentation"] { padding: 0 7px !important; }
+
+/* checkboxes 16px */
+form[data-testid="listing-filters-form"] .n-checkbox-input-wrapper,
+form[data-testid="listing-filters-form"] [data-testid="checkbox-field"],
+form[data-testid="listing-filters-form"] [data-testid="checkbox-field"] + div { width: 16px !important; height: 16px !important; min-width: 16px !important; border-width: 1px !important; }
+form[data-testid="listing-filters-form"] [data-testid="checkbox-field"] + div svg { width: 12px !important; height: 12px !important; }
+
+/* sidebar rhythm */
+#listing-filters div:has(> div > [data-testid="category-filter"]) { gap: 8px !important; }
+#listing-filters :is([data-testid="category-filter"], [data-testid="category-filter-level-3"], [data-testid="multi-select-filter"], [data-testid="range-filter"]) > span,
+#listing-filters :is([data-testid="multi-select-filter"], [data-testid="range-filter"], [data-testid="category-filter-level-3"]) label { margin-bottom: 4px !important; }
+:is(#listing-filters, [data-testid="sorting-dropdown"]) :is([role="presentation"], button) svg { width: 16px !important; height: 16px !important; }
+#listing-filters [data-testid="view-type-container"] > div { gap: 8px !important; }
+#listing-filters [data-testid="view-type-container"] svg { width: 20px !important; height: 20px !important; }
+#listing-filters div:has(> [data-testid="currency-item-selected"]) { gap: 8px !important; }
+
+/* cards: image fills card height, title uses full width, price always left */
+[data-testid="l-card"] > div { padding: 8px !important; border-radius: 4px !important; }
+[data-testid="l-card"] div[type="list"]:has(> div[type="list"] > a img) { align-items: stretch !important; }
+[data-testid="l-card"] div[type="list"]:has(> a img) { flex: 0 0 150px !important; width: 150px !important; height: auto !important; min-height: 112px !important; align-self: stretch !important; }
+[data-testid="l-card"] div[type="list"]:not(:has(img)) { padding-left: 8px !important; }
+[data-testid="l-card"] [data-testid="ad-card-title"] > a, [data-testid="l-card"] h4 { width: 100% !important; max-width: none !important; }
+[data-testid="l-card"] [data-testid="ad-price"] { display: block !important; width: auto !important; text-align: left !important; padding: 0 !important; }
+[data-testid="l-card"] [data-testid="ad-price"] > span { display: inline !important; text-align: left !important; margin-left: 8px !important; font-size: 12px !important; font-weight: 400 !important; }
+[data-testid="l-card"] [data-testid="ad-card-title"] + * { margin-top: 8px !important; }
+
+
+/* audit fixes */
+form[data-testid="listing-filters-form"] [data-testid="listing-count-msg"] { font-weight: 400 !important; }
+#listing-filters [data-testid="filter-clear-all"] { justify-self: start !important; }
+form[data-testid="listing-filters-form"] label.text-foreground-disabled { color: #C3C4C5 !important; }
+#listing-filters [data-testid="sorting-dropdown"] { width: auto !important; }
+#listing-filters [data-testid="sorting-dropdown"] [data-nx-name="NexusDropdownField"] { display: flex !important; align-items: center; gap: 8px; }
+#listing-filters [data-testid="sorting-dropdown"] [data-nx-name="NexusDropdownField"] > span:first-child { margin: 0 !important; white-space: nowrap; }
+#listing-filters [data-testid="sorting-dropdown"] [data-nx-name="NexusDropdownField"] > button { width: auto !important; gap: 8px; }
+[data-testid="l-card"] div:has(> [data-testid="location-date"]) { padding-right: 32px !important; } /* clear the heart */
+[data-testid="app-header"] :is(a, button, p, span) { font-size: 14px !important; }
+:is([data-testid="searchbar-container"], [data-testid="search-form"]) input { font-size: 14px !important; }
+[data-testid="breadcrumbs"] a { font-size: 12px !important; text-decoration: none !important; }
+[data-testid="ad-promotion-actions"], [data-testid="prices-wrapper"] [data-testid="ad-content-translation"] { display: none !important; }
+/* related-ads carousels: keep the photo visible, readable location */
+[data-testid="ad-card"] :is(p, span) { color: #C3C4C5 !important; }
+[data-testid="ad-card"] :is(h4, h6, [data-testid="ad-price"]) { color: #FFFFFF !important; }
+/* gallery sized to a 4:3 photo instead of a full-height box */
+[data-testid="main"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important; }
+[data-testid="main"] > [data-testid="image-galery-container"] { height: auto !important; aspect-ratio: 4 / 3; max-height: calc(100vh - 72px) !important; }
+
+#mainContent > div > div:has([data-testid="main"]) > div:has([data-testid="breadcrumbs"]) { padding: 8px 0 !important; }
+div:has(> [data-testid="to-back"]) { padding: 0 !important; }
+[data-testid="to-back"] { min-height: 24px !important; }
+#mainContent > div > div:has([data-testid="main"]) > div:not(:has([data-testid="main"])) > div:last-child:not(:has([data-testid="ad-card"], [data-testid="loading-skeleton"])) { padding: 0 !important; } /* empty 80px band at page end */
+
+}
