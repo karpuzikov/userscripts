@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube - Channel Liked Videos
 // @namespace    youtube-channel-liked
-// @version      1.0.2
+// @version      1.1.0
 // @description  Adds a Liked tab to YouTube channels and shows your liked videos from that channel.
 // @match        https://www.youtube.com/*
 // @run-at       document-idle
@@ -217,39 +217,65 @@
         if (v.info) card.append(element('div','ycl-info',v.info));
         run.grid.append(card);
     }
+    const CACHE_KEY = 'ycl-liked-cache', CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+    function readCache() {
+        try {
+            const cache = JSON.parse(localStorage.getItem(`${CACHE_KEY}:${account()}`));
+            if (!cache || !Array.isArray(cache.videos) || Date.now() - cache.time > CACHE_MAX_AGE_MS) return null;
+            return {time: cache.time, videos: cache.videos.map(v => ({...v, author: {ids: new Set(v.author.ids), paths: new Set(v.author.paths)}}))};
+        } catch { return null; }
+    }
+    function writeCache(videos) {
+        const plain = videos.map(v => ({...v, author: {ids: [...v.author.ids], paths: [...v.author.paths]}}));
+        localStorage.setItem(`${CACHE_KEY}:${account()}`, JSON.stringify({time: Date.now(), videos: plain}));
+    }
     async function load(run) {
-        let scanned = 0, found = 0, unknown = 0;
+        let scanned = 0, found = 0, unknown = 0, cachedAt = 0, cacheError = '';
+        const consider = (v, target) => {
+            scanned++;
+            if (matches(v.author, target)) { found++; addCard(run, v); }
+            else if (!v.author.ids.size && !v.author.paths.size) unknown++;
+        };
         try {
             if (config('LOGGED_IN') === false) throw new Error('Sign in to YouTube first.');
             const target = await resolveChannel(run);
-            let data = await getPage('/playlist?list=LL', run), initial = true;
-            const seen = new Set(), tokens = new Set();
-            for (;;) {
-                check(run);
-                const items = pageItems(data, initial);
-                for (const item of items) {
-                    const v = parseItem(item);
-                    if (!v || seen.has(v.id)) continue;
-                    seen.add(v.id); scanned++;
-                    if (matches(v.author, target)) { found++; addCard(run, v); }
-                    else if (!v.author.ids.size && !v.author.paths.size) unknown++;
+            const cache = run.refresh ? null : readCache();
+            if (cache) {
+                cachedAt = cache.time;
+                for (const v of cache.videos) consider(v, target);
+            } else {
+                let data = await getPage('/playlist?list=LL', run), initial = true;
+                const seen = new Set(), tokens = new Set(), all = [];
+                for (;;) {
+                    check(run);
+                    const items = pageItems(data, initial);
+                    for (const item of items) {
+                        const v = parseItem(item);
+                        if (!v || seen.has(v.id)) continue;
+                        seen.add(v.id); all.push(v); consider(v, target);
+                    }
+                    const token = continuationToken(items);
+                    run.status.textContent = `${found} liked · Checking ${scanned.toLocaleString()} videos…`;
+                    if (!token) break;
+                    if (tokens.has(token)) throw new Error('YouTube repeated a playlist page.');
+                    tokens.add(token);
+                    await sleep(120);
+                    data = await browse(token, run); initial = false;
                 }
-                const token = continuationToken(items);
-                run.status.textContent = `${found} liked · Checking ${scanned.toLocaleString()} videos…`;
-                if (!token) break;
-                if (tokens.has(token)) throw new Error('YouTube repeated a playlist page.');
-                tokens.add(token);
-                await sleep(120);
-                data = await browse(token, run); initial = false;
+                check(run);
+                try { writeCache(all); } catch (error) { cacheError = ` · Could not save the cache (${error.message}).`; }
             }
-            check(run);
             run.status.textContent = found ? `${found} liked video${found === 1 ? '' : 's'}` : 'No liked videos found on this channel.';
             if (unknown) run.status.textContent += ` · ${unknown} playlist entries had no channel ID or link.`;
+            run.status.textContent += cachedAt ? ` · Saved ${new Date(cachedAt).toLocaleString()}.` : cacheError;
+            const refresh = element('button','ycl-retry','Refresh');
+            refresh.onclick = () => { const {page, group, tab} = run; close(); open(page, group, tab, true); };
+            run.status.append(' ', refresh);
         } catch (error) {
             if (error.name === 'AbortError' || active !== run) return;
             run.status.textContent = `${found ? `${found} found · ` : ''}${error.message} Results may be incomplete.`;
             const retry = element('button','ycl-retry','Retry');
-            retry.onclick = () => { const {page, group, tab} = run; close(); open(page, group, tab); };
+            retry.onclick = () => { const {page, group, tab} = run; close(); open(page, group, tab, true); };
             run.status.append(' ', retry);
         }
     }
@@ -262,7 +288,7 @@
         run.tab.setAttribute('aria-selected','false');
         run.panel.remove();
     }
-    function open(page, group, tab) {
+    function open(page, group, tab, refresh = false) {
         if (active) return;
         const path = channelPath(location.pathname);
         const content = page.querySelector('ytd-two-column-browse-results-renderer > #primary');
@@ -272,7 +298,7 @@
         const grid = element('div','ycl-grid'); panel.append(status,grid);
         content.before(panel); content.classList.add('ycl-hidden'); group.classList.add(ACTIVE);
         tab.setAttribute('aria-selected','true');
-        active = {page, group, tab, panel, content, status, grid, path, account:account(), controller:new AbortController()};
+        active = {page, group, tab, panel, content, status, grid, path, account:account(), controller:new AbortController(), refresh};
         void load(active);
     }
     function sync() {
