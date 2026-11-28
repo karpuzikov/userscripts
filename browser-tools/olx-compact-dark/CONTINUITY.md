@@ -1,7 +1,7 @@
 # OLX - Compact Dark - Continuity
 
 ## Product
-- Version: 1.6.1 - Under construction ⚠️ (user testing in Stylus on their own browser ongoing).
+- Version: 1.6.2 - Under construction ⚠️ (user testing in Stylus on their own browser ongoing).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Style: `browser-tools/olx-compact-dark/OLX_Compact_Dark.user.css` (Stylus UserCSS). Stylus updates via `@updateURL` (raw `main`); bump `@version` on every change.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -27,6 +27,8 @@
 - Live, Claude built-in browser (Chromium), CSS injected by page eval (not Stylus): olx.ua search at 1600/1833/1848/1920/2560/3840 px, olx.ua ad page at 1600/1920/2560 px, olx.pl search at 1920 px. Checked by element geometry (no overlaps, toolbar fits, card heights uniform, gallery photo fills box, breadcrumb gap 8px) and screenshots.
 - User reviewed in their Chrome on 1833px and 4K (42" monitor) screenshots; their feedback drove v1.1-1.6.
 - NOT RUN: Stylus install/update flow from `@updateURL`; logged-in header widths; olx.ro/.bg/.pt/.kz/.uz pages; olx.pl ad page; categories other than phones; narrow windows (<1400px); OLX grid view; opened dropdowns/menus; keyboard focus.
+
+- Home page (olx.ua/uk/) at wide widths (about 1400px and up): the centered column has inline `background: #F2F4F5 !important` set by OLX scripts; fixed with a `::before` page-colored layer (v1.6.2). Checked live at 2560px by screenshot; narrow widths were already dark.
 
 ## Known limits
 - Search bar `right: 782px` is fixed; a wider header (long account name, more items on other sites) can overlap.

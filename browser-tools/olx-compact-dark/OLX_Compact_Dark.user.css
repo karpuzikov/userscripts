@@ -1,7 +1,7 @@
 /* ==UserStyle==
 @name           OLX - Compact Dark
 @namespace      github.com/karpuzikov/userscripts
-@version        1.6.1
+@version        1.6.2
 @description    Dark OLX (ua, pl, ro, bg, pt, kz, uz) in OLX's own colors, full-width layout, sidebar filters, multi-column results, compact ad page, no ad slots
 @author         karpuzikov
 @license        MIT
@@ -55,6 +55,8 @@
 html, body, #mainContent { background: #12151B !important; color-scheme: dark; }
 /* hardcoded light page wrappers -> transparent, hardcoded white panels -> surface */
 #mainContent > div > div, #mainContent > div > div > div, #mainContent > div > div > div > div:not([data-testid]) { background-color: transparent !important; }
+/* Home page, wide screens: OLX sets an inline `background: #F2F4F5 !important` on the centered column; a stylesheet cannot beat it, so paint the page color over it. */
+[data-testid="home-page"]::before { content: ""; position: absolute; inset: 0; z-index: -1; background: #12151B !important; }
 :is([data-testid="aside"] > div, [data-testid="main"] > div:not([data-testid]), [data-testid="main"] > section) { background-color: #1E2026 !important; }
 [data-testid="main"] > section * { background-color: transparent !important; }
 :is([data-testid="notification-hub-dropdown"], [data-testid="qa-skeleton-item"]) { background: #1E2026 !important; }
