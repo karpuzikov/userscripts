@@ -1,7 +1,7 @@
 /* ==UserStyle==
 @name           OLX - Compact Dark
 @namespace      github.com/karpuzikov/userscripts
-@version        1.7.1
+@version        1.8.0
 @description    Dark OLX (ua, pl, ro, bg, pt, kz, uz) in OLX's own colors, full-width layout, sidebar filters, multi-column results, compact ad page, no ad slots
 @author         karpuzikov
 @license        MIT
@@ -185,11 +185,11 @@ section:has(> [data-testid="pagination-wrapper"]) { margin: 0 !important; paddin
 #mainContent > div > div:has([data-testid="main"]) { max-width: none !important; width: auto !important; margin: 0 !important; padding: 0 16px 8px !important; }
 #mainContent > div > div:has([data-testid="main"]) > div:has([data-testid="breadcrumbs"]) { height: auto !important; min-height: 0 !important; padding: 6px 0 !important; }
 div:has(> [data-testid="main"]) { grid-template-columns: minmax(0, 1fr) 360px !important; gap: 12px !important; padding: 0 !important; }
-[data-testid="main"] { grid-column: 1 !important; display: grid !important; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; align-items: start; margin: 0 !important; padding: 0 !important; }
+[data-testid="main"] { grid-column: 1 !important; display: grid !important; grid-template-columns: minmax(0, 1fr) !important; align-content: start !important; align-self: start !important; gap: 12px; align-items: start; margin: 0 !important; padding: 0 !important; }
 [data-testid="aside"] { grid-column: 2 !important; margin: 0 !important; padding: 0 !important; }
 [data-testid="aside"] > div { margin: 0 0 8px !important; padding: 12px !important; }
-[data-testid="main"] > [data-testid="image-galery-container"] { position: sticky; top: 56px; height: calc(100vh - 72px) !important; max-height: 760px; margin: 0 !important; padding: 0 !important; }
-[data-testid="image-galery-container"] :is(.swiper, .swiper-wrapper, .swiper-slide, .swiper-zoom-container) { height: 100% !important; }
+[data-testid="main"] > [data-testid="image-galery-container"] { margin: 0 !important; padding: 0 !important; }
+[data-testid="image-galery-container"] :is(.swiper, .swiper-wrapper, .swiper-slide, .swiper-zoom-container) { height: auto !important; }
 [data-testid="main"] > div:not([data-testid]) { margin: 0 !important; padding: 12px !important; }
 [data-testid="main"] > section { display: none !important; } /* duplicate "contact seller" block; the button is in the aside */
 [data-testid="ad-parameters-container"] { display: flex !important; flex-wrap: wrap; gap: 4px 6px !important; margin: 0 0 8px !important; padding: 0 !important; }
@@ -256,8 +256,21 @@ form[data-testid="listing-filters-form"] label.text-foreground-disabled { color:
 [data-testid="ad-card"] :is(p, span) { color: #C3C4C5 !important; }
 [data-testid="ad-card"] :is(h4, h6, [data-testid="ad-price"]) { color: #FFFFFF !important; }
 /* gallery sized to a 4:3 photo instead of a full-height box */
-[data-testid="main"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important; }
-[data-testid="main"] > [data-testid="image-galery-container"] { height: auto !important; aspect-ratio: 4 / 3; max-height: calc(100vh - 72px) !important; }
+/* ad page: photo above description (side by side left the description column mostly empty and the photo tiny on narrow windows) */
+[data-testid="image-galery-container"] img { width: 100% !important; height: auto !important; max-height: calc(100vh - 72px) !important; object-fit: contain; } /* box takes the photo's own shape */
+[data-testid="ad-action-buttons"] a:has(> img[src*="dostavka"]) { display: none !important; } /* "Купуй безпечно з OLX Доставка" banner */
+
+/* narrow windows: header icons without text labels, so the search field keeps its width */
+@media (max-width: 1599px) {
+  [data-testid="app-header"] [data-testid="header-chat-button"] .n-button-text-wrapper, [data-testid="app-header"] [data-testid="myolx-link"] p { display: none !important; }
+  :is(form > [data-testid="searchbar-container"], [data-testid="search-form"]) { right: 630px !important; }
+  /* toolbar in two rows: checkboxes | save search | count, then tabs | sort under it */
+  form[data-testid="listing-filters-form"] { grid-template-columns: 360px max-content minmax(0, 1fr) max-content max-content !important; }
+  form[data-testid="listing-filters-form"] [data-testid="fav-search-btn"], form[data-testid="listing-filters-form"] > :nth-child(4) { grid-column: 3 / -1 !important; }
+  #listing-filters [data-testid="top-listing-filters"] { grid-row: 2 !important; grid-column: 2 / 4 !important; justify-self: start; }
+  #listing-filters div:has(> [data-testid="view-type-container"]) { grid-row: 2 !important; grid-column: 4 / -1 !important; justify-self: end; }
+  form[data-testid="listing-filters-form"] > :nth-child(5) { grid-row: 3 !important; }
+}
 
 #mainContent > div > div:has([data-testid="main"]) > div:has([data-testid="breadcrumbs"]) { padding: 8px 0 !important; }
 div:has(> [data-testid="to-back"]) { padding: 0 !important; }

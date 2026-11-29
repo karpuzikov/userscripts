@@ -1,7 +1,7 @@
 # OLX - Compact Dark - Continuity
 
 ## Product
-- Version: 1.7.1 - Under construction ⚠️ (user testing in Stylus on their own browser ongoing).
+- Version: 1.8.0 - Under construction ⚠️ (user testing in Stylus on their own browser ongoing).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Style: `browser-tools/olx-compact-dark/OLX_Compact_Dark.user.css` (Stylus UserCSS). Stylus updates via `@updateURL` (raw `main`); bump `@version` on every change.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -14,8 +14,10 @@
 - Header: kept fixed (`top: 0`; OLX slides it away on scroll). Search bar moved into the header (`position: fixed; left 100px; right 782px`). Lang switch visible, header text 14px.
 - Listing page: `#listing-filters` and wrappers use `display: contents`, so the form is one grid. Row 1 toolbar: checkboxes | "Зберегти пошук" (outlined text button, heart icon hidden; Ukrainian label replaced only for `html[lang=uk]`, other sites keep OLX wording) | centered count | tabs Всі/Бізнес/Приватні | sort (label kept, box fits text) + list/grid + currency. Row 2: "Скинути фільтри" (small, sidebar top). Row 3: sticky filters (420px, 2 columns, price range full width, `grid-auto-flow: dense`). Results span rows 2-3.
 - Cards: grid `minmax(400px, 1fr)`; photo 150px wide, fills card height; title full width, clamp 3 lines; price left under title with "Договірна" inline; seller badge hidden; meta 12px with 32px right padding for the heart.
-- Ad page: gallery 4:3 box (photo fills it) | params + description | 360px aside. Hidden: duplicate contact block, "Рекламувати/Підняти", second auto-translate notice. Related-ads carousels: surface background on card only (painting the inner `a > div` covered photos).
+- Ad page: one main column (gallery on top, box takes the photo's own shape, max viewport height; then params + description) | 360px aside. Side-by-side gallery|description was rejected: tiny photo on narrow windows and an empty description column. Hidden: "Купуй безпечно з OLX Доставка" banner (`a:has(> img[src*=dostavka])`). Hidden: duplicate contact block, "Рекламувати/Підняти", second auto-translate notice. Related-ads carousels: surface background on card only (painting the inner `a > div` covered photos).
 - Hidden noise: ad slots (`qa-advert-slot`, `baxter-slot*`), bottom anchor ad (`ins[id*=anchor]`), footer, SEO "similar searches" section, empty ad box after the grid.
+
+- Below 1600px: header chat/profile text labels hidden (icons stay), search `right: 630px`; listing toolbar in two rows (checkboxes | save search | count, then tabs | sort), sidebar 360px.
 
 ## Rejected approaches (do not repeat)
 - Root `html { zoom }` for 4K: OLX positions "ТОП" badges with JS; CSS zoom misplaced them and stretched the page (doubled page height). Use the browser's own per-site zoom instead.
@@ -23,7 +25,8 @@
 - Icon-only heart for save search: same icon as "favourite" in header and cards.
 - Lime accent colors.
 
-## Tests and acceptance (2026-11-28)
+## Tests and acceptance (2026-11-28, 1.8.0 on 2026-11-29)
+- 1.8.0 live at 1280px (built-in browser, CSS loaded from the repo file): ad page photo fills main column, banner hidden, search 100→635 px clear of header icons; listing toolbar two rows, no horizontal overflow.
 - Live, Claude built-in browser (Chromium), CSS injected by page eval (not Stylus): olx.ua search at 1600/1833/1848/1920/2560/3840 px, olx.ua ad page at 1600/1920/2560 px, olx.pl search at 1920 px. Checked by element geometry (no overlaps, toolbar fits, card heights uniform, gallery photo fills box, breadcrumb gap 8px) and screenshots.
 - User reviewed in their Chrome on 1833px and 4K (42" monitor) screenshots; their feedback drove v1.1-1.6.
 - NOT RUN: Stylus install/update flow from `@updateURL`; logged-in header widths; olx.ro/.bg/.pt/.kz/.uz pages; olx.pl ad page; categories other than phones; narrow windows (<1400px); OLX grid view; opened dropdowns/menus; keyboard focus.
@@ -35,7 +38,7 @@
 
 ## Known limits
 - Search bar `right: 782px` is fixed; a wider header (long account name, more items on other sites) can overlap.
-- Below ~1400px the toolbar row gets crowded (count ellipsizes first).
+- Below ~1240px the two-row toolbar overflows again (not tested).
 - "ОК, більше жодних сповіщень про це" popup is Chrome's own UI, not page DOM; can't be styled.
 
 ## Next
