@@ -117,3 +117,8 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 2026-11-29 - v1.0.71 setlist.fm live disambiguation
 - New module (end of file): on `www.setlist.fm/setlist/*` shows a button under the headline with `live, YYYY-MM-DD: Venue, City, Country` (MB Style/Recording#Live_recordings); click copies it. Date from `meta[name=description]`, venue from the `/venue/` link; England/Scotland/Wales/Northern Ireland -> UK. Fails fast (throws) if date/venue missing.
 - Automated: syntax PASS; Skepta Alexandra Palace -> `live, 2016-12-02: Alexandra Palace, London, UK`. **NOT RUN**: real Tampermonkey on live setlist.fm.
+
+## 2026-11-29 - v1.0.72 Busy MusicBrainz retry
+- User report: ISRC match gave zero matches for 37 ISRCs while MusicBrainz returned "busy" (503). User rule: when busy, retry at once until the request goes through.
+- Global 503 layer delay is now max(Retry-After, 1 s) (was 5 s floor). Recording matcher `searchByIsrc` and `verifyRecordingHasIsrc` now retry 12 s timeouts forever instead of marking the track Review.
+- Root cause of the user's zero matches NOT confirmed (no results text/release link yet). **NOT RUN**: live Tampermonkey test.

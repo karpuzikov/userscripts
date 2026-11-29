@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.71
+// @version      1.0.72
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -139,8 +139,9 @@
     }
 
     function __mbToolBox503Delay(retryAfterValue) {
+        // Retry busy MusicBrainz almost at once; 1 s is its documented request rate.
         return Math.max(
-            5000,
+            1000,
             __mbToolBoxRetryAfterMs(retryAfterValue)
         );
     }
@@ -7294,6 +7295,10 @@
                         headers: {Accept: 'application/json'},
                         signal: controller.signal,
                     });
+                } catch (error) {
+                    // A slow busy server is not a missing ISRC: retry until it answers.
+                    if (error?.name === 'AbortError') { attempt--; continue; }
+                    throw error;
                 } finally {
                     clearTimeout(timeout);
                 }
@@ -7354,12 +7359,7 @@
                             },
                         );
                     } catch (error) {
-                        if (error?.name === 'AbortError') {
-                            if (attempt === 2) {
-                                throw new Error('Recording ISRC verification timed out');
-                            }
-                            continue;
-                        }
+                        if (error?.name === 'AbortError') { attempt--; continue; }
                         throw error;
                     } finally {
                         clearTimeout(timeout);
