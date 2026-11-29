@@ -98,6 +98,7 @@ Picard can then check for and install future updates from its Plugins interface.
 | Project | Description | Version | Download |
 | --- | --- | ---: | --- |
 | **Priorities** | Exhaustive pairwise preference sorter that compares every item against every other item and exports an AI-readable hierarchy. | 0.1.0 - Under construction ⚠️ | [![Download](https://img.shields.io/badge/Download-.pyw-2ea44f?style=for-the-badge)](https://raw.githubusercontent.com/karpuzikov/userscripts/main/windows-tools/priorities/Priorities%20v0.01.00.pyw) |
+| **Drive Mover** | Empties drives by moving whole folders to other drives: copies with Robocopy, verifies, then deletes the source; same-named folders merge without overwriting files. Needs Python 3.12+. | 0.1.0 - Under construction ⚠️ | [![Download](https://img.shields.io/badge/Download-.pyw-2ea44f?style=for-the-badge)](https://raw.githubusercontent.com/karpuzikov/userscripts/main/windows-tools/drive-mover/DriveMover%20v0.01.00.pyw) |
 | **Requirements Manager** | Installs Python requirements and required dependencies automatically. | 1.1.0 | [![Download](https://img.shields.io/badge/Download-.bat-2ea44f?style=for-the-badge)](https://raw.githubusercontent.com/karpuzikov/userscripts/main/windows-tools/requirements-manager/Requirements_Manager.bat) |
 
 ## Game Tools
