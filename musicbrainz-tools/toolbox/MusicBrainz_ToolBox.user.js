@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.70
+// @version      1.0.71
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -12,6 +12,7 @@
 // @match        https://www.metal-archives.com/albums/*
 // @match        https://listen.tidal.com/album/*
 // @match        https://tidal.com/album/*
+// @match        https://www.setlist.fm/setlist/*
 // @downloadURL  https://raw.githubusercontent.com/karpuzikov/userscripts/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.meta.js
 // @supportURL   https://github.com/karpuzikov/userscripts
@@ -21229,5 +21230,41 @@ if (/(^|\.)musicbrainz\.org$/i.test(location.hostname)) {
     enhanceReleaseRelationshipLinks();
 }
 
+// ============================================================================
+// setlist.fm: live recording disambiguation in MusicBrainz style
+// https://musicbrainz.org/doc/Style/Recording#Live_recordings
+// ============================================================================
+if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(location.pathname)) {
+    const SETLIST_MONTH_NUMBERS = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
+        july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
+    // setlist.fm names UK nations separately; MusicBrainz examples use "UK".
+    const SETLIST_UK_NATIONS = /, (?:England|Scotland|Wales|Northern Ireland)$/;
+
+    function buildSetlistLiveDisambiguation(venueText, descriptionText) {
+        const dateMatch = [...descriptionText.matchAll(/\b([A-Z][a-z]+) (\d{1,2}), (\d{4})\b/g)]
+            .find(match => SETLIST_MONTH_NUMBERS[match[1].toLowerCase()]);
+        if (!dateMatch || !venueText) throw new Error('setlist.fm: date or venue not found');
+        const isoDate = [dateMatch[3], SETLIST_MONTH_NUMBERS[dateMatch[1].toLowerCase()], dateMatch[2]]
+            .map(part => String(part).padStart(2, '0')).join('-');
+        return 'live, ' + isoDate + ': ' + venueText.trim().replace(SETLIST_UK_NATIONS, ', UK');
+    }
+
+    const setlistVenueLink = document.querySelector('h1 a[href*="/venue/"], a[href*="/venue/"]');
+    const setlistDescription = document.querySelector('meta[name="description"]')?.content || '';
+    const setlistLiveDisambiguation = buildSetlistLiveDisambiguation(setlistVenueLink?.textContent || '', setlistDescription);
+
+    const setlistCopyButton = document.createElement('button');
+    setlistCopyButton.type = 'button';
+    setlistCopyButton.textContent = setlistLiveDisambiguation;
+    setlistCopyButton.title = 'Copy MusicBrainz live recording disambiguation';
+    setlistCopyButton.style.cssText = 'display:block;margin:6px 0;padding:4px 8px;border:1px solid currentColor;' +
+        'border-radius:4px;background:transparent;color:inherit;font:13px/1.4 "JetBrains Mono",monospace;cursor:copy;';
+    setlistCopyButton.addEventListener('click', async () => {
+        await navigator.clipboard.writeText(setlistLiveDisambiguation);
+        setlistCopyButton.textContent = 'Copied: ' + setlistLiveDisambiguation;
+        setTimeout(() => { setlistCopyButton.textContent = setlistLiveDisambiguation; }, 1500);
+    });
+    (setlistVenueLink?.closest('h1') || document.querySelector('h1') || document.body).after(setlistCopyButton);
+}
 
 })();

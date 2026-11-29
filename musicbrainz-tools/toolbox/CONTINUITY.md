@@ -113,3 +113,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - User report: in a narrow window the Barcode / Catalog number / Label code header fields wrapped and pushed the native search over the menu bar.
 - Fix: header search container no longer wraps; the three quick-search forms shrink (flex, min 80px each) instead of using fixed 180px absolute-positioned inputs.
 - Browser visual test on real MusicBrainz at narrow/wide widths: NOT RUN.
+
+## 2026-11-29 - v1.0.71 setlist.fm live disambiguation
+- New module (end of file): on `www.setlist.fm/setlist/*` shows a button under the headline with `live, YYYY-MM-DD: Venue, City, Country` (MB Style/Recording#Live_recordings); click copies it. Date from `meta[name=description]`, venue from the `/venue/` link; England/Scotland/Wales/Northern Ireland -> UK. Fails fast (throws) if date/venue missing.
+- Automated: syntax PASS; Skepta Alexandra Palace -> `live, 2016-12-02: Alexandra Palace, London, UK`. **NOT RUN**: real Tampermonkey on live setlist.fm.
