@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.28.bat` (semantic version 6.0.28), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.27.bat`.
+- Current working build: `ArchiveMedia v6.00.29.bat` (semantic version 6.0.29), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.28.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -131,3 +131,10 @@
 - ConvertPhoto resize box now follows EXIF orientation, so rotated photos are not shrunk.
 - Tested on Windows: the BAT's extraction/patch commands plus Copy and Replace child runs on 4 fixtures. q100 5.63 -> 1.64 MiB, EXIF-rotated q100 5.81 -> 1.65 MiB at full size; q95 and q90 copied (Copy) / skipped (Replace).
 - NOT RUN: BAT dependency setup, folder pickers, interactive prompts, visual image-quality comparison.
+
+## Pickers on top - ArchiveMedia v6.0.29 (2026-11-30)
+- User report: the folder picker did not come to the front (first only fixed for the first opening in testing).
+- Cause: Windows silently ignores HWND_TOPMOST (SetWindowPos still returns success) when the process is not foreground. A TopMost owner form alone is not enough.
+- Fix: invisible TopMost owner with a taskbar entry, simulated Alt tap + SetForegroundWindow before ShowDialog, and a timer that applies SetWindowPos to the dialog until WS_EX_TOPMOST is set. The subfolder checklist does the same on Shown.
+- Windows test of the extracted Select-Folder function: 6/6 consecutive pickers topmost with the Alt tap, 2/6 with it removed. Keyboard focus is not always obtained. One earlier run showed two delays of up to about 18 s that did not recur.
+- NOT RUN: subfolder checklist, full BAT launch, visual acceptance.
