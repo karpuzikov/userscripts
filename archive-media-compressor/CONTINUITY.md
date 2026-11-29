@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.25.bat` (semantic version 6.0.25), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.24.bat`.
+- Current working build: `ArchiveMedia v6.00.26.bat` (semantic version 6.0.26), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.25.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -111,3 +111,11 @@
 - User explicitly forbade duplicates ("JUST OVERWRITE IT"): bracket renames like `by Axel [png].jpg` / `x [jpeg].jpg` are removed entirely, including v6.0.24's identical-hash check.
 - Rule: first source (scan index order) owning an output path keeps it. Replace: every later source mapping to that path is deleted at planning time (`[OVERWRITTEN] ... replaced by ...`), even if its content differs. Copy: later sources are skipped (`[SAME NAME SKIPPED]`).
 - Windows runtime: **NOT RUN**.
+
+## Subfolder checklist - ArchiveMedia v6.0.26 (2026-11-29)
+- After each source pick, non-hidden/non-system subfolders are shown in a dark WinForms CheckedListBox (`Show-ArchiveMediaSubfolderChecklist`, Karpuzikov colors: #0F1115 bg, lime #A3E635 primary, Inter or Segoe UI; text buttons bordered). Checked ones become sources; a folder without subfolders is added directly; Cancel/none checked adds nothing.
+- Whenever the checklist was used, the per-source child-run loop is used even for one checked folder, so Copy output is always `<destination>\<subfolder>`.
+- Remembered Source = first picked (parent) folder.
+- shortcut: files directly in the picked parent are not processed when subfolders are chosen.
+- Windows runtime: **NOT RUN** (dialog not visually checked).
+- Deliveries: user also wants each new build saved to `D:\Backup\ChatGPT software` (keeps older versions there).
