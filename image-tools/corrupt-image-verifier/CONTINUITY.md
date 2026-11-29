@@ -1,14 +1,21 @@
 # Corrupt Image Verifier - Continuity
 
 ## Current version, status, links
-- **Version:** 2.4.1
-- **Status:** **2.4.1 - Under construction ⚠️**
+- **Version:** 2.4.2
+- **Status:** **2.4.2 - Under construction ⚠️**
 - **Branch:** main of karpuzikov/userscripts
-- **Source / download:** image-tools/corrupt-image-verifier/Corrupt Image Verifier v2.04.01.bat
-- **Link (user wants github.com blob links only, never raw):** https://github.com/karpuzikov/userscripts/blob/main/image-tools/corrupt-image-verifier/Corrupt%20Image%20Verifier%20v2.04.01.bat
+- **Source / download:** image-tools/corrupt-image-verifier/Corrupt Image Verifier v2.04.02.bat
+- **Link (user wants github.com blob links only, never raw):** https://github.com/karpuzikov/userscripts/blob/main/image-tools/corrupt-image-verifier/Corrupt%20Image%20Verifier%20v2.04.02.bat
 - All Python versions (v1.0.2 - v1.1.7) are in version-history/ and are superseded.
 
-## v2.4.1 - Samsung/Viber false warnings (2026-11-28, current)
+## v2.4.2 - folder dialog hidden behind other windows (2026-11-29, current)
+
+User: after [Enter] at the undo prompt "nothing happens": the Select Folder dialog had opened behind Chrome, and clicking the terminal did not bring it up.
+- 2.4.1 opened it ownerless; an unpublished local invisible TopMost owner form also failed. The dialog is now owned by the terminal window (GetAncestor(GetConsoleWindow(), GA_ROOTOWNER)), so it stays above it. **Do not go back to a hidden owner form.**
+- Windows test: dialog owner is the Windows Terminal window (CASCADIA_HOSTING_WINDOW_CLASS), no console fallback.
+- NOT RUN: clicking the terminal while the dialog is covered, classic conhost, full scan with 2.4.2.
+
+## v2.4.1 - Samsung/Viber false warnings (2026-11-28)
 
 Windows run on `T:\!Ира ноут` (6,351 images, 36 s, 175.7 files/s, 20 workers, SSD): GOOD 5,893, WARNING 458, nothing else. Almost all warnings were Samsung phone JPEGs (`20180101_120000.jpg` names) "JPEG cut short (missing FF D9; Invalid SOS parameters for sequential JPEG)" plus Viber JPEGs "missing final FF D9; fully decodable".
 - Samsung/Viber append data after the JPEG end marker, so "last 2 bytes != FF D9" is not damage. **Deleted the missing-EOI check**; truncation is caught by the decoder's "Premature end of JPEG file".
