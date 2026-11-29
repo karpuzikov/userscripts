@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.27.bat` (semantic version 6.0.27), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.26.bat`.
+- Current working build: `ArchiveMedia v6.00.28.bat` (semantic version 6.0.28), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.27.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -124,3 +124,10 @@
 - User screenshot of v6.0.26: plain CheckedListBox with light system checkboxes, a ~2100 px tall mostly empty window, cramped buttons — "hideous".
 - Now a grid of toggle chips (CheckBox Appearance=Button, flat; checked = lime border/text on #232F14 tint), 1-4 columns by folder count, window sized to content (max 90% x 85% of screen), header title + path, live "N of M selected", primary button disabled at 0. Manual DPI scaling (AutoScaleMode None, DeviceDpi/96). Font: Atkinson Hyperlegible Next -> Atkinson Hyperlegible -> Segoe UI (user's legibility font rule).
 - Windows runtime: **NOT RUN** (not visually checked).
+
+## High-quality JPEG re-encode - ArchiveMedia v6.0.28 (2026-11-30)
+- User report: a 2160x3240 JPEG (5.9 MB, quality 100, 4:4:4) was skipped because only dimensions were checked.
+- The JPEG header reader now sums the luminance quantization table (DQT id 0); sum < 340 (above about quality 95) turns an in-limit JPEG into `ConvertPhoto` (quality 95, 4:2:0). The no-growth guard still keeps the original if the result is not smaller.
+- ConvertPhoto resize box now follows EXIF orientation, so rotated photos are not shrunk.
+- Tested on Windows: the BAT's extraction/patch commands plus Copy and Replace child runs on 4 fixtures. q100 5.63 -> 1.64 MiB, EXIF-rotated q100 5.81 -> 1.65 MiB at full size; q95 and q90 copied (Copy) / skipped (Replace).
+- NOT RUN: BAT dependency setup, folder pickers, interactive prompts, visual image-quality comparison.
