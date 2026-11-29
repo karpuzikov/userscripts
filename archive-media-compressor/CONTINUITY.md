@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.26.bat` (semantic version 6.0.26), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.25.bat`.
+- Current working build: `ArchiveMedia v6.00.27.bat` (semantic version 6.0.27), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.26.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -118,4 +118,9 @@
 - Remembered Source = first picked (parent) folder.
 - shortcut: files directly in the picked parent are not processed when subfolders are chosen.
 - Windows runtime: **NOT RUN** (dialog not visually checked).
-- Deliveries: user also wants each new build saved to `D:\Backup\ChatGPT software` (keeps older versions there).
+- Deliveries: each new build is also saved to `D:\Backup\ChatGPT software\ArchiveMedia\` (one folder per project; older versions kept).
+
+## Folder picker redesign - ArchiveMedia v6.0.27 (2026-11-29)
+- User screenshot of v6.0.26: plain CheckedListBox with light system checkboxes, a ~2100 px tall mostly empty window, cramped buttons — "hideous".
+- Now a grid of toggle chips (CheckBox Appearance=Button, flat; checked = lime border/text on #232F14 tint), 1-4 columns by folder count, window sized to content (max 90% x 85% of screen), header title + path, live "N of M selected", primary button disabled at 0. Manual DPI scaling (AutoScaleMode None, DeviceDpi/96). Font: Atkinson Hyperlegible Next -> Atkinson Hyperlegible -> Segoe UI (user's legibility font rule).
+- Windows runtime: **NOT RUN** (not visually checked).
