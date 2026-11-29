@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz - Beatport Catalog Number Finder
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      0.1.7
+// @version      0.1.8
 // @description  Find missing digital-release catalog numbers on Beatport and review safe MusicBrainz edits.
 // @author       karpuzikov
 // @license      MIT
@@ -35,7 +35,7 @@
     const RESULTS_KEY = 'karpuzikov:beatport-catno:saved-results:v1:';
     const IS_BEATPORT = location.hostname === 'www.beatport.com';
     const UUID = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
-    const ARTIST = location.pathname.match(/^\/artist\/([a-f\d-]{36})(?:\/|$)/i);
+    const ARTIST = location.pathname.match(/^\/artist\/([a-f\d-]{36})\/?$/i);
     const EDIT = location.pathname.match(/^\/release\/([a-f\d-]{36})\/edit\/?$/i);
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const normalizeBarcode = x => {
@@ -577,9 +577,10 @@
     function createPanel() {
         css();
         const panel = element('section', {id: 'bpcnf-panel', 'aria-label': NAME});
+        panel.hidden = true; // Opened on demand from the artist tab bar.
         const head = element('header');
         head.append(element('strong', {}, NAME));
-        const close = button('×', () => { panel.hidden = true; }, '');
+        const close = button('×', () => {panel.hidden = true;toggle.focus();}, '');
         close.setAttribute('aria-label', 'Hide Beatport catalog number finder');
         head.append(close);
         const main = element('main');
@@ -607,15 +608,22 @@
         main.append(intro, controls, status, progress, summary, results, detail);
         panel.append(head, main);
         document.body.append(panel);
-        // Artist page doesn't offer this action natively. One reversible entry point.
-        const open = button('♪ Beatport catnos', () => {panel.hidden = false;start.focus();});
-        open.id = 'bpcnf-reopen';
-        open.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483640;background:#182536;color:#fff;border:1px solid #67839b;border-radius:8px;padding:9px 13px;cursor:pointer;';
-        open.title = 'Open Beatport catalog number finder';
-        open.addEventListener('keydown', e => {if (e.key === 'Escape') panel.hidden = true;});
-        document.body.append(open);
-        const ui = {panel, controls, start, stop, bulk, clear, status, progress, summary, results, errors, detail, entries: []};
-        panel.addEventListener('keydown', e => {if (e.key === 'Escape') {panel.hidden = true;open.focus();}});
+        // Entry point is a native-looking tab in the artist tab bar; the panel stays hidden until clicked.
+        const tabs = document.querySelector('ul.tabs');
+        if (!tabs) throw new Error('[Beatport Catalog Finder] MusicBrainz artist tab bar (ul.tabs) not found');
+        const toggle = element('a', {href: '#', role: 'button', 'aria-expanded': 'false', title: 'Show/hide Beatport catalog number finder'}, 'Beatport catnos');
+        toggle.addEventListener('click', e => {
+            e.preventDefault();
+            panel.hidden = !panel.hidden;
+            if (!panel.hidden) start.focus();
+        });
+        new MutationObserver(() => toggle.setAttribute('aria-expanded', String(!panel.hidden)))
+            .observe(panel, {attributes: true, attributeFilter: ['hidden']});
+        const tab = element('li');
+        tab.append(toggle);
+        tabs.append(tab);
+        const ui = {panel, toggle, controls, start, stop, bulk, clear, status, progress, summary, results, errors, detail, entries: []};
+        panel.addEventListener('keydown', e => {if (e.key === 'Escape') {panel.hidden = true;toggle.focus();}});
         restoreArtistResults(ui);
         return ui;
     }
@@ -776,6 +784,7 @@
                 ? 'Open '+count+' saved MusicBrainz edits now (no scan required).'
                 : 'No verified edits to open.';
         ui.clear.hidden=!hasAny;
+        ui.toggle.textContent='Beatport catnos'+(count?' ('+count+')':'');
         ui.clear.disabled=!!run;
         ui.start.textContent=hasAny?'↻ Rescan (saved results stay)':'▶ Scan (open Beatport tab)';
         ui.start.classList.toggle('bpcnf-primary',!hasAny);
