@@ -1,10 +1,10 @@
 # Archive Media Compressor
 
-Download and double-click `ArchiveMedia v6.00.33.bat`.
+Download and double-click `ArchiveMedia v6.00.34.bat`.
 
 ## Single-file design
 
-`ArchiveMedia v6.00.33.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
+`ArchiveMedia v6.00.34.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
 
 On startup it:
 
@@ -21,7 +21,7 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 
 - Uses a compact Copy (Enter) / Replace (R) choice, defaulting safely to Copy.
 - Opens source and destination folder pickers at previously selected locations when available; Copy asks for both folders, Replace only for the source.
-- After picking a source folder that has subfolders, they are listed in the terminal with checkboxes: **Up/Down** move, **Space** checks, **A** all, **N** none, **Enter** starts, **Esc** cancels. Files lying directly in the picked folder are not included. Checked subfolders run one after another; in Copy mode each goes to `<destination>\<subfolder name>`.
+- After picking a source folder that has subfolders, they are listed in the terminal, all checked by default: **Up/Down** move, **Enter** (or Space) checks/unchecks, **Enter** on the last row **Continue ->** starts, **A** all, **N** none, **Esc** cancels. Files lying directly in the picked folder are not included. Checked subfolders run one after another; in Copy mode each goes to `<destination>\<subfolder name>`.
 - Accepts several source folders: after each source, press **A** to add another or **Enter** to start. Sources run one after another; in Copy mode each goes into its own subfolder of the destination.
 - Remembers folder locations under `Documents\Karpuzikov Tools\ArchiveMedia\settings.json` without requiring a settings window.
 - Recursively preserves the source folder structure.
@@ -42,13 +42,13 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 
 ## Download
 
-[Download ArchiveMedia v6.00.33.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.33.bat)
+[Download ArchiveMedia v6.00.34.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.34.bat)
 
 ## Important
 
 JPEG conversion/resizing is not mathematically lossless. Existing JPEG files already within the configured size limit are copied unchanged unless saved above quality 95.
 
-**v6.0.33 - Under construction ⚠️:** the no-growth guard is implemented but has not yet passed real Windows runtime testing. The new version does not remove oversized MP4s left by older runs. Manually inspect prior outputs before cleanup.
+**v6.0.34 - Under construction ⚠️:** the no-growth guard is implemented but has not yet passed real Windows runtime testing. The new version does not remove oversized MP4s left by older runs. Manually inspect prior outputs before cleanup.
 
 **Safety:** v6.0.13 could delete differently named source files in Replace mode after accepting a larger remux. If that occurred, recover originals from an independent backup where available.
 

@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.33.bat` (semantic version 6.0.33), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.32.bat`.
+- Current working build: `ArchiveMedia v6.00.34.bat` (semantic version 6.0.34), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.33.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -156,4 +156,9 @@
 
 ## Weekly check really weekly - ArchiveMedia v6.0.33 (2026-11-30)
 - User saw the WinGet update check on every start. Cause: the BAT's "missing tool" gate only looked for ffmpeg/ffprobe on PATH or as WinGet Links shims; the user's Links shims are gone (same root cause as v6.0.31), so every run forced the check. Gate now also accepts `WinGet\Packages\Gyan.FFmpeg*\<ver>\bin\ffmpeg.exe` + `ffprobe.exe`. Interval stays 7 days (user said "once a week or even once a month").
+- Windows runtime: **NOT RUN**.
+
+## Checklist works like Claude Code's - ArchiveMedia v6.0.34 (2026-11-30)
+- User (angry) on v6.0.32: folders must be checked by default; Enter must toggle checkboxes; a "Continue" row at the bottom confirms (like Claude Code's multi-select).
+- Now: all checked initially; Enter/Space toggle the row under the cursor; last row `Continue ->`, Enter there returns the checked folders; End jumps to Continue; A/N/Esc unchanged. pty-tested with scripted keys on Linux pwsh 7.7.
 - Windows runtime: **NOT RUN**.
