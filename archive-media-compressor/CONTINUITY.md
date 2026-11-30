@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.31.bat` (semantic version 6.0.31), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.30.bat`.
+- Current working build: `ArchiveMedia v6.00.32.bat` (semantic version 6.0.32), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.31.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -147,4 +147,9 @@
 ## FFmpeg lookup crash - ArchiveMedia v6.0.31 (2026-11-30)
 - The "crash": ps1 dependency check could not find ffmpeg (WinGet\Links shim missing), called `winget install Gyan.FFmpeg`, which answered "already installed, no upgrade" with exit -1978335189 (0x8A15002B) -> throw.
 - Root cause: fallback pattern `Packages\Gyan.FFmpeg*\**\ffmpeg.exe` - `**` is not recursive in -Path wildcards, so the real `Gyan.FFmpeg_*\ffmpeg-<ver>\bin\ffmpeg.exe` was never matched. Now `Gyan.FFmpeg*\*\bin\ffmpeg.exe` (verified with pwsh 7.7 on a mock tree). Exit -1978335189 no longer throws; the lookup after it decides.
+- Windows runtime: **NOT RUN**.
+
+## Terminal subfolder checklist - ArchiveMedia v6.0.32 (2026-11-30)
+- User asked to drop the WinForms chip window: subfolder selection is now an in-console checklist (`Show-ArchiveMediaSubfolderChecklist`, same contract: checked paths / empty / $null on Esc). Up/Down/PgUp/PgDn/Home/End, Space, A, N, Enter, Esc; scrolls when longer than the window; lime checked rows, ANSI colors, ASCII-only text (console code page safe). Best-effort SetForegroundWindow on the console after the folder picker.
+- Tested on Linux pwsh 7.7 through a pty with scripted keys (toggle/move, all, cancel, End, empty Enter).
 - Windows runtime: **NOT RUN**.
