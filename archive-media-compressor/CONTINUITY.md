@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.30.bat` (semantic version 6.0.30), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.29.bat`.
+- Current working build: `ArchiveMedia v6.00.31.bat` (semantic version 6.0.31), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.30.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -143,3 +143,8 @@
 - v6.0.29 swaps the ConvertPhoto resize box by EXIF orientation, assuming stored (un-rotated) analysis dimensions; the ImageMagick fallback measured with `-auto-orient`, so rotated files on that path got a double swap. Fallback now measures stored dimensions.
 - User reported "it crashes" with no details. Linux pwsh 7.7 harness (BAT patches applied, analysis + ConvertPhoto Copy/Replace on q85/q95/q96/q98/large JPEG and PNG) ran without errors, so the crash is likely in Windows-only UI code (folder picker/chip window) or a path not covered. BAT now pauses when PowerShell exits with code 1 (unhandled error) so the message stays readable; multi-source parent uses exit 2 for "some sources stopped".
 - Windows runtime: **NOT RUN**. Waiting for the user's error screenshot.
+
+## FFmpeg lookup crash - ArchiveMedia v6.0.31 (2026-11-30)
+- The "crash": ps1 dependency check could not find ffmpeg (WinGet\Links shim missing), called `winget install Gyan.FFmpeg`, which answered "already installed, no upgrade" with exit -1978335189 (0x8A15002B) -> throw.
+- Root cause: fallback pattern `Packages\Gyan.FFmpeg*\**\ffmpeg.exe` - `**` is not recursive in -Path wildcards, so the real `Gyan.FFmpeg_*\ffmpeg-<ver>\bin\ffmpeg.exe` was never matched. Now `Gyan.FFmpeg*\*\bin\ffmpeg.exe` (verified with pwsh 7.7 on a mock tree). Exit -1978335189 no longer throws; the lookup after it decides.
+- Windows runtime: **NOT RUN**.
