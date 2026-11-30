@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.36.bat` (semantic version 6.0.36), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.35.bat`.
+- Current working build: `ArchiveMedia v6.00.37.bat` (semantic version 6.0.37), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.36.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -171,3 +171,6 @@
 
 ## Cyrillic folder names in checklist - ArchiveMedia v6.0.36 (2026-11-30)
 - Checklist drew Cyrillic names as `????`: `[Console]::WriteLine` encodes with the console code page; Write-Host (used everywhere else, Cyrillic fine) writes Unicode. Checklist now uses Write-Host. Windows runtime: **NOT RUN**.
+
+## Folder picker opens inside the remembered folder - ArchiveMedia v6.0.37 (2026-11-30)
+- User annoyed: picker always showed the last folder name ("Liber") pre-filled in the Folder box, so Select Folder re-picked it. `FolderBrowserDialog.SelectedPath` -> `InitialDirectory`: opens inside the remembered folder with an empty name box. Windows runtime: **NOT RUN**.
