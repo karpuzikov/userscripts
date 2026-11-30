@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.2.20
-// @description  Import Beatport and BPTopTracker releases into MusicBrainz, with BPTopTracker 500-page redirect, Beatport enrichment, ISRC matching, and release-source handling.
+// @version      1.2.21
+// @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and Harmony relationship actions for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
 // @match        https://musicbrainz.org/release/add*
@@ -26,6 +26,27 @@
 
 const __bpMbNativeFetch = window.fetch.bind(window);
 const __bpMbNativeGmXmlhttpRequest = GM_xmlhttpRequest;
+
+// With only an MBID, Harmony discovers supported sources on the saved release.
+function __bpMbActionsUrl(releaseId, unlinkedSource) {
+    const url = new URL('https://harmony.pulsewidth.org.uk/release/actions');
+    if (releaseId) url.searchParams.set('release_mbid', releaseId);
+    if (unlinkedSource) url.searchParams.set('url', unlinkedSource);
+    return url.href;
+}
+
+function __bpMbActionLink(candidate, source) {
+    const link = document.createElement('a');
+    link.href = __bpMbActionsUrl(candidate.id, candidate.linkState === 'unlinked' ? source : '');
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'Action';
+    const label = [candidate.title || candidate.id, candidate.disambiguation].filter(Boolean).join(' - ');
+    link.title = 'Review relationships in Harmony: ' + label;
+    link.setAttribute('aria-label', link.title);
+    link.style.cssText = 'font: 600 13px/1.3 sans-serif; text-decoration: underline;';
+    return link;
+}
 
 function __bpMbSleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
@@ -1878,6 +1899,7 @@ function __bpMbGmXmlhttpRequest(details) {
         const releaseType = mapReleaseType(release?.type?.name);
 
         params.push(['name', title]);
+        params.push(['redirect_uri', __bpMbActionsUrl()]);
         addArtistCreditParams(params, '', releaseCredits);
         if (releaseType) params.push(['type', releaseType]);
         params.push(['status', 'official']);
@@ -2399,7 +2421,7 @@ function __bpMbGmXmlhttpRequest(details) {
                     link.appendChild(badge);
                 }
 
-                holder.appendChild(link);
+                holder.append(link, __bpMbActionLink(candidate, resource));
             }
         } else {
             const icon = document.createElement('span');
@@ -3741,7 +3763,13 @@ function __bpMbGmXmlhttpRequest(details) {
             'font: 700 11px/1 "Segoe UI", sans-serif !important;',
             'cursor: pointer !important;',
             '}',
-            '.' + INDICATOR_CLASS + '.beatport-mb-provider-link-missing {',
+            '.' + INDICATOR_CLASS + '.beatport-mb-actions {',
+            'width: auto !important;',
+            'gap: 4px;',
+            'flex-wrap: wrap;',
+            'transform: none !important;',
+            '}',
+            '.' + INDICATOR_CLASS + ' .beatport-mb-provider-link-missing {',
             'position: relative !important;',
             'overflow: visible !important;',
             '}',
@@ -3766,7 +3794,7 @@ function __bpMbGmXmlhttpRequest(details) {
             'max-width: none !important;',
             'border: 0 !important;',
             '}',
-            '.' + INDICATOR_CLASS + '.' + LARGE_CLASS + ' {',
+            '.' + INDICATOR_CLASS + '.' + LARGE_CLASS + ':not(.beatport-mb-actions) {',
             'width: 26px !important;',
             'height: 26px !important;',
             'margin-left: 9px !important;',
@@ -3798,46 +3826,44 @@ function __bpMbGmXmlhttpRequest(details) {
         const key = indicatorKey(info);
 
         if (releases.length) {
-            const release = releases[0];
-            const unlinked = release.linkState === 'unlinked';
-            const link = document.createElement('a');
-            link.className =
-                INDICATOR_CLASS +
-                (large ? ' ' + LARGE_CLASS : '') +
-                (unlinked
-                    ? ' beatport-mb-provider-link-missing'
-                    : '');
-            link.dataset.bptMbKey = key;
-            link.dataset.bptMbMissing = unlinked ? '1' : '0';
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.href = unlinked
-                ? harmonyReleaseUrl(info.resource, release.id)
-                : 'https://musicbrainz.org/release/' + release.id;
+            const group = document.createElement('span');
+            group.className = INDICATOR_CLASS + ' beatport-mb-actions' + (large ? ' ' + LARGE_CLASS : '');
+            group.dataset.bptMbKey = key;
+            group.dataset.bptMbMissing = releases.some(item => item.linkState === 'unlinked') ? '1' : '0';
+            for (const release of releases) {
+                const unlinked = release.linkState === 'unlinked';
+                const link = document.createElement('a');
+                if (unlinked) link.className = 'beatport-mb-provider-link-missing';
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                link.href = unlinked
+                    ? harmonyReleaseUrl(info.resource, release.id)
+                    : 'https://musicbrainz.org/release/' + release.id;
 
-            const releaseLabel = release.disambiguation
-                ? (release.title || release.id) +
-                    ' (' + release.disambiguation + ')'
-                : (release.title || release.id);
+                const releaseLabel = release.disambiguation
+                    ? (release.title || release.id) +
+                        ' (' + release.disambiguation + ')'
+                    : (release.title || release.id);
 
-            link.title = unlinked
-                ? 'Exact barcode ' +
-                    (release.barcode || '') +
-                    ' found on MusicBrainz, but the Beatport release is not linked: ' +
-                    releaseLabel
-                : 'Open MusicBrainz release: ' + releaseLabel;
-            link.setAttribute('aria-label', link.title);
-            link.appendChild(makeMusicBrainzImage(large));
+                link.title = unlinked
+                    ? 'Exact barcode ' +
+                        (release.barcode || '') +
+                        ' found on MusicBrainz, but the Beatport release is not linked: ' +
+                        releaseLabel
+                    : 'Open MusicBrainz release: ' + releaseLabel;
+                link.setAttribute('aria-label', link.title);
+                link.appendChild(makeMusicBrainzImage(large));
 
-            if (unlinked) {
-                const badge = document.createElement('span');
-                badge.className = 'beatport-mb-broken-chain-badge';
-                badge.textContent = '⛓️‍💥';
-                badge.setAttribute('aria-hidden', 'true');
-                link.appendChild(badge);
+                if (unlinked) {
+                    const badge = document.createElement('span');
+                    badge.className = 'beatport-mb-broken-chain-badge';
+                    badge.textContent = '⛓️‍💥';
+                    badge.setAttribute('aria-hidden', 'true');
+                    link.appendChild(badge);
+                }
+                group.append(link, __bpMbActionLink(release, info.resource));
             }
-
-            return link;
+            return group;
         }
 
         const wrapper = document.createElement('span');
@@ -4308,6 +4334,7 @@ function __bpMbGmXmlhttpRequest(details) {
         const params = new URLSearchParams();
 
         params.set('name', release.title);
+        params.set('redirect_uri', __bpMbActionsUrl());
         params.set('status', 'official');
         params.set('packaging', 'None');
 
