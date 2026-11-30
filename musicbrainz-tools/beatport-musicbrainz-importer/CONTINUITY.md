@@ -3,7 +3,7 @@
 ## Product / version / status
 - Product: `Beatport - MusicBrainz Importer` Tampermonkey userscript.
 - Repository: `karpuzikov/userscripts`, default branch `main`.
-- Current development target: `1.2.20 - Under construction ⚠️` (requires live Beatport UI verification).
+- Current development target: `1.2.21 - Under construction ⚠️` (requires live Beatport UI verification).
 - Canonical source and Tampermonkey update endpoint: `musicbrainz-tools/beatport-musicbrainz-importer/Beatport_MusicBrainz_Importer.user.js`.
 - Global rules: repository-root `SOFTWARE_RULES.md`. No separate project `RULES.md` exists.
 
@@ -39,3 +39,10 @@
 - Manual browser tests required: Beatport release hero position, status and metadata, all three actions, CSS scoping, release navigation and SPA rerender, narrow viewport/zoom/keyboard, MB Add Release editor and BPTopTracker.
 - Version remains `Under construction ⚠️` until user reports testing complete.
 - Publish: commit changed userscript with increased @version; verify immutable raw file; then update README pinned install URL in a separate commit; do not provide direct install URL when installed version is unknown.
+
+## 1.2.21 - Harmony Release Actions (2026-11-30)
+
+- Both release seeds set MusicBrainz redirect_uri to Harmony /release/actions. MusicBrainz supplies the actual release_mbid after submission. Harmony reads supported sources from the saved release.
+- Existing matches on Beatport and BPTopTracker retain their original indicator. The adjacent Action link opens Harmony for that specific edition. A barcode-only match includes the Beatport URL explicitly. Follow-up edits are reviewed in Harmony and submitted on MusicBrainz.
+- Action is a native, underlined 13 px text link, focusable with Tab and activated by click or Enter. Opens a new tab. Absent for unmatched releases. No additional userscript grants, storage or automatic edits.
+- Passed Node syntax and functional fixture checks for both forms, multiple matches, linked/unlinked/missing states, and BPTopTracker heading/list actions. Live Tampermonkey UI and signed-in submission: NOT RUN. Next check: submit a real intended release and review a suggested recording URL in Harmony.
