@@ -1,14 +1,21 @@
 # Corrupt Image Verifier - Continuity
 
 ## Current version, status, links
-- **Version:** 2.4.2
-- **Status:** **2.4.2 - Under construction ⚠️**
+- **Version:** 2.4.3
+- **Status:** **2.4.3 - Under construction ⚠️**
 - **Branch:** main of karpuzikov/userscripts
-- **Source / download:** image-tools/corrupt-image-verifier/Corrupt Image Verifier v2.04.02.bat
-- **Link (user wants github.com blob links only, never raw):** https://github.com/karpuzikov/userscripts/blob/main/image-tools/corrupt-image-verifier/Corrupt%20Image%20Verifier%20v2.04.02.bat
+- **Source / download:** image-tools/corrupt-image-verifier/Corrupt Image Verifier v2.04.03.bat
+- **Link (user wants github.com blob links only, never raw):** https://github.com/karpuzikov/userscripts/blob/main/image-tools/corrupt-image-verifier/Corrupt%20Image%20Verifier%20v2.04.03.bat
 - All Python versions (v1.0.2 - v1.1.7) are in version-history/ and are superseded.
 
-## v2.4.2 - folder dialog hidden behind other windows (2026-11-29, current)
+## v2.4.3 - FFmpeg not found loop (2026-12-01, current)
+
+User: every launch printed "[SETUP] Checking ... for updates" for the three tools, then "FFmpeg (ffmpeg.exe, used for HEIC) was not found".
+- Root cause: WinGet lists Gyan.FFmpeg as installed, but the PowerShell fallback `Gyan.FFmpeg*\**\ffmpeg.exe` is not recursive and the real file is two levels down (`<build>\bin\ffmpeg.exe`). With no `Links` shim the lookup failed, and the .bat re-ran the dependency check on every start.
+- Fix: fallbacks now `Gyan.FFmpeg*\*\bin\ffmpeg.exe`, `Gyan.FFmpeg*\ffmpeg.exe` and the machine-scope `%ProgramFiles%\WinGet` Links/Packages; the .bat no longer forces the check when the Gyan.FFmpeg package folder exists.
+- NOT RUN on Windows. Unverified: the user's real ffmpeg.exe location; shortcut: user-scope WinGet folder only in the .bat check, machine scope still re-checks each start.
+
+## v2.4.2 - folder dialog hidden behind other windows (2026-11-29)
 
 User: after [Enter] at the undo prompt "nothing happens": the Select Folder dialog had opened behind Chrome, and clicking the terminal did not bring it up.
 - 2.4.1 opened it ownerless; an unpublished local invisible TopMost owner form also failed. The dialog is now owned by the terminal window (GetAncestor(GetConsoleWindow(), GA_ROOTOWNER)), so it stays above it. **Do not go back to a hidden owner form.**
