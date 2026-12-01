@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.37.bat` (semantic version 6.0.37), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.36.bat`.
+- Current working build: `ArchiveMedia v6.00.38.bat` (semantic version 6.0.38), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.37.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -174,3 +174,9 @@
 
 ## Folder picker opens inside the remembered folder - ArchiveMedia v6.0.37 (2026-11-30)
 - User annoyed: picker always showed the last folder name ("Liber") pre-filled in the Folder box, so Select Folder re-picked it. `FolderBrowserDialog.SelectedPath` -> `InitialDirectory`: opens inside the remembered folder with an empty name box. Windows runtime: **NOT RUN**.
+
+## Photo goal: JPG, or PNG only with alpha - ArchiveMedia v6.0.38 (2026-12-01)
+- User goal (stated): output photos must be JPG, or PNG only with an alpha channel; WebP/AVIF/any other format must be converted even if the result is bigger.
+- BAT precommit guard (base64 insert): now only for RemuxVideo/EncodeVideo and ConvertPhoto whose source is .jpg/.jpeg. Other ConvertPhoto (PNG w/o alpha, WebP, AVIF, HEIC, BMP, TIFF, GIF...) always commits.
+- Analysis: non-JPG/PNG photos get an ImageMagick `%[fx:minima.a]` check (< 250/255 = transparent, same rule as PNG) -> Kind `PNGAlphaConvert`, action `ConvertPNGAlpha` (auto-orient + same 4K box, keeps alpha, output `<name>.png`). Previously they were flattened onto white JPG.
+- Linux harness (IM6 + pwsh 7.7, Replace): alpha.webp -> PNG with alpha; opaque/big WebP -> JPG even when larger; opaque PNG -> JPG; q85 JPG re-encode still KEPT ORIGINAL. Video guard unchanged (user did not ask). Windows runtime: **NOT RUN**.
