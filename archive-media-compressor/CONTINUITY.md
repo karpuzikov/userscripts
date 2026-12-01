@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.38.bat` (semantic version 6.0.38), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.37.bat`.
+- Current working build: `ArchiveMedia v6.00.39.bat` (semantic version 6.0.39), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.38.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -180,3 +180,8 @@
 - BAT precommit guard (base64 insert): now only for RemuxVideo/EncodeVideo and ConvertPhoto whose source is .jpg/.jpeg. Other ConvertPhoto (PNG w/o alpha, WebP, AVIF, HEIC, BMP, TIFF, GIF...) always commits.
 - Analysis: non-JPG/PNG photos get an ImageMagick `%[fx:minima.a]` check (< 250/255 = transparent, same rule as PNG) -> Kind `PNGAlphaConvert`, action `ConvertPNGAlpha` (auto-orient + same 4K box, keeps alpha, output `<name>.png`). Previously they were flattened onto white JPG.
 - Linux harness (IM6 + pwsh 7.7, Replace): alpha.webp -> PNG with alpha; opaque/big WebP -> JPG even when larger; opaque PNG -> JPG; q85 JPG re-encode still KEPT ORIGINAL. Video guard unchanged (user did not ask). Windows runtime: **NOT RUN**.
+
+## Slow scan on big folders - ArchiveMedia v6.0.39 (2026-12-01)
+- User: 700 GB picture folder on HDD, scan >20 h. Cause: PNGs with an alpha channel were checked by a per-pixel PowerShell loop (measured ~1.1 s per megapixel on pwsh 7.7; ~9 s per 4K PNG, ~35 s per 8K upscale) - opaque ones scan every pixel.
+- Removed the System.Drawing pixel scan. PNG without an alpha channel = opaque; with one, the existing ImageMagick `%[fx:minima.a]` check (< 250/255) decides (~0.7 s for a 49 MB 4K PNG, mostly decode). Same rule, verified on Linux harness: opaque-alpha PNG -> JPG, transparent PNG -> preserved, no-alpha PNG -> JPG.
+- Not changed: HDD analysis parallelism (4-8). Windows runtime: **NOT RUN**.
