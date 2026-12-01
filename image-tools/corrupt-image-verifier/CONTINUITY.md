@@ -1,14 +1,21 @@
 # Corrupt Image Verifier - Continuity
 
 ## Current version, status, links
-- **Version:** 2.4.3
-- **Status:** **2.4.3 - Under construction ⚠️**
+- **Version:** 2.4.4
+- **Status:** **2.4.4 - Under construction ⚠️**
 - **Branch:** main of karpuzikov/userscripts
-- **Source / download:** image-tools/corrupt-image-verifier/Corrupt Image Verifier v2.04.03.bat
-- **Link (user wants github.com blob links only, never raw):** https://github.com/karpuzikov/userscripts/blob/main/image-tools/corrupt-image-verifier/Corrupt%20Image%20Verifier%20v2.04.03.bat
+- **Source / download:** image-tools/corrupt-image-verifier/Corrupt Image Verifier v2.04.04.bat
+- **Link (user wants github.com blob links only, never raw):** https://github.com/karpuzikov/userscripts/blob/main/image-tools/corrupt-image-verifier/Corrupt%20Image%20Verifier%20v2.04.04.bat
 - All Python versions (v1.0.2 - v1.1.7) are in version-history/ and are superseded.
 
-## v2.4.3 - FFmpeg not found loop (2026-12-01, current)
+## v2.4.4 - tools reported missing after "Checking for updates" (2026-12-01, current)
+
+User, 2nd PC: all three tools print "[SETUP] Checking X for updates...", then "ImageMagick (magick.exe) was not found" (another run: FFmpeg) and the user had to install by hand.
+- Root cause (likely, not confirmed): the .bat decided "installed" from `winget list`, which also reports half-removed packages (e.g. after a failed silent upgrade), so it only ran `upgrade` and never reinstalled.
+- Fix: a tool counts as missing only if its file exists (pwsh.exe, ffmpeg.exe under WinGet Packages, magick.exe in ImageMagick-*); missing ones are installed with `--force` and force the check; others only get the weekly upgrade.
+- NOT RUN on Windows. shortcut: per-user ImageMagick install paths are not probed, add when a user-scope install shows up.
+
+## v2.4.3 - FFmpeg not found loop (2026-12-01)
 
 User: every launch printed "[SETUP] Checking ... for updates" for the three tools, then "FFmpeg (ffmpeg.exe, used for HEIC) was not found".
 - Root cause: WinGet lists Gyan.FFmpeg as installed, but the PowerShell fallback `Gyan.FFmpeg*\**\ffmpeg.exe` is not recursive and the real file is two levels down (`<build>\bin\ffmpeg.exe`). With no `Links` shim the lookup failed, and the .bat re-ran the dependency check on every start.
