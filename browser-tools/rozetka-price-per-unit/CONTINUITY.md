@@ -1,7 +1,7 @@
 # Rozetka - Price per unit - Continuity
 
 ## Product
-- Version: 0.4.1 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.5.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -38,6 +38,10 @@
 - Live: SSD seller=rozetka_only loaded 451/451 and all got an order, alone and with Only in stock (visible top ascending, in stock). NOT RUN: Tampermonkey.
 
 - 0.4.1: counted words match plural forms (банка/банки/банок). Checked against the 8 titles of a saved Red Bull page.
+
+## EVA (0.5.0, 2026-12-03)
+- eva.ua uses the same script: cards `.listing-items-grid > *`, price `product-final-price`, size from title or selected swatch, `[data-testid=load-more-button]`, page param `?p=`, extra row in the Ark UI sort listbox. Cap 2000. eva.ua answers script `fetch` of pages with 403 (Cloudflare): use only the native button.
+- Live (built-in browser, dezodoranty, мл): 1365/1365 loaded and ordered, badged ascending; native cheapest sort clears it. Swatch size added before that run but after injection: NOT RUN live. NOT RUN: Tampermonkey.
 
 ## Next
 - User installs, tests a few categories (SSD, water, toilet paper); then drop `Under construction ⚠️`.
