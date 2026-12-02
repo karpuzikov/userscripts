@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.48.bat` (semantic version 6.0.48), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.47.bat`.
+- Current working build: `ArchiveMedia v6.00.49.bat` (semantic version 6.0.49), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.48.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -225,3 +225,6 @@
 
 ## No flickering progress line - ArchiveMedia v6.0.48 (2026-12-03)
 - User: the "Scanning and processing" line flickers. Write-Progress removed; the same counters now go to the console window title.
+
+## .jpeg becomes .jpg - ArchiveMedia v6.0.49 (2026-12-03)
+- User: compliant .jpeg files were SKIPped in Replace mode but should become .jpg. They are now renamed without re-encoding (Copy mode already wrote .jpg). Program-folder images stay untouched.
