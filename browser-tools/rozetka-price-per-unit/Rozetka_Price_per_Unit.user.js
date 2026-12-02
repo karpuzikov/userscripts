@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         Rozetka - Price per unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.4.1
-// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka catalog price and sorts by it.
+// @version      0.5.0
+// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka and EVA catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
+// @match        https://eva.ua/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js
 // @downloadURL  https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js
 // @run-at       document-idle
@@ -99,6 +100,11 @@
         return;
     }
 
+    const IS_EVA = location.hostname === 'eva.ua';
+    const CELL_SELECTOR = IS_EVA ? '.listing-items-grid > *' : 'rz-catalog-goods > *';
+    const SHOW_MORE_SELECTOR = IS_EVA ? '[data-testid="load-more-button"]' : 'rz-paginator [data-testid="show_more_btn"]';
+    const EVA_OPTION_ATTRIBUTE = 'data-price-per-unit-option';
+    const EVA_SORT_LABEL_ATTRIBUTE = 'data-price-per-unit-sorted';
     const PRICE_PER_UNIT_INPUT_ID = 'rozetka-price-per-unit-input';
     const PRICE_PER_UNIT_BADGE_ATTRIBUTE = 'data-rozetka-price-per-unit';
     const PRICE_PER_UNIT_STORAGE_PREFIX = 'rozetka-price-per-unit:';
@@ -110,6 +116,7 @@
 
     // shortcut: unit is remembered per category id (/c80109/); search pages share one key. Upgrade if search needs its own.
     function readStorageKeyForCurrentCategory() {
+        if (IS_EVA) return PRICE_PER_UNIT_STORAGE_PREFIX + location.pathname;
         return PRICE_PER_UNIT_STORAGE_PREFIX + (location.pathname.match(/\/c(\d+)\//)?.[1] || 'other');
     }
 
@@ -189,13 +196,23 @@
             font-variant-numeric: tabular-nums;
             white-space: nowrap;
         }
+        [${EVA_SORT_LABEL_ATTRIBUTE}] { font-size: 0 !important; }
+        [${EVA_SORT_LABEL_ATTRIBUTE}]::after { content: attr(${EVA_SORT_LABEL_ATTRIBUTE}); font-size: 14px; }
     `;
     document.head.append(style);
 
+    // EVA is a Vue app: its container gets __vue_app__ once hydration is done.
+    function findEvaFilters() {
+        const isHydrated = [...document.body.children].some((element) => element.__vue_app__);
+        return isHydrated ? document.querySelector(`[data-testid="m-filter-sidebar"] > :not(#${PRICE_PER_UNIT_INPUT_ID}-row)`) : null;
+    }
+
     function mountPricePerUnitInput() {
         const filters = document.querySelector('nav[data-testid="catalog_sidebar"] rz-filter-stack');
-        // Same rule as Rozetka - Only in stock: never insert DOM before Angular hydrates the filters.
-        if (!filters || filters.hasAttribute('ngh') || document.getElementById(PRICE_PER_UNIT_INPUT_ID)) return;
+        const hydratedFilters = filters?.hasAttribute('ngh') ? null : filters;
+        const anchor = IS_EVA ? findEvaFilters() : hydratedFilters;
+        // Same rule as Rozetka - Only in stock: never insert DOM before the framework hydrates the filters.
+        if (!anchor || document.getElementById(PRICE_PER_UNIT_INPUT_ID)) return;
 
         const row = document.createElement('div');
         row.id = `${PRICE_PER_UNIT_INPUT_ID}-row`;
@@ -212,7 +229,7 @@
         unitLabel.append(input);
         row.append(unitLabel);
         // Stay outside Angular's own filter stack, which it controls on updates.
-        filters.before(row);
+        anchor.before(row);
     }
 
     const detailsById = new Map();
@@ -238,7 +255,7 @@
         }
     }
 
-    const MAX_LOADED_CELLS = 1200;
+    const MAX_LOADED_CELLS = IS_EVA ? 2000 : 1200;
     let lastUserActionTime = 0;
     let urlAtLastUserAction = '';
     let pageRequest = null;
@@ -246,7 +263,8 @@
     // Same rule as Only in stock: "show more" is a router navigation and would cancel the user's own.
     for (const eventType of ['pointerdown', 'keydown', 'change']) {
         document.addEventListener(eventType, (event) => {
-            if (!event.isTrusted || event.target.id === 'sort' || event.target.id === PRICE_PER_UNIT_INPUT_ID) return;
+            if (!event.isTrusted || event.target.id === 'sort' || event.target.id === PRICE_PER_UNIT_INPUT_ID
+                || event.target.closest?.(`[${EVA_OPTION_ATTRIBUTE}]`)) return;
             lastUserActionTime = Date.now();
             urlAtLastUserAction = location.href;
         }, true);
@@ -256,13 +274,13 @@
     function loadNextPage() {
         // Only in stock already loads all pages when it is on; two clickers would append a page twice.
         if (document.querySelector('#rz-only-in-stock[aria-pressed="true"]')) return;
-        const total = document.querySelectorAll('rz-catalog-goods > *').length;
+        const total = document.querySelectorAll(CELL_SELECTOR).length;
         if (pageRequest) {
             const isDone = total > pageRequest.total && location.href !== pageRequest.url;
             if (!isDone && Date.now() - pageRequest.time < 15000) return;
             pageRequest = null;
         }
-        const more = document.querySelector('rz-paginator [data-testid="show_more_btn"]');
+        const more = document.querySelector(SHOW_MORE_SELECTOR);
         if (!more || more.disabled || total >= MAX_LOADED_CELLS) return;
         const quietMs = location.href === urlAtLastUserAction ? 10000 : 2000;
         const waitMs = lastUserActionTime + quietMs - Date.now();
@@ -276,12 +294,18 @@
 
     // Loading only goes forward, so a listing opened on page N has to restart from page 1.
     function goToFirstPage() {
-        const firstPageUrl = location.href.replace(/([/;])page=\d+[;/]/, '$1');
+        const url = new URL(location.href);
+        url.searchParams.delete('p');
+        const firstPageUrl = IS_EVA ? url.href : location.href.replace(/([/;])page=\d+[;/]/, '$1');
         if (firstPageUrl !== location.href) location.replace(firstPageUrl);
     }
 
     // Sorting lives in Rozetka's own sort menu as one extra option.
     function mountSortOption() {
+        if (IS_EVA) {
+            mountEvaSortOption();
+            return;
+        }
         const select = document.querySelector('select#sort');
         // Same hydration rule as the unit field.
         if (!select || select.closest('[ngh]') || !document.getElementById(PRICE_PER_UNIT_INPUT_ID)) return;
@@ -302,6 +326,46 @@
         if (sortIsOn && select.value !== SORT_OPTION_VALUE) select.value = SORT_OPTION_VALUE;
     }
 
+    // EVA's sort menu is its own listbox, so the extra option is one more row in it.
+    function mountEvaSortOption() {
+        const trigger = document.querySelector('[data-testid="sort-select-desktop"] [data-part="trigger"]');
+        const valueText = trigger?.querySelector('[data-part="value-text"]');
+        if (!valueText || !findEvaFilters()) return;
+        const label = `Дешевші за ${typedUnit.trim()}`;
+        // A CSS label, because Vue owns the text node.
+        if (sortIsOn && typedUnit.trim()) {
+            if (valueText.getAttribute(EVA_SORT_LABEL_ATTRIBUTE) !== label) valueText.setAttribute(EVA_SORT_LABEL_ATTRIBUTE, label);
+        } else if (valueText.hasAttribute(EVA_SORT_LABEL_ATTRIBUTE)) {
+            valueText.removeAttribute(EVA_SORT_LABEL_ATTRIBUTE);
+        }
+        const list = document.getElementById(trigger.getAttribute('aria-controls'));
+        if (!list || !typedUnit.trim() || list.querySelector(`[${EVA_OPTION_ATTRIBUTE}]`)) return;
+        const option = document.createElement('div');
+        option.className = 'eva-list-item _interactive';
+        option.setAttribute('role', 'option');
+        option.setAttribute(EVA_OPTION_ATTRIBUTE, '');
+        option.tabIndex = 0;
+        // Borrow the padding and font of EVA's own rows.
+        const body = list.querySelector('.eva-list-item-body')?.cloneNode(true);
+        if (body) option.append(body);
+        (body?.querySelector('[data-part="item-text"]') || option).textContent = label;
+        const choose = () => {
+            saveSortIsOn(true);
+            trigger.click();
+            goToFirstPage();
+        };
+        option.addEventListener('click', choose);
+        option.addEventListener('keydown', (event) => { if (event.key === 'Enter') choose(); });
+        list.append(option);
+    }
+
+    if (IS_EVA) {
+        // Picking any of EVA's own sorts, including the current one, turns ours off.
+        document.addEventListener('click', (event) => {
+            if (event.target.closest?.('[data-part="item"][data-value*=":"]')) saveSortIsOn(false);
+        }, true);
+    }
+
     // Capture on document runs before Angular's listener, which must not navigate to our unknown sort value.
     document.addEventListener('change', (event) => {
         if (event.target.id !== 'sort') return;
@@ -311,24 +375,49 @@
         if (isOurs) goToFirstPage();
     }, true);
 
-    // Writes only an attribute on the price (shown via CSS ::after): extra child nodes would break Angular hydration.
-    function updatePricePerUnitBadges() {
-        const pricedCells = [];
-        const idsWithoutDetails = [];
-        for (const tile of document.querySelectorAll('rz-product-tile, rz-catalog-goods > *')) {
-            const cell = tile.closest('rz-catalog-goods > *');
+    function readPrice(element) {
+        return Number(element.textContent.replace(/\D/g, ''));
+    }
+
+    function readEvaProducts() {
+        return [...document.querySelectorAll(CELL_SELECTOR)].flatMap((cell) => {
+            const priceElement = cell.querySelector('[data-testid="product-final-price"]')
+                || cell.querySelector('[data-testid="product-price"]');
+            if (!priceElement) return [];
+            // Variant cards keep the size in the selected swatch; the title wins when it names one.
+            const name = cell.querySelector('[data-testid="product-name"]')?.textContent || '';
+            const title = `${name} ${cell.querySelector('.eva-swatch-item._selected')?.textContent.trim() || ''}`;
+            return [{ cell, priceElement, title, price: readPrice(priceElement) }];
+        });
+    }
+
+    function readRozetkaProducts(idsWithoutDetails) {
+        const products = [];
+        for (const tile of document.querySelectorAll(`rz-product-tile, ${CELL_SELECTOR}`)) {
+            const cell = tile.closest(CELL_SELECTOR);
             // Rendered cells are handled once, through their product tile.
             if (tile === cell && cell.querySelector('rz-product-tile .price')) continue;
             const priceElement = tile.querySelector('.price');
             const id = cell?.querySelector('.g-id')?.textContent.trim();
             // Rozetka renders only tiles near the screen; the rest are ranked from its product API.
             const details = priceElement ? null : detailsById.get(id);
-            if (!priceElement && !details) {
-                if (id && !detailsById.has(id)) idsWithoutDetails.push(id);
-                continue;
+            if (priceElement) {
+                const title = tile.querySelector('a.tile-title')?.textContent || '';
+                products.push({ cell, priceElement, title, price: readPrice(priceElement) });
+            } else if (details) {
+                products.push({ cell, title: details.title, price: details.price });
+            } else if (id && !detailsById.has(id)) {
+                idsWithoutDetails.push(id);
             }
-            const title = details ? details.title : tile.querySelector('a.tile-title')?.textContent || '';
-            const price = details ? details.price : Number(priceElement.textContent.replace(/\D/g, ''));
+        }
+        return products;
+    }
+
+    // Writes only an attribute on the price (shown via CSS ::after): extra child nodes would break Angular hydration.
+    function updatePricePerUnitBadges() {
+        const pricedCells = [];
+        const idsWithoutDetails = [];
+        for (const { cell, priceElement, title, price } of IS_EVA ? readEvaProducts() : readRozetkaProducts(idsWithoutDetails)) {
             const quantity = typedUnit.trim() ? findQuantityInTitleForTypedUnit(title, typedUnit) : null;
             if (cell && quantity && price) pricedCells.push({ cell, unitPrice: price / quantity });
             if (!priceElement) continue;
@@ -358,7 +447,7 @@
         const ranks = new Map(pricedCells
             .sort((a, b) => a.unitPrice - b.unitPrice)
             .map(({ cell }, index) => [cell, index + 1]));
-        for (const cell of document.querySelectorAll('rz-catalog-goods > *')) {
+        for (const cell of document.querySelectorAll(CELL_SELECTOR)) {
             const order = isSorting ? String(ranks.get(cell) ?? ranks.size + 1) : '';
             if (cell.style.order !== order) cell.style.order = order;
         }
