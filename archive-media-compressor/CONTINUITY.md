@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.44.bat` (semantic version 6.0.44), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.43.bat`.
+- Current working build: `ArchiveMedia v6.00.45.bat` (semantic version 6.0.45), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.44.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
