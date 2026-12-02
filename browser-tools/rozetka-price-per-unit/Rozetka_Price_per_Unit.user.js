@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rozetka - Price per unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.6.0
+// @version      0.7.0
 // @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka and EVA catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
@@ -89,22 +89,19 @@
         return quantity > 0 ? quantity : null;
     }
 
-    // One suggestion per kind of quantity; the larger unit is offered when typical products reach it.
+    // Every kind of quantity with all the scales it is offered in.
     const DETECTABLE_UNITS = [
-        { small: 'GB' }, { small: 'мл', large: 'л' }, { small: 'г', large: 'кг' }, { small: 'м' },
-        { small: 'mAh' }, { small: 'шт' }, { small: 'банка' }, { small: 'пляшка' }, { small: 'пачка' }, { small: 'рулон' },
+        ['MB', 'GB', 'TB'], ['мл', 'л'], ['г', 'кг'], ['мм', 'см', 'м'],
+        ['mAh'], ['шт'], ['банка'], ['пляшка'], ['бутылка'], ['пачка'], ['рулон'],
     ];
 
-    // Units named by at least a fifth of the titles, most frequent first.
+    // Kinds named by at least a fifth of the titles, most frequent first.
     function detectUnits(titles) {
         const minimumCount = Math.max(2, Math.ceil(titles.length / 5));
-        return DETECTABLE_UNITS.flatMap(({ small, large }) => {
-            const quantities = titles.map((title) => findQuantityInTitleForTypedUnit(title, small))
-                .filter(Boolean).sort((a, b) => a - b);
-            if (quantities.length < minimumCount) return [];
-            const median = quantities[Math.floor(quantities.length / 2)];
-            return [{ unit: large && median >= 1000 ? large : small, count: quantities.length }];
-        }).sort((a, b) => b.count - a.count);
+        return DETECTABLE_UNITS
+            .map((scales) => ({ scales, count: titles.filter((title) => findQuantityInTitleForTypedUnit(title, scales[0])).length }))
+            .filter(({ count }) => count >= minimumCount)
+            .sort((a, b) => b.count - a.count);
     }
 
     function formatNumberForBadge(value) {
@@ -123,6 +120,13 @@
     const SHOW_MORE_SELECTOR = IS_EVA ? '[data-testid="load-more-button"]' : 'rz-paginator [data-testid="show_more_btn"]';
     const EVA_OPTION_ATTRIBUTE = 'data-price-per-unit-option';
     const EVA_SORT_LABEL_ATTRIBUTE = 'data-price-per-unit-sorted';
+    const TEXTS = {
+        uk: { pricePer: 'Ціна за', cheapestPer: 'Дешевші за', placeholder: 'GB, л, кг, шт, рулон' },
+        ru: { pricePer: 'Цена за', cheapestPer: 'Дешевле за', placeholder: 'GB, л, кг, шт, рулон' },
+    };
+    // Both sites keep Ukrainian pages under /ua/. Read live: the language switch does not reload.
+    const pageLanguage = () => (location.pathname.startsWith('/ua/') ? 'uk' : 'ru');
+    const texts = () => TEXTS[pageLanguage()];
     const PRICE_PER_UNIT_INPUT_ID = 'rozetka-price-per-unit-input';
     const PRICE_PER_UNIT_BADGE_ATTRIBUTE = 'data-rozetka-price-per-unit';
     const PRICE_PER_UNIT_STORAGE_PREFIX = 'rozetka-price-per-unit:';
@@ -215,6 +219,7 @@
             white-space: nowrap;
         }
         #${PRICE_PER_UNIT_INPUT_ID}-units { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+        #${PRICE_PER_UNIT_INPUT_ID}-units > div { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
         #${PRICE_PER_UNIT_INPUT_ID}-units:empty { display: none; }
         #${PRICE_PER_UNIT_INPUT_ID}-units button {
             min-height: 32px;
@@ -249,11 +254,11 @@
         const row = document.createElement('div');
         row.id = `${PRICE_PER_UNIT_INPUT_ID}-row`;
         const unitLabel = document.createElement('label');
-        unitLabel.textContent = 'Price per';
+        unitLabel.textContent = texts().pricePer;
         const input = document.createElement('input');
         input.id = PRICE_PER_UNIT_INPUT_ID;
         input.type = 'search';
-        input.placeholder = 'GB, л, кг, шт, рулон';
+        input.placeholder = texts().placeholder;
         input.autocomplete = 'off';
         input.spellcheck = false;
         input.value = typedUnit;
@@ -361,7 +366,7 @@
             option = new Option('', SORT_OPTION_VALUE);
             select.append(option);
         }
-        const label = `Дешевші за ${typedUnit.trim()}`;
+        const label = `${texts().cheapestPer} ${typedUnit.trim()}`;
         if (option.textContent !== label) option.textContent = label;
         if (sortIsOn && select.value !== SORT_OPTION_VALUE) select.value = SORT_OPTION_VALUE;
     }
@@ -371,7 +376,7 @@
         const trigger = document.querySelector('[data-testid="sort-select-desktop"] [data-part="trigger"]');
         const valueText = trigger?.querySelector('[data-part="value-text"]');
         if (!valueText || !findEvaFilters()) return;
-        const label = `Дешевші за ${typedUnit.trim()}`;
+        const label = `${texts().cheapestPer} ${typedUnit.trim()}`;
         // A CSS label, because Vue owns the text node.
         if (sortIsOn && typedUnit.trim()) {
             if (valueText.getAttribute(EVA_SORT_LABEL_ATTRIBUTE) !== label) valueText.setAttribute(EVA_SORT_LABEL_ATTRIBUTE, label);
@@ -379,7 +384,13 @@
             valueText.removeAttribute(EVA_SORT_LABEL_ATTRIBUTE);
         }
         const list = document.getElementById(trigger.getAttribute('aria-controls'));
-        if (!list || !typedUnit.trim() || list.querySelector(`[${EVA_OPTION_ATTRIBUTE}]`)) return;
+        if (!list || !typedUnit.trim()) return;
+        const existing = list.querySelector(`[${EVA_OPTION_ATTRIBUTE}]`);
+        if (existing) {
+            const text = existing.querySelector('[data-part="item-text"]') || existing;
+            if (text.textContent !== label) text.textContent = label;
+            return;
+        }
         const option = document.createElement('div');
         option.className = 'eva-list-item _interactive';
         option.setAttribute('role', 'option');
@@ -495,16 +506,21 @@
             detectedUnits = detectUnits(titles);
         }
         // Rebuild only on change: every rewrite would wake the MutationObserver again.
-        const signature = `${detectedUnits.map(({ unit }) => unit).join()}|${typedUnit.trim()}`;
+        const signature = `${detectedUnits.map(({ scales }) => scales.join()).join(';')}|${typedUnit.trim()}`;
         if (container.dataset.signature === signature) return;
         container.dataset.signature = signature;
-        container.replaceChildren(...detectedUnits.map(({ unit }) => {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.value = unit;
-            button.textContent = unit;
-            button.setAttribute('aria-pressed', String(unit === typedUnit.trim()));
-            return button;
+        // One line of buttons per kind of quantity.
+        container.replaceChildren(...detectedUnits.map(({ scales }) => {
+            const group = document.createElement('div');
+            group.append(...scales.map((unit) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.value = unit;
+                button.textContent = unit;
+                button.setAttribute('aria-pressed', String(unit === typedUnit.trim()));
+                return button;
+            }));
+            return group;
         }));
     }
 
@@ -521,9 +537,16 @@
         }
     }
 
+    function relabelPricePerUnitInput() {
+        const label = document.querySelector(`#${PRICE_PER_UNIT_INPUT_ID}-row label`);
+        // The first child is the text node before the input; write only on change.
+        if (label && label.firstChild.nodeValue !== texts().pricePer) label.firstChild.nodeValue = texts().pricePer;
+    }
+
     function refreshPricePerUnit() {
         if (readStorageKeyForCurrentCategory() !== storageKeyForCurrentCategory) loadTypedUnitForCurrentCategory();
         mountPricePerUnitInput();
+        relabelPricePerUnitInput();
         updatePricePerUnitBadges();
     }
 

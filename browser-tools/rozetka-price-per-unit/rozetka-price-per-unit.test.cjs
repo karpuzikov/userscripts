@@ -37,10 +37,11 @@ test('counted words match their other plural forms', () => {
   assert.equal(quantity('Туалетний папір 8 рулонів', 'рулони'), 8);
 });
 
-test('detects the units the titles actually use', () => {
-  const units = (titles) => detectUnits(titles).map(({ unit }) => unit);
-  assert.deepEqual(units(['SSD 1TB M.2', 'SSD 256GB 2.5"', 'SSD 480GB']), ['GB']);
-  assert.deepEqual(units(['Red Bull 0.25 л x 24 банки', 'Red Bull 0.355 л х 24 банки']), ['л', 'банка']);
-  assert.deepEqual(units(['Дезодорант 150 мл', 'Дезодорант 50 мл', 'Дезодорант-стік, 50 г']), ['мл']);
-  assert.deepEqual(units(['Чохол', 'Кабель']), []);
+test('detects the kinds of quantity the titles use and offers all their scales', () => {
+  const kinds = (titles) => detectUnits(titles).map(({ scales }) => scales.join(' '));
+  assert.deepEqual(kinds(['SSD 1TB M.2', 'SSD 256GB 2.5"', 'SSD 480GB']), ['MB GB TB']);
+  assert.deepEqual(kinds(['Red Bull 0.25 л x 24 банки', 'Red Bull 0.355 л х 24 банки']), ['мл л', 'банка']);
+  assert.deepEqual(kinds(['Дезодорант 150 мл', 'Дезодорант 50 мл', 'Дезодорант-стік, 50 г']), ['мл л']);
+  assert.deepEqual(kinds(['Кава 1 кг', 'Кава 250 г']), ['г кг']);
+  assert.deepEqual(kinds(['Чохол', 'Кабель']), []);
 });

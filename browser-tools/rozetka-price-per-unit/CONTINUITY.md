@@ -1,7 +1,7 @@
 # Rozetka - Price per unit - Continuity
 
 ## Product
-- Version: 0.6.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.7.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -46,6 +46,11 @@
 ## Unit detection (0.6.0, 2026-12-03)
 - Buttons under the field offer units named by at least a fifth of listed titles (min 2); clicking fills the field. Nothing is applied automatically.
 - Live (Rozetka SSD): `GB` offered, real click gave 60 badges. NOT RUN: EVA, Tampermonkey.
+
+## Scales and languages (0.7.0, 2026-12-03)
+- A detected kind offers every scale (MB GB TB; мл л; г кг; мм см м), one line each.
+- UI text is Ukrainian under `/ua/`, Russian otherwise.
+- Live (Rozetka SSD, uk): MB/GB/TB shown, GB and TB switch the badges. NOT RUN: Russian pages (the browser was redirected to `/ua/`), EVA, Tampermonkey.
 
 ## Next
 - User installs, tests a few categories (SSD, water, toilet paper); then drop `Under construction ⚠️`.
