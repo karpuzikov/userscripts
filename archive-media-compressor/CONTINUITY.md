@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.43.bat` (semantic version 6.0.43), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.42.bat`.
+- Current working build: `ArchiveMedia v6.00.44.bat` (semantic version 6.0.44), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.43.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -204,3 +204,6 @@
 ## No repeated video encodes - ArchiveMedia v6.0.43 (2026-12-03)
 - User: some videos were processed on every run. Measured on their file: 450x450, 0.44 s, own av1_nvenc output at 2.22 Mb/s > SD threshold 2.1 Mb/s, so each run re-encoded it for a few hundred bytes.
 - Within 1080p, a video whose stream encoder tag names NVENC/QSV/AMF/libx265 is now treated as compliant. This also covers other FFmpeg hardware encodes, whatever their bitrate.
+
+## GIF is never video - ArchiveMedia v6.0.44 (2026-12-03)
+- User: never asked for GIF to video. .gif moved from video to photo extensions; animated GIFs (frame count not 1) are left unchanged; .apng removed from video extensions (copied/skipped as an unknown file).
