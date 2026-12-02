@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Rozetka - Price per unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.1.1
-// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka catalog price.
+// @version      0.2.0
+// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js
@@ -95,7 +95,9 @@
     const PRICE_PER_UNIT_INPUT_ID = 'rozetka-price-per-unit-input';
     const PRICE_PER_UNIT_BADGE_ATTRIBUTE = 'data-rozetka-price-per-unit';
     const PRICE_PER_UNIT_STORAGE_PREFIX = 'rozetka-price-per-unit:';
+    const SORT_STORAGE_KEY = 'rozetka-price-per-unit-sort';
     let typedUnit = '';
+    let sortIsOn = false;
     let storageKeyForCurrentCategory = '';
 
     // shortcut: unit is remembered per category id (/c80109/); search pages share one key. Upgrade if search needs its own.
@@ -121,10 +123,23 @@
         updatePricePerUnitBadges();
     }
 
+    try {
+        sortIsOn = localStorage.getItem(SORT_STORAGE_KEY) === '1';
+    } catch { /* Storage may be disabled; sorting starts off. */ }
+
+    function saveSortIsOn(value) {
+        sortIsOn = value;
+        try {
+            localStorage.setItem(SORT_STORAGE_KEY, value ? '1' : '0');
+        } catch { /* Storage may be disabled; the choice still applies until reload. */ }
+        updatePricePerUnitBadges();
+    }
+
     const style = document.createElement('style');
     style.textContent = `
         #${PRICE_PER_UNIT_INPUT_ID}-row {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             gap: 8px;
             margin: 8px 0;
@@ -136,6 +151,8 @@
             font-weight: 600;
             color: #FFFFFF;
         }
+        #${PRICE_PER_UNIT_INPUT_ID}-row label { display: flex; align-items: center; gap: 8px; }
+        #${PRICE_PER_UNIT_INPUT_ID}-row label:first-child { width: 100%; }
         #${PRICE_PER_UNIT_INPUT_ID} {
             flex: 1;
             min-width: 0;
@@ -173,9 +190,10 @@
         // Same rule as Rozetka - Only in stock: never insert DOM before Angular hydrates the filters.
         if (!filters || filters.hasAttribute('ngh') || document.getElementById(PRICE_PER_UNIT_INPUT_ID)) return;
 
-        const row = document.createElement('label');
+        const row = document.createElement('div');
         row.id = `${PRICE_PER_UNIT_INPUT_ID}-row`;
-        row.textContent = 'Price per';
+        const unitLabel = document.createElement('label');
+        unitLabel.textContent = 'Price per';
         const input = document.createElement('input');
         input.id = PRICE_PER_UNIT_INPUT_ID;
         input.type = 'search';
@@ -184,19 +202,29 @@
         input.spellcheck = false;
         input.value = typedUnit;
         input.addEventListener('input', () => saveTypedUnit(input.value));
-        row.append(input);
+        unitLabel.append(input);
+        const sortCheckbox = document.createElement('input');
+        sortCheckbox.type = 'checkbox';
+        sortCheckbox.checked = sortIsOn;
+        sortCheckbox.addEventListener('change', () => saveSortIsOn(sortCheckbox.checked));
+        const sortLabel = document.createElement('label');
+        sortLabel.append(sortCheckbox, 'Cheapest per unit first');
+        row.append(unitLabel, sortLabel);
         // Stay outside Angular's own filter stack, which it controls on updates.
         filters.before(row);
     }
 
     // Writes only an attribute on the price (shown via CSS ::after): extra child nodes would break Angular hydration.
     function updatePricePerUnitBadges() {
+        const pricedCells = [];
         for (const tile of document.querySelectorAll('rz-product-tile')) {
             const priceElement = tile.querySelector('.price');
             if (!priceElement) continue;
             const title = tile.querySelector('a.tile-title')?.textContent || '';
             const price = Number(priceElement.textContent.replace(/\D/g, ''));
             const quantity = typedUnit.trim() ? findQuantityInTitleForTypedUnit(title, typedUnit) : null;
+            const cell = tile.closest('rz-catalog-goods > *');
+            if (cell && quantity && price) pricedCells.push({ cell, unitPrice: price / quantity });
             const badge = quantity && price
                 ? `${formatNumberForBadge(price / quantity)} ₴/${typedUnit.trim()} · ${formatNumberForBadge(quantity)} ${typedUnit.trim()}`
                 : '';
@@ -207,6 +235,20 @@
             } else if (priceElement.hasAttribute(PRICE_PER_UNIT_BADGE_ATTRIBUTE)) {
                 priceElement.removeAttribute(PRICE_PER_UNIT_BADGE_ATTRIBUTE);
             }
+        }
+        sortCellsByUnitPrice(pricedCells);
+    }
+
+    // Reorders with CSS `order` only, so Angular keeps owning the DOM. Cells without a unit price go last.
+    // shortcut: only products Rozetka has already rendered can be ranked; the rest join as you scroll.
+    function sortCellsByUnitPrice(pricedCells) {
+        const isSorting = sortIsOn && pricedCells.length > 0;
+        const ranks = new Map(pricedCells
+            .sort((a, b) => a.unitPrice - b.unitPrice)
+            .map(({ cell }, index) => [cell, index + 1]));
+        for (const cell of document.querySelectorAll('rz-catalog-goods > *')) {
+            const order = isSorting ? String(ranks.get(cell) ?? ranks.size + 1) : '';
+            if (cell.style.order !== order) cell.style.order = order;
         }
     }
 
