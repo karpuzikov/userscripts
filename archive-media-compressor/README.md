@@ -1,10 +1,10 @@
 # Archive Media Compressor
 
-Download and double-click `ArchiveMedia v6.00.39.bat`.
+Download and double-click `ArchiveMedia v6.00.40.bat`.
 
 ## Single-file design
 
-`ArchiveMedia v6.00.39.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
+`ArchiveMedia v6.00.40.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
 
 On startup it:
 
@@ -27,6 +27,7 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 - Recursively preserves the source folder structure.
 - Detects NVIDIA, Intel, and AMD hardware encoding support.
 - Automatically chooses analysis and encode concurrency for the current PC and source storage.
+- Analyzes up to 1,000 files, finishes processing that group, then starts analyzing the next group. The alpha-channel scan uses the same checks as v6.0.39.
 - Standardizes videos to MP4 and photos to JPG.
 - Uses bitrate/resolution rules to avoid unnecessary video re-encoding.
 - Reduces video above 1080p to a 1920x1080-equivalent size.
@@ -36,20 +37,20 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 - Reports file count and total size before/after.
 - Prints `[SKIP] <source path>` without an unchanged size comparison or `0 B saved`; meaningful size deltas remain visible for actions that actually produce output.
 - Photo goal: every photo ends up as JPG, or as PNG only when it has real transparency (transparent WebP/AVIF/HEIC/TIFF/GIF are converted to PNG). Format conversions are always kept even if the new file is bigger; the "not smaller" guard only applies to JPEG re-encodes and video.
-- Never creates `x [png].jpg`-style copies: when two sources map to the same output name (e.g. `x.jpg` + `x.png`), the first keeps the name; in **Replace** mode the other source is deleted (`[OVERWRITTEN]`), in **Copy** mode it is skipped.
+- Never creates `x [png].jpg`-style copies: when two sources map to the same output name (e.g. `x.jpg` + `x.png`), the first keeps the name; in **Replace** mode a same-group collision can delete the other source (`[OVERWRITTEN]`). Replace keeps originals involved in cross-group collisions (`[SAME NAME KEPT]`). **Copy** skips the other source.
 - Writes failed-file details to `ArchiveMedia_errors.txt`.
 - When files fail because they are locked or access is denied, offers `Retry them [R] / Continue [Enter]` and reprocesses only those files. Short locks on the final move are retried automatically (5 attempts, 2 s apart); read-only destinations are overwritten as before.
 - Rejects any photo/video conversion or remux whose output is equal to or larger than its source. In **Copy** mode, writes an unchanged copy with the original extension and relative path, without overwriting an existing fallback file. In **Replace** mode, discards the candidate and leaves the original untouched.
 
 ## Download
 
-[Download ArchiveMedia v6.00.39.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.39.bat)
+[Download ArchiveMedia v6.00.40.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.40.bat)
 
 ## Important
 
 JPEG conversion/resizing is not mathematically lossless. Existing JPEG files already within the configured size limit are copied unchanged unless saved above quality 95.
 
-**v6.0.39 - Under construction ⚠️:** the no-growth guard is implemented but has not yet passed real Windows runtime testing. The new version does not remove oversized MP4s left by older runs. Manually inspect prior outputs before cleanup.
+**v6.0.40 - Under construction ⚠️:** batch sequencing and PNG handling were verified on Windows with a 1,002-file fixture in Copy and Replace modes. Oversized MP4s left by older runs remain in place. Manually inspect prior outputs before cleanup.
 
 **Safety:** v6.0.13 could delete differently named source files in Replace mode after accepting a larger remux. If that occurred, recover originals from an independent backup where available.
 
