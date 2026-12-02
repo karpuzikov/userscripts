@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RuTracker - Bulk Torrent Downloader
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.1
+// @version      1.0.2
 // @description  Download all .torrent metadata files from your RuTracker torrent listing, across every page, into a selected folder.
 // @match        https://rutracker.org/forum/tracker.php*
 // @homepageURL  https://github.com/karpuzikov/userscripts/tree/main/browser-tools/rutracker-bulk-torrent-downloader
@@ -108,7 +108,6 @@
         return r;
     }
 
-    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     let preferredMethod = 'GET';
 
     async function download(id, url, signal) {
@@ -157,7 +156,6 @@
                 if (!next) break;
                 const [offset, url] = next;
                 status.textContent = 'Scanning pages: ' + visited.size + ' | ' + torrents.size + ' torrents';
-                await wait(100);
                 const r = await request(url, signal);
                 const data = await r.arrayBuffer();
                 const type = r.headers.get('content-type') || '';
@@ -188,7 +186,6 @@
                 try { await writable.write(bytes); await writable.close(); }
                 catch (e) { try { await writable.abort(); } catch {} throw e; }
                 saved++;
-                await wait(200);
             }
             status.textContent = 'Done: ' + saved + ' saved, ' + skipped + ' existing (' + total + ' total).';
         } catch (e) {
