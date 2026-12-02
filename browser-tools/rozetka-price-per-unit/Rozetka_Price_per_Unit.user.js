@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rozetka - Price per unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.4.0
+// @version      0.4.1
 // @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
@@ -59,6 +59,13 @@
         return packCount ? Number(packCount[1]) : 1;
     }
 
+    // Ukrainian and Russian plurals change the ending: банка, банки, банок.
+    function countedWordStemPattern(word) {
+        const withK = word.match(/^(.{2,})(?:ка|ки|ок)$/u);
+        if (withK) return `${escapeForRegExp(withK[1])}о?к`;
+        return escapeForRegExp(word.length > 3 ? word.replace(/[аяиіыь]$/u, '') : word);
+    }
+
     // Returns how many typed units the title describes, or null when it names none.
     function findQuantityInTitleForTypedUnit(title, typedUnit) {
         const normalizedUnit = normalizeTypedUnit(typedUnit);
@@ -67,7 +74,7 @@
         // Unknown units (рулон, банка, пакет...) are counted words: "8 рулонів" matches "рулон".
         const aliasPattern = family
             ? Object.keys(family.aliases).sort((a, b) => b.length - a.length).map(escapeForRegExp).join('|')
-            : `${escapeForRegExp(normalizedUnit)}\\p{L}*`;
+            : `${countedWordStemPattern(normalizedUnit)}\\p{L}*`;
         const unitAfterPattern = family ? NOT_PART_OF_WORD_AFTER : '';
         const quantityPattern = new RegExp(
             `${NOT_PART_OF_WORD_BEFORE}${NUMBER_PATTERN}\\s*(${aliasPattern})${unitAfterPattern}`, 'iu');
