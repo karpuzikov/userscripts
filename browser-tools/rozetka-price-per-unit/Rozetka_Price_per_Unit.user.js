@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rozetka - Price per unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.3.0
+// @version      0.4.0
 // @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
@@ -208,6 +208,71 @@
         filters.before(row);
     }
 
+    const detailsById = new Map();
+    let detailsRequestIsPending = false;
+
+    async function fetchDetails(ids) {
+        if (detailsRequestIsPending || !ids.length) return;
+        detailsRequestIsPending = true;
+        const batch = ids.slice(0, 60); // the API rejects large batches
+        try {
+            const response = await fetch('https://common-api.rozetka.com.ua/v1/api/product/details'
+                + `?country=UA&lang=${location.pathname.startsWith('/ua/') ? 'ua' : 'ru'}&platform=desktop&ids=${batch}`);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const { data } = await response.json();
+            // null marks ids the API does not return, so they are not asked for again.
+            for (const id of batch) detailsById.set(id, null);
+            for (const product of data) detailsById.set(String(product.id), product);
+            detailsRequestIsPending = false;
+            refreshPricePerUnit();
+        } catch (error) {
+            console.warn('Rozetka - Price per unit: product details failed', error);
+            setTimeout(() => { detailsRequestIsPending = false; refreshPricePerUnit(); }, 15000);
+        }
+    }
+
+    const MAX_LOADED_CELLS = 1200;
+    let lastUserActionTime = 0;
+    let urlAtLastUserAction = '';
+    let pageRequest = null;
+
+    // Same rule as Only in stock: "show more" is a router navigation and would cancel the user's own.
+    for (const eventType of ['pointerdown', 'keydown', 'change']) {
+        document.addEventListener(eventType, (event) => {
+            if (!event.isTrusted || event.target.id === 'sort' || event.target.id === PRICE_PER_UNIT_INPUT_ID) return;
+            lastUserActionTime = Date.now();
+            urlAtLastUserAction = location.href;
+        }, true);
+    }
+
+    // Sorting must see every page, so it presses Rozetka's own "show more" until none is left.
+    function loadNextPage() {
+        // Only in stock already loads all pages when it is on; two clickers would append a page twice.
+        if (document.querySelector('#rz-only-in-stock[aria-pressed="true"]')) return;
+        const total = document.querySelectorAll('rz-catalog-goods > *').length;
+        if (pageRequest) {
+            const isDone = total > pageRequest.total && location.href !== pageRequest.url;
+            if (!isDone && Date.now() - pageRequest.time < 15000) return;
+            pageRequest = null;
+        }
+        const more = document.querySelector('rz-paginator [data-testid="show_more_btn"]');
+        if (!more || more.disabled || total >= MAX_LOADED_CELLS) return;
+        const quietMs = location.href === urlAtLastUserAction ? 10000 : 2000;
+        const waitMs = lastUserActionTime + quietMs - Date.now();
+        if (waitMs > 0) {
+            setTimeout(refreshPricePerUnit, waitMs);
+            return;
+        }
+        pageRequest = { total, url: location.href, time: Date.now() };
+        more.click();
+    }
+
+    // Loading only goes forward, so a listing opened on page N has to restart from page 1.
+    function goToFirstPage() {
+        const firstPageUrl = location.href.replace(/([/;])page=\d+[;/]/, '$1');
+        if (firstPageUrl !== location.href) location.replace(firstPageUrl);
+    }
+
     // Sorting lives in Rozetka's own sort menu as one extra option.
     function mountSortOption() {
         const select = document.querySelector('select#sort');
@@ -236,19 +301,30 @@
         const isOurs = event.target.value === SORT_OPTION_VALUE;
         if (isOurs) event.stopImmediatePropagation();
         saveSortIsOn(isOurs);
+        if (isOurs) goToFirstPage();
     }, true);
 
     // Writes only an attribute on the price (shown via CSS ::after): extra child nodes would break Angular hydration.
     function updatePricePerUnitBadges() {
         const pricedCells = [];
-        for (const tile of document.querySelectorAll('rz-product-tile')) {
-            const priceElement = tile.querySelector('.price');
-            if (!priceElement) continue;
-            const title = tile.querySelector('a.tile-title')?.textContent || '';
-            const price = Number(priceElement.textContent.replace(/\D/g, ''));
-            const quantity = typedUnit.trim() ? findQuantityInTitleForTypedUnit(title, typedUnit) : null;
+        const idsWithoutDetails = [];
+        for (const tile of document.querySelectorAll('rz-product-tile, rz-catalog-goods > *')) {
             const cell = tile.closest('rz-catalog-goods > *');
+            // Rendered cells are handled once, through their product tile.
+            if (tile === cell && cell.querySelector('rz-product-tile .price')) continue;
+            const priceElement = tile.querySelector('.price');
+            const id = cell?.querySelector('.g-id')?.textContent.trim();
+            // Rozetka renders only tiles near the screen; the rest are ranked from its product API.
+            const details = priceElement ? null : detailsById.get(id);
+            if (!priceElement && !details) {
+                if (id && !detailsById.has(id)) idsWithoutDetails.push(id);
+                continue;
+            }
+            const title = details ? details.title : tile.querySelector('a.tile-title')?.textContent || '';
+            const price = details ? details.price : Number(priceElement.textContent.replace(/\D/g, ''));
+            const quantity = typedUnit.trim() ? findQuantityInTitleForTypedUnit(title, typedUnit) : null;
             if (cell && quantity && price) pricedCells.push({ cell, unitPrice: price / quantity });
+            if (!priceElement) continue;
             const badge = quantity && price
                 ? `${formatNumberForBadge(price / quantity)} ₴/${typedUnit.trim()} · ${formatNumberForBadge(quantity)} ${typedUnit.trim()}`
                 : '';
@@ -262,10 +338,14 @@
         }
         sortCellsByUnitPrice(pricedCells);
         mountSortOption();
+        if (sortIsOn && typedUnit.trim()) {
+            fetchDetails(idsWithoutDetails);
+            loadNextPage();
+        }
     }
 
     // Reorders with CSS `order` only, so Angular keeps owning the DOM. Cells without a unit price go last.
-    // shortcut: only products Rozetka has already rendered can be ranked; the rest join as you scroll.
+    // shortcut: ranks at most MAX_LOADED_CELLS products.
     function sortCellsByUnitPrice(pricedCells) {
         const isSorting = sortIsOn && pricedCells.length > 0;
         const ranks = new Map(pricedCells
@@ -284,6 +364,7 @@
     }
 
     loadTypedUnitForCurrentCategory();
+    if (sortIsOn && typedUnit.trim()) goToFirstPage();
     refreshPricePerUnit();
     let refreshIsPending = false;
     new MutationObserver((changes) => {
