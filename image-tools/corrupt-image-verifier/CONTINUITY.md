@@ -2,13 +2,18 @@
 
 ## Current version, status, links
 - **Version:** 2.4.4
-- **Status:** **2.4.4 - Under construction ⚠️**
+- **Status:** **2.4.5 - Under construction ⚠️**
 - **Branch:** main of karpuzikov/userscripts
-- **Source / download:** image-tools/corrupt-image-verifier/Corrupt Image Verifier v2.04.04.bat
-- **Link (user wants github.com blob links only, never raw):** https://github.com/karpuzikov/userscripts/blob/main/image-tools/corrupt-image-verifier/Corrupt%20Image%20Verifier%20v2.04.04.bat
+- **Source / download:** image-tools/corrupt-image-verifier/Corrupt Image Verifier v2.04.05.bat
+- **Link (user wants github.com blob links only, never raw):** https://github.com/karpuzikov/userscripts/blob/main/image-tools/corrupt-image-verifier/Corrupt%20Image%20Verifier%20v2.04.05.bat
 - All Python versions (v1.0.2 - v1.1.7) are in version-history/ and are superseded.
 
-## v2.4.4 - tools reported missing after "Checking for updates" (2026-12-01, current)
+## v2.4.5 - dependency check reduced to "installed? else winget install" (2026-12-02, current)
+- User (second PC): BAT printed "Checking X for updates", then the app said ImageMagick/FFmpeg were not found; re-running did nothing. Cause: the BAT's own presence test disagreed with the app's lookup, and a weekly stamp/upgrade layer sat on top.
+- Removed: weekly stamp, `winget source update`, upgrades, BAT-side ffmpeg/magick detection. BAT now only ensures PowerShell 7 (installs WinGet if absent, then `winget install Microsoft.PowerShell`, verified by the file existing).
+- App: `Install-MissingTool` uses the app's own `Resolve-Executable`; if magick/ffmpeg are missing it runs `winget install --id ImageMagick.ImageMagick|Gyan.FFmpeg -e --silent ...` and resolves again (fallback patterns, so no PATH refresh needed); fails with the winget exit code if still missing. Linux-tested with a fake winget. Windows: **NOT RUN**.
+
+## v2.4.4 - tools reported missing after "Checking for updates" (2026-12-01)
 
 User, 2nd PC: all three tools print "[SETUP] Checking X for updates...", then "ImageMagick (magick.exe) was not found" (another run: FFmpeg) and the user had to install by hand.
 - Root cause (likely, not confirmed): the .bat decided "installed" from `winget list`, which also reports half-removed packages (e.g. after a failed silent upgrade), so it only ran `upgrade` and never reinstalled.
