@@ -221,3 +221,4 @@
 - Log of the v6.0.46 run: 136k files queued behind 4 processing workers, SKIPs included, done rate down to 0.8/s, main thread blocked up to 67 s in the hand-over.
 - Now Replace-mode skips are recorded and printed by the scan thread itself; other tasks wait in our own queue and are handed over only when a worker is free.
 - Still possible: analysis itself slows on folders of slow-to-read files (results are released in scan order).
+- The first v6.0.47 upload carried two payloads (build script variable clash); rebuilt. Verify every build by running the BAT's own extraction line and comparing the ps1.
