@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         Rozetka - Price per unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.7.0
-// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka and EVA catalog price and sorts by it.
+// @version      0.8.0
+// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA and Brain catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
 // @match        https://eva.ua/*
+// @match        https://brain.com.ua/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js
 // @downloadURL  https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js
 // @run-at       document-idle
@@ -116,16 +117,20 @@
     }
 
     const IS_EVA = location.hostname === 'eva.ua';
-    const CELL_SELECTOR = IS_EVA ? '.listing-items-grid > *' : 'rz-catalog-goods > *';
-    const SHOW_MORE_SELECTOR = IS_EVA ? '[data-testid="load-more-button"]' : 'rz-paginator [data-testid="show_more_btn"]';
+    const IS_BRAIN = location.hostname === 'brain.com.ua';
+    const SITE = IS_BRAIN ? { cell: '.br-pcg-product-wrapper', showMore: '.more-articles-link' }
+        : IS_EVA ? { cell: '.listing-items-grid > *', showMore: '[data-testid="load-more-button"]' }
+            : { cell: 'rz-catalog-goods > *', showMore: 'rz-paginator [data-testid="show_more_btn"]' };
+    const CELL_SELECTOR = SITE.cell;
+    const SHOW_MORE_SELECTOR = SITE.showMore;
     const EVA_OPTION_ATTRIBUTE = 'data-price-per-unit-option';
     const EVA_SORT_LABEL_ATTRIBUTE = 'data-price-per-unit-sorted';
     const TEXTS = {
         uk: { pricePer: 'Ціна за', cheapestPer: 'Дешевші за', placeholder: 'GB, л, кг, шт, рулон' },
         ru: { pricePer: 'Цена за', cheapestPer: 'Дешевле за', placeholder: 'GB, л, кг, шт, рулон' },
     };
-    // Both sites keep Ukrainian pages under /ua/. Read live: the language switch does not reload.
-    const pageLanguage = () => (location.pathname.startsWith('/ua/') ? 'uk' : 'ru');
+    // Ukrainian pages live under /ua/ (Rozetka, EVA) or /ukr/ (Brain). Read live: the language switch does not reload.
+    const pageLanguage = () => (/^\/(ua|ukr)\//.test(location.pathname) ? 'uk' : 'ru');
     const texts = () => TEXTS[pageLanguage()];
     const PRICE_PER_UNIT_INPUT_ID = 'rozetka-price-per-unit-input';
     const PRICE_PER_UNIT_BADGE_ATTRIBUTE = 'data-rozetka-price-per-unit';
@@ -139,6 +144,7 @@
     // shortcut: unit is remembered per category id (/c80109/); search pages share one key. Upgrade if search needs its own.
     function readStorageKeyForCurrentCategory() {
         if (IS_EVA) return PRICE_PER_UNIT_STORAGE_PREFIX + location.pathname;
+        if (IS_BRAIN) return PRICE_PER_UNIT_STORAGE_PREFIX + (location.pathname.match(/\/category\/([^/]+)/)?.[1] || 'other');
         return PRICE_PER_UNIT_STORAGE_PREFIX + (location.pathname.match(/\/c(\d+)\//)?.[1] || 'other');
     }
 
@@ -247,7 +253,8 @@
     function mountPricePerUnitInput() {
         const filters = document.querySelector('nav[data-testid="catalog_sidebar"] rz-filter-stack');
         const hydratedFilters = filters?.hasAttribute('ngh') ? null : filters;
-        const anchor = IS_EVA ? findEvaFilters() : hydratedFilters;
+        const otherAnchor = IS_BRAIN ? document.querySelector('.br-sidebar .filters-lg') : hydratedFilters;
+        const anchor = IS_EVA ? findEvaFilters() : otherAnchor;
         // Same rule as Rozetka - Only in stock: never insert DOM before the framework hydrates the filters.
         if (!anchor || document.getElementById(PRICE_PER_UNIT_INPUT_ID)) return;
 
@@ -300,7 +307,7 @@
         }
     }
 
-    const MAX_LOADED_CELLS = IS_EVA ? 2000 : 1200;
+    const MAX_LOADED_CELLS = IS_EVA || IS_BRAIN ? 2000 : 1200;
     let lastUserActionTime = 0;
     let urlAtLastUserAction = '';
     let pageRequest = null;
@@ -321,12 +328,14 @@
         if (document.querySelector('#rz-only-in-stock[aria-pressed="true"]')) return;
         const total = document.querySelectorAll(CELL_SELECTOR).length;
         if (pageRequest) {
-            const isDone = total > pageRequest.total && location.href !== pageRequest.url;
+            // Brain appends products without changing the URL.
+            const isDone = total > pageRequest.total && (IS_BRAIN || location.href !== pageRequest.url);
             if (!isDone && Date.now() - pageRequest.time < 15000) return;
             pageRequest = null;
         }
         const more = document.querySelector(SHOW_MORE_SELECTOR);
-        if (!more || more.disabled || total >= MAX_LOADED_CELLS) return;
+        const isLastBrainPage = IS_BRAIN && Number(more?.dataset.page) >= Number(more?.dataset.pagescount);
+        if (!more || more.disabled || isLastBrainPage || total >= MAX_LOADED_CELLS) return;
         const quietMs = location.href === urlAtLastUserAction ? 10000 : 2000;
         const waitMs = lastUserActionTime + quietMs - Date.now();
         if (waitMs > 0) {
@@ -347,6 +356,10 @@
 
     // Sorting lives in Rozetka's own sort menu as one extra option.
     function mountSortOption() {
+        if (IS_BRAIN) {
+            mountBrainSortOption();
+            return;
+        }
         if (IS_EVA) {
             mountEvaSortOption();
             return;
@@ -369,6 +382,45 @@
         const label = `${texts().cheapestPer} ${typedUnit.trim()}`;
         if (option.textContent !== label) option.textContent = label;
         if (sortIsOn && select.value !== SORT_OPTION_VALUE) select.value = SORT_OPTION_VALUE;
+    }
+
+    // Brain's sort menu is a list of rows; ours is one more row.
+    function mountBrainSortOption() {
+        const label = `${texts().cheapestPer} ${typedUnit.trim()}`;
+        for (const menu of document.querySelectorAll('.sort-menu')) {
+            const list = menu.querySelector('.sort-buttons-list');
+            const current = menu.querySelector('.sort-button-prev-text');
+            if (!list || !current) continue;
+            let option = list.querySelector(`[${EVA_OPTION_ATTRIBUTE}]`);
+            if (!typedUnit.trim()) option?.remove();
+            else {
+                if (!option) {
+                    option = document.createElement('li');
+                    option.className = 'sort-btn';
+                    option.setAttribute(EVA_OPTION_ATTRIBUTE, '');
+                    option.append(document.createElement('span'));
+                    list.append(option);
+                }
+                if (option.firstChild.textContent !== label) option.firstChild.textContent = label;
+            }
+            if (sortIsOn && typedUnit.trim()) {
+                if (current.getAttribute(EVA_SORT_LABEL_ATTRIBUTE) !== label) current.setAttribute(EVA_SORT_LABEL_ATTRIBUTE, label);
+            } else if (current.hasAttribute(EVA_SORT_LABEL_ATTRIBUTE)) {
+                current.removeAttribute(EVA_SORT_LABEL_ATTRIBUTE);
+            }
+        }
+    }
+
+    if (IS_BRAIN) {
+        // Capture runs before the site's handler, which would navigate to our missing link.
+        document.addEventListener('click', (event) => {
+            const row = event.target.closest?.('.sort-btn');
+            if (!row) return;
+            const isOurs = row.hasAttribute(EVA_OPTION_ATTRIBUTE);
+            if (isOurs) event.stopImmediatePropagation();
+            saveSortIsOn(isOurs);
+            if (isOurs) goToFirstPage();
+        }, true);
     }
 
     // EVA's sort menu is its own listbox, so the extra option is one more row in it.
@@ -442,6 +494,25 @@
         });
     }
 
+    function readBrainProducts() {
+        return [...document.querySelectorAll(CELL_SELECTOR)].flatMap((cell) => {
+            // The card holds two price blocks and shows one of them, depending on the layout.
+            const prices = [...cell.querySelectorAll('.br-pp-price')];
+            const priceElement = prices.find((element) => element.offsetWidth) || prices[0];
+            if (!priceElement) return [];
+            for (const other of prices) {
+                if (other !== priceElement) other.removeAttribute(PRICE_PER_UNIT_BADGE_ATTRIBUTE);
+            }
+            const title = cell.querySelector('.br-pp-desc a')?.textContent.trim() || '';
+            return [{ cell, priceElement, title, price: readPrice(priceElement.querySelector('span') || priceElement) }];
+        });
+    }
+
+    function readProducts(idsWithoutDetails) {
+        if (IS_BRAIN) return readBrainProducts();
+        return IS_EVA ? readEvaProducts() : readRozetkaProducts(idsWithoutDetails);
+    }
+
     function readRozetkaProducts(idsWithoutDetails) {
         const products = [];
         for (const tile of document.querySelectorAll(`rz-product-tile, ${CELL_SELECTOR}`)) {
@@ -469,7 +540,7 @@
         const pricedCells = [];
         const idsWithoutDetails = [];
         const titles = [];
-        for (const { cell, priceElement, title, price } of IS_EVA ? readEvaProducts() : readRozetkaProducts(idsWithoutDetails)) {
+        for (const { cell, priceElement, title, price } of readProducts(idsWithoutDetails)) {
             titles.push(title);
             const quantity = typedUnit.trim() ? findQuantityInTitleForTypedUnit(title, typedUnit) : null;
             if (cell && quantity && price) pricedCells.push({ cell, unitPrice: price / quantity });

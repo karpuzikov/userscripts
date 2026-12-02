@@ -1,7 +1,7 @@
 # Rozetka - Price per unit - Continuity
 
 ## Product
-- Version: 0.7.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.8.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -51,6 +51,10 @@
 - A detected kind offers every scale (MB GB TB; мл л; г кг; мм см м), one line each.
 - UI text is Ukrainian under `/ua/`, Russian otherwise.
 - Live (Rozetka SSD, uk): MB/GB/TB shown, GB and TB switch the badges. NOT RUN: Russian pages (the browser was redirected to `/ua/`), EVA, Tampermonkey.
+
+## Brain (0.8.0, 2026-12-03)
+- brain.com.ua: cards `.br-pcg-product-wrapper`, title `.br-pp-desc a`, visible `.br-pp-price`, `.more-articles-link` (appends without URL change; stop at data-page = data-pagescount), extra row in `.sort-buttons-list`.
+- Live (deodorants, uk, мл): all 430 unique products the 19 pages list were loaded and ordered, badged ascending; the site's own sort turns ours off. NOT RUN: Tampermonkey, Russian pages.
 
 ## Next
 - User installs, tests a few categories (SSD, water, toilet paper); then drop `Under construction ⚠️`.
