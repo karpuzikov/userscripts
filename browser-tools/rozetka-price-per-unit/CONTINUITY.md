@@ -1,7 +1,7 @@
 # Rozetka - Price per unit - Continuity
 
 ## Product
-- Version: 0.4.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.4.1 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -36,6 +36,8 @@
 - While sorting: restarts from page 1, clicks `Показати ще` until none (max 1200; not when Only in stock is on, which does it itself).
 - Rozetka renders only about the first 60 tiles; others are ranked by `.g-id` through `common-api.rozetka.com.ua/v1/api/product/details` (60 ids per request).
 - Live: SSD seller=rozetka_only loaded 451/451 and all got an order, alone and with Only in stock (visible top ascending, in stock). NOT RUN: Tampermonkey.
+
+- 0.4.1: counted words match plural forms (банка/банки/банок). Checked against the 8 titles of a saved Red Bull page.
 
 ## Next
 - User installs, tests a few categories (SSD, water, toilet paper); then drop `Under construction ⚠️`.

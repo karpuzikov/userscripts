@@ -24,3 +24,15 @@ test('an X inside a model name is not a multipack multiplier', () => {
   assert.equal(quantity('Apacer AS340X 240GB 2.5" SATAIII', 'GB'), 240);
   assert.equal(quantity('SSD диск Apacer AS2280P4X 256GB NVMe', 'GB'), 256);
 });
+
+test('counted words match their other plural forms', () => {
+  const packOf24 = 'Упаковка енергетичного напою Red Bull 0.25 л x 24 банки (9002490100094)';
+  const packOf12 = 'Упаковка енергетичного напою Red Bull 0.473 л х 12 банок (9002490212117)';
+  for (const typed of ['банка', 'банки', 'банок']) {
+    assert.equal(quantity(packOf24, typed), 24);
+    assert.equal(quantity(packOf12, typed), 12);
+  }
+  assert.equal(quantity('Пиво 6 пляшок', 'пляшка'), 6);
+  assert.equal(quantity('Серветки 3 пачки', 'пачка'), 3);
+  assert.equal(quantity('Туалетний папір 8 рулонів', 'рулони'), 8);
+});
