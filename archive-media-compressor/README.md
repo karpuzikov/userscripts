@@ -1,10 +1,10 @@
 # Archive Media Compressor
 
-Download and double-click `ArchiveMedia v6.00.41.bat`.
+Download and double-click `ArchiveMedia v6.00.42.bat`.
 
 ## Single-file design
 
-`ArchiveMedia v6.00.41.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
+`ArchiveMedia v6.00.42.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
 
 On startup it:
 
@@ -28,7 +28,8 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 - Detects NVIDIA, Intel, and AMD hardware encoding support.
 - Automatically chooses analysis and encode concurrency for the current PC and source storage.
 - Discovers files one directory at a time. It analyzes up to 1,000 files, finishes processing that group, then resumes discovery. The alpha-channel scan uses the same checks as v6.0.39.
-- Standardizes videos to MP4 and photos to JPG.
+- Standardizes videos to MP4 and most photos to JPG.
+- Keeps animated GIFs byte-for-byte and converts single-frame GIFs to PNG, preserving dimensions and transparency. Keeps the original GIF if it cannot be inspected or its PNG name is already occupied.
 - Uses bitrate/resolution rules to avoid unnecessary video re-encoding.
 - Reduces video above 1080p to a 1920x1080-equivalent size.
 - Copies already-suitable MP4/JPEG files unchanged when possible. JPEGs saved above quality 95 are re-encoded at quality 95 (4:2:0).
@@ -36,7 +37,7 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 - Copies camera RAW and unrecognized files unchanged.
 - Reports file count and total size before/after.
 - Prints `[SKIP] <source path>` without an unchanged size comparison or `0 B saved`; meaningful size deltas remain visible for actions that actually produce output.
-- Photo goal: every photo ends up as JPG, or as PNG only when it has real transparency (transparent WebP/AVIF/HEIC/TIFF/GIF are converted to PNG). Format conversions are always kept even if the new file is bigger; the "not smaller" guard only applies to JPEG re-encodes and video.
+- Photos typically become JPG, or PNG when they have transparency (including transparent WebP, AVIF, HEIC, and TIFF). Format conversions are always kept even if the new file is bigger; the "not smaller" guard only applies to JPEG re-encodes and video.
 - Never creates `x [png].jpg`-style copies: when two sources map to the same output name (e.g. `x.jpg` + `x.png`), the first keeps the name; in **Replace** mode a same-group collision can delete the other source (`[OVERWRITTEN]`). Replace keeps originals involved in cross-group collisions (`[SAME NAME KEPT]`). **Copy** skips the other source.
 - Writes failed-file details to `ArchiveMedia_errors.txt`.
 - When files fail because they are locked or access is denied, offers `Retry them [R] / Continue [Enter]` and reprocesses only those files. Short locks on the final move are retried automatically (5 attempts, 2 s apart); read-only destinations are overwritten as before.
@@ -44,13 +45,13 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 
 ## Download
 
-[Download ArchiveMedia v6.00.41.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.41.bat)
+[Download ArchiveMedia v6.00.42.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.42.bat)
 
 ## Important
 
 JPEG conversion/resizing is not mathematically lossless. Existing JPEG files already within the configured size limit are copied unchanged unless saved above quality 95.
 
-**v6.0.41 - Under construction ⚠️:** incremental discovery, batch sequencing, and PNG handling were verified on Windows with a 1,002-file fixture in Copy and Replace modes. Oversized MP4s left by older runs remain in place. Manually inspect prior outputs before cleanup.
+**v6.0.42 - Under construction ⚠️:** GIF handling was verified on Windows in Copy and Replace modes using animated, single-frame, transparent, unreadable, and same-name fixtures. Oversized MP4s left by older runs remain in place. Manually inspect prior outputs before cleanup.
 
 **Safety:** v6.0.13 could delete differently named source files in Replace mode after accepting a larger remux. If that occurred, recover originals from an independent backup where available.
 
