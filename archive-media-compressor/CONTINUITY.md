@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.42.bat` (semantic version 6.0.42), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.41.bat`.
+- Current working build: `ArchiveMedia v6.00.43.bat` (semantic version 6.0.43), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.42.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -200,3 +200,7 @@
 ## Media-only log - ArchiveMedia v6.0.42 (2026-12-03)
 - User does not want non-picture/non-video files listed. Result lines print only for RAW/photo/video extensions; other files are still skipped/copied as before and counted in totals; failures still print.
 - Diagnostics from v6.0.41 stay; stall still undiagnosed.
+
+## No repeated video encodes - ArchiveMedia v6.0.43 (2026-12-03)
+- User: some videos were processed on every run. Measured on their file: 450x450, 0.44 s, own av1_nvenc output at 2.22 Mb/s > SD threshold 2.1 Mb/s, so each run re-encoded it for a few hundred bytes.
+- Within 1080p, a video whose stream encoder tag names NVENC/QSV/AMF/libx265 is now treated as compliant. This also covers other FFmpeg hardware encodes, whatever their bitrate.
