@@ -1,10 +1,10 @@
 # Archive Media Compressor
 
-Download and double-click `ArchiveMedia v6.00.40.bat`.
+Download and double-click `ArchiveMedia v6.00.41.bat`.
 
 ## Single-file design
 
-`ArchiveMedia v6.00.40.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
+`ArchiveMedia v6.00.41.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
 
 On startup it:
 
@@ -27,7 +27,7 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 - Recursively preserves the source folder structure.
 - Detects NVIDIA, Intel, and AMD hardware encoding support.
 - Automatically chooses analysis and encode concurrency for the current PC and source storage.
-- Analyzes up to 1,000 files, finishes processing that group, then starts analyzing the next group. The alpha-channel scan uses the same checks as v6.0.39.
+- Discovers files one directory at a time. It analyzes up to 1,000 files, finishes processing that group, then resumes discovery. The alpha-channel scan uses the same checks as v6.0.39.
 - Standardizes videos to MP4 and photos to JPG.
 - Uses bitrate/resolution rules to avoid unnecessary video re-encoding.
 - Reduces video above 1080p to a 1920x1080-equivalent size.
@@ -44,13 +44,13 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 
 ## Download
 
-[Download ArchiveMedia v6.00.40.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.40.bat)
+[Download ArchiveMedia v6.00.41.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.41.bat)
 
 ## Important
 
 JPEG conversion/resizing is not mathematically lossless. Existing JPEG files already within the configured size limit are copied unchanged unless saved above quality 95.
 
-**v6.0.40 - Under construction ⚠️:** batch sequencing and PNG handling were verified on Windows with a 1,002-file fixture in Copy and Replace modes. Oversized MP4s left by older runs remain in place. Manually inspect prior outputs before cleanup.
+**v6.0.41 - Under construction ⚠️:** incremental discovery, batch sequencing, and PNG handling were verified on Windows with a 1,002-file fixture in Copy and Replace modes. Oversized MP4s left by older runs remain in place. Manually inspect prior outputs before cleanup.
 
 **Safety:** v6.0.13 could delete differently named source files in Replace mode after accepting a larger remux. If that occurred, recover originals from an independent backup where available.
 
