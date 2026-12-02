@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rozetka - Price per unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.5.0
+// @version      0.6.0
 // @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka and EVA catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
@@ -89,6 +89,24 @@
         return quantity > 0 ? quantity : null;
     }
 
+    // One suggestion per kind of quantity; the larger unit is offered when typical products reach it.
+    const DETECTABLE_UNITS = [
+        { small: 'GB' }, { small: 'мл', large: 'л' }, { small: 'г', large: 'кг' }, { small: 'м' },
+        { small: 'mAh' }, { small: 'шт' }, { small: 'банка' }, { small: 'пляшка' }, { small: 'пачка' }, { small: 'рулон' },
+    ];
+
+    // Units named by at least a fifth of the titles, most frequent first.
+    function detectUnits(titles) {
+        const minimumCount = Math.max(2, Math.ceil(titles.length / 5));
+        return DETECTABLE_UNITS.flatMap(({ small, large }) => {
+            const quantities = titles.map((title) => findQuantityInTitleForTypedUnit(title, small))
+                .filter(Boolean).sort((a, b) => a - b);
+            if (quantities.length < minimumCount) return [];
+            const median = quantities[Math.floor(quantities.length / 2)];
+            return [{ unit: large && median >= 1000 ? large : small, count: quantities.length }];
+        }).sort((a, b) => b.count - a.count);
+    }
+
     function formatNumberForBadge(value) {
         if (value >= 100) return Math.round(value).toLocaleString('uk-UA');
         if (value >= 1) return value.toLocaleString('uk-UA', { maximumFractionDigits: 2 });
@@ -96,7 +114,7 @@
     }
 
     if (typeof module !== 'undefined') {
-        module.exports = { findQuantityInTitleForTypedUnit, formatNumberForBadge };
+        module.exports = { findQuantityInTitleForTypedUnit, formatNumberForBadge, detectUnits };
         return;
     }
 
@@ -196,6 +214,20 @@
             font-variant-numeric: tabular-nums;
             white-space: nowrap;
         }
+        #${PRICE_PER_UNIT_INPUT_ID}-units { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+        #${PRICE_PER_UNIT_INPUT_ID}-units:empty { display: none; }
+        #${PRICE_PER_UNIT_INPUT_ID}-units button {
+            min-height: 32px;
+            padding: 0 12px;
+            background: #2B3139;
+            border: 1px solid #474D57;
+            border-radius: 6px;
+            color: #EAECEF;
+            font: inherit;
+            cursor: pointer;
+        }
+        #${PRICE_PER_UNIT_INPUT_ID}-units button[aria-pressed="true"] { border-color: #C6F432; color: #C6F432; }
+        #${PRICE_PER_UNIT_INPUT_ID}-units button:focus-visible { outline: 2px solid #3B82F6; }
         [${EVA_SORT_LABEL_ATTRIBUTE}] { font-size: 0 !important; }
         [${EVA_SORT_LABEL_ATTRIBUTE}]::after { content: attr(${EVA_SORT_LABEL_ATTRIBUTE}); font-size: 14px; }
     `;
@@ -227,7 +259,15 @@
         input.value = typedUnit;
         input.addEventListener('input', () => saveTypedUnit(input.value));
         unitLabel.append(input);
-        row.append(unitLabel);
+        const suggestions = document.createElement('div');
+        suggestions.id = `${PRICE_PER_UNIT_INPUT_ID}-units`;
+        suggestions.addEventListener('click', (event) => {
+            const unit = event.target.closest('button')?.value;
+            if (!unit) return;
+            input.value = unit;
+            saveTypedUnit(unit);
+        });
+        row.append(unitLabel, suggestions);
         // Stay outside Angular's own filter stack, which it controls on updates.
         anchor.before(row);
     }
@@ -417,7 +457,9 @@
     function updatePricePerUnitBadges() {
         const pricedCells = [];
         const idsWithoutDetails = [];
+        const titles = [];
         for (const { cell, priceElement, title, price } of IS_EVA ? readEvaProducts() : readRozetkaProducts(idsWithoutDetails)) {
+            titles.push(title);
             const quantity = typedUnit.trim() ? findQuantityInTitleForTypedUnit(title, typedUnit) : null;
             if (cell && quantity && price) pricedCells.push({ cell, unitPrice: price / quantity });
             if (!priceElement) continue;
@@ -433,11 +475,37 @@
             }
         }
         sortCellsByUnitPrice(pricedCells);
+        showDetectedUnits(titles);
         mountSortOption();
         if (sortIsOn && typedUnit.trim()) {
             fetchDetails(idsWithoutDetails);
             loadNextPage();
         }
+    }
+
+    let detectedTitlesKey = '';
+    let detectedUnits = [];
+
+    function showDetectedUnits(titles) {
+        const container = document.getElementById(`${PRICE_PER_UNIT_INPUT_ID}-units`);
+        if (!container) return;
+        const titlesKey = `${location.pathname} ${titles.length} ${titles[0]}`;
+        if (titlesKey !== detectedTitlesKey) {
+            detectedTitlesKey = titlesKey;
+            detectedUnits = detectUnits(titles);
+        }
+        // Rebuild only on change: every rewrite would wake the MutationObserver again.
+        const signature = `${detectedUnits.map(({ unit }) => unit).join()}|${typedUnit.trim()}`;
+        if (container.dataset.signature === signature) return;
+        container.dataset.signature = signature;
+        container.replaceChildren(...detectedUnits.map(({ unit }) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.value = unit;
+            button.textContent = unit;
+            button.setAttribute('aria-pressed', String(unit === typedUnit.trim()));
+            return button;
+        }));
     }
 
     // Reorders with CSS `order` only, so Angular keeps owning the DOM. Cells without a unit price go last.
