@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.44.bat` (semantic version 6.0.44), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.43.bat`.
+- Current working build: `ArchiveMedia v6.00.45.bat` (semantic version 6.0.45), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.44.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -207,3 +207,6 @@
 
 ## GIF is never video - ArchiveMedia v6.0.44 (2026-12-03)
 - User: never asked for GIF to video. .gif moved from video to photo extensions; animated GIFs (frame count not 1) are left unchanged; .apng removed from video extensions (copied/skipped as an unknown file).
+
+## Program images left alone - ArchiveMedia v6.0.45 (2026-12-03)
+- User asked not to process images that are part of a program and accepted the folder rule: folders with .exe/.dll files or named *_files, plus subfolders. Videos are unaffected. The picked root is exempt so one stray .exe there cannot disable the whole run.
