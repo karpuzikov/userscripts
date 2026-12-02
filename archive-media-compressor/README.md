@@ -1,10 +1,10 @@
 # Archive Media Compressor
 
-Download and double-click `ArchiveMedia v6.00.42.bat`.
+Download and double-click `ArchiveMedia v6.00.43.bat`.
 
 ## Single-file design
 
-`ArchiveMedia v6.00.42.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
+`ArchiveMedia v6.00.43.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
 
 On startup it:
 
@@ -34,7 +34,7 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 - Reduces video above 1080p to a 1920x1080-equivalent size.
 - Copies already-suitable MP4/JPEG files unchanged when possible. JPEGs saved above quality 95 are re-encoded at quality 95 (4:2:0).
 - Limits converted photos to a 4096x2160-equivalent size.
-- Copies camera RAW and unrecognized files unchanged.
+- Scans only supported picture and video extensions. Copies camera RAW unchanged in Copy mode and leaves it in place in Replace mode. Other files are excluded before analysis.
 - Reports file count and total size before/after.
 - Prints `[SKIP] <source path>` without an unchanged size comparison or `0 B saved`; meaningful size deltas remain visible for actions that actually produce output.
 - Photos typically become JPG, or PNG when they have transparency (including transparent WebP, AVIF, HEIC, and TIFF). Format conversions are always kept even if the new file is bigger; the "not smaller" guard only applies to JPEG re-encodes and video.
@@ -45,13 +45,13 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 
 ## Download
 
-[Download ArchiveMedia v6.00.42.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.42.bat)
+[Download ArchiveMedia v6.00.43.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.43.bat)
 
 ## Important
 
 JPEG conversion/resizing is not mathematically lossless. Existing JPEG files already within the configured size limit are copied unchanged unless saved above quality 95.
 
-**v6.0.42 - Under construction ⚠️:** GIF handling was verified on Windows in Copy and Replace modes using animated, single-frame, transparent, unreadable, and same-name fixtures. Oversized MP4s left by older runs remain in place. Manually inspect prior outputs before cleanup.
+**v6.0.43 - Under construction ⚠️:** media-only discovery was verified on Windows in Copy and Replace modes with mixed-file fixtures. Oversized MP4s left by older runs remain in place. Manually inspect prior outputs before cleanup.
 
 **Safety:** v6.0.13 could delete differently named source files in Replace mode after accepting a larger remux. If that occurred, recover originals from an independent backup where available.
 
