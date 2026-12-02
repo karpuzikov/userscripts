@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.39.bat` (semantic version 6.0.39), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.38.bat`.
+- Current working build: `ArchiveMedia v6.00.40.bat` (semantic version 6.0.40), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.39.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -185,3 +185,9 @@
 - User: 700 GB picture folder on HDD, scan >20 h. Cause: PNGs with an alpha channel were checked by a per-pixel PowerShell loop (measured ~1.1 s per megapixel on pwsh 7.7; ~9 s per 4K PNG, ~35 s per 8K upscale) - opaque ones scan every pixel.
 - Removed the System.Drawing pixel scan. PNG without an alpha channel = opaque; with one, the existing ImageMagick `%[fx:minima.a]` check (< 250/255) decides (~0.7 s for a 49 MB 4K PNG, mostly decode). Same rule, verified on Linux harness: opaque-alpha PNG -> JPG, transparent PNG -> preserved, no-alpha PNG -> JPG.
 - Not changed: HDD analysis parallelism (4-8). Windows runtime: **NOT RUN**.
+
+## Continuous scan + processing pipeline - ArchiveMedia v6.0.40 (2026-12-02)
+- User request: no batches/chunks; CPU scans continuously while the GPU processes ready files. Replaces enumerate-all -> sort-all -> analyze-all -> process-all.
+- `Invoke-ArchiveMediaScanPipeline` (generator piped into the existing processing `ForEach-Object -Parallel`): (1) producer thread walks folders (DirectoryInfo enumeration, no per-file stat; reparse points skipped; Copy mode re-creates folders as it goes) and queues each folder's files sorted .jpg/.mp4 first; (2) `$AnalysisParallel` analysis threads consume a BlockingCollection (cap 2000); (3) the main thread releases results in scan order (keeps the "first file owns the output name" collision rule), applies the Replace/Copy collision handling, and yields each task to processing immediately. Processing blocks the generator while all workers are busy.
+- Retry-locked-files pass reuses `$tasks` (scriptblock closure). "No files found" is now raised after the run when zero files were scanned. Progress line: found / analyzed / queued / done.
+- Photos still convert on the CPU (ImageMagick); only video uses the GPU encoder. Linux harness (pwsh 7.7, stub magick): Copy + Replace, collisions, 2400 files (processing started ~2 s before the last analysis), empty folder. Windows runtime: **NOT RUN**.
