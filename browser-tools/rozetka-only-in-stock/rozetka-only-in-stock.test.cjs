@@ -51,7 +51,7 @@ function makeTile({ unavailable = false, status = '' } = {}) {
   return tile;
 }
 
-function start({ remembered = false, tiles = [], extraPages = [], filtersHydrated = true, manualShowMore = false } = {}) {
+function start({ remembered = false, tiles = [], extraPages = [], filtersHydrated = true, manualShowMore = false, href, session = new Map() } = {}) {
   const root = makeElement();
   const head = makeElement();
   const filters = makeElement();
@@ -74,7 +74,7 @@ function start({ remembered = false, tiles = [], extraPages = [], filtersHydrate
   };
   paginator.querySelector = (selector) => selector === '[data-testid="show_more_btn"]' && extraPages.length ? showMore : null;
   const saved = new Map(remembered ? [['rz-only-in-stock-enabled', '1']] : []);
-  const location = { href: 'https://hard.rozetka.com.ua/ua/videocards/c80087/' };
+  const location = { href: href || 'https://hard.rozetka.com.ua/ua/videocards/c80087/' };
   const document = {
     documentElement: root,
     head,
@@ -88,7 +88,14 @@ function start({ remembered = false, tiles = [], extraPages = [], filtersHydrate
     getElementById: (id) => [...head.children, ...sidebarContents.children, ...filters.children].find((e) => e.id === id) || null,
     addEventListener: (type, fn) => documentListeners.push({ type, fn }),
   };
+  const jumps = [];
+  location.replace = (url) => jumps.push(url);
   const context = {
+    sessionStorage: {
+      getItem: (key) => session.get(key) ?? null,
+      setItem: (key, value) => session.set(key, value),
+      removeItem: (key) => session.delete(key),
+    },
     document,
     localStorage: {
       getItem: (key) => saved.get(key) ?? null,
@@ -108,6 +115,7 @@ function start({ remembered = false, tiles = [], extraPages = [], filtersHydrate
   const source = fs.existsSync(scriptPath) ? fs.readFileSync(scriptPath, 'utf8') : '';
   vm.runInNewContext(source, context, { filename: scriptPath });
   return {
+    jumps,
     root, head, filters, sidebarContents, paginator, tiles, saved, location, extraPages,
     moreClicks: () => moreClicks,
     button: () => sidebarContents.children.find((e) => e.id === 'rz-only-in-stock'),
@@ -244,4 +252,15 @@ test('next show more waits for both the URL commit and the new tiles, in either 
   tiles.push(makeTile());
   app.change();
   assert.equal(app.moreClicks(), 3);
+});
+
+test('a later page with nothing in stock jumps to page 1 once', () => {
+  const base = 'https://hard.rozetka.com.ua/ua/ssd/c80109/';
+  const session = new Map();
+  const open = () => start({
+    remembered: true, session, href: `${base}page=4;seller=rozetka_only/`,
+    tiles: [makeTile({ unavailable: true })],
+  });
+  assert.deepEqual([...open().jumps], [`${base}seller=rozetka_only/`]);
+  assert.deepEqual([...open().jumps], [], 'no reload loop when nothing at all is in stock');
 });

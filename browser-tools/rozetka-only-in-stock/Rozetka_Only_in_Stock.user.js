@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rozetka - Only in stock
 // @namespace    https://rozetka.com.ua/
-// @version      1.1.2
+// @version      1.1.3
 // @description  Add an Only in stock toggle to Rozetka's catalog filters.
 // @match        https://*.rozetka.com.ua/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-only-in-stock/Rozetka_Only_in_Stock.user.js
@@ -17,6 +17,7 @@
     const STORAGE_KEY = 'rz-only-in-stock-enabled';
     const HIDDEN_CLASS = 'rz-stock-hidden';
     const PAGER_HIDDEN_CLASS = 'rz-stock-paginator-hidden';
+    const FIRST_PAGE_JUMP_KEY = 'rz-only-in-stock-first-page-jump';
     const MAX_LOADED_TILES = 1200;
     const USER_NAVIGATION_COMMIT_TIMEOUT_MS = 10000;
     const NEW_LISTING_RENDER_SETTLE_MS = 1500;
@@ -162,6 +163,22 @@
         filters.before(button);
     }
 
+    // A listing opened on a later page only loads forward, so earlier in-stock products are never seen.
+    function goToFirstPageIfNothingInStock(count) {
+        const firstPageUrl = location.href.replace(/([/;])page=\d+[;/]/, '$1');
+        try {
+            if (count) return sessionStorage.removeItem(FIRST_PAGE_JUMP_KEY);
+            const tiles = [...document.querySelectorAll('rz-catalog-tile-placeholder')];
+            // Unrendered tiles may still turn out to be available.
+            if (firstPageUrl === location.href || !tiles.length || !tiles.every(isUnavailable)
+                || !tiles.every((tile) => tile.querySelector('rz-product-tile'))) return;
+            // Once per listing: loading from page 1 ends on page=N again when nothing at all is in stock.
+            if (sessionStorage.getItem(FIRST_PAGE_JUMP_KEY) === firstPageUrl) return;
+            sessionStorage.setItem(FIRST_PAGE_JUMP_KEY, firstPageUrl);
+            location.replace(firstPageUrl);
+        } catch { /* Without storage the loop guard cannot work, so stay on this page. */ }
+    }
+
     function loadRemainingPages(count) {
         if (route !== location.href) {
             route = location.href;
@@ -192,6 +209,7 @@
                 more || loading ? 'Only in stock (loading...)' : `Only in stock (${count})`;
         }
 
+        if (!more && button && !loading && !partial) goToFirstPageIfNothingInStock(count);
         if (!more || more.disabled || loading || partial) return;
         const userNavigationWaitMs = getMillisecondsUntilUserNavigationSettles();
         if (userNavigationWaitMs) {
