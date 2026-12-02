@@ -1,10 +1,10 @@
 # Archive Media Compressor
 
-Download and double-click `ArchiveMedia v6.00.45.bat`.
+Download and double-click `ArchiveMedia v6.00.46.bat`.
 
 ## Single-file design
 
-`ArchiveMedia v6.00.45.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
+`ArchiveMedia v6.00.46.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
 
 On startup it:
 
@@ -24,9 +24,10 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 - After picking a source folder that has subfolders, they are listed in the terminal, all checked by default: **Up/Down** move, **Enter** (or Space) checks/unchecks, **Enter** on the last row **Continue ->** starts, **A** all, **N** none, **Esc** cancels. Files lying directly in the picked folder are always processed; unchecked subfolders are left out. In Copy mode the output goes to `<destination>\<picked folder name>`.
 - Accepts several source folders: after each source, press **A** to add another or **Enter** to start. Sources run one after another; in Copy mode each goes into its own subfolder of the destination.
 - Remembers folder locations under `Documents\Karpuzikov Tools\ArchiveMedia\settings.json` without requiring a settings window.
+- Resume restores the last session's mode, folders, exclusions, and worker setting. Successful files are checkpointed under LocalAppData and skipped if file size and modification time still match. Resume is available for sessions started with this release.
 - Recursively preserves the source folder structure.
 - Detects NVIDIA, Intel, and AMD hardware encoding support.
-- Automatically chooses analysis and encode concurrency for the current PC and source storage.
+- Automatically chooses analysis concurrency for the current PC and source storage. Auto processing starts at four workers and tries up to eight on successive comparable groups dominated by video encodes. Choose Fixed 4 to disable trials.
 - Discovers files one directory at a time. It analyzes up to 1,000 files, finishes processing that group, then resumes discovery. The alpha-channel scan uses the same checks as v6.0.39.
 - Standardizes videos to MP4 and most photos to JPG.
 - Keeps animated GIFs byte-for-byte and converts single-frame GIFs to PNG, preserving dimensions and transparency. Keeps the original GIF if it cannot be inspected or its PNG name is already occupied.
@@ -39,20 +40,20 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 - Reports file count and total size before/after.
 - Prints `[SKIP] <source path>` without an unchanged size comparison or `0 B saved`; meaningful size deltas remain visible for actions that actually produce output.
 - Photos typically become JPG, or PNG when they have transparency (including transparent WebP, AVIF, HEIC, and TIFF). Format conversions are always kept even if the new file is bigger; the "not smaller" guard only applies to JPEG re-encodes and video.
-- Never creates `x [png].jpg`-style copies: when two sources map to the same output name (e.g. `x.jpg` + `x.png`), the first keeps the name; in **Replace** mode a same-group collision can delete the other source (`[OVERWRITTEN]`). Replace keeps originals involved in cross-group collisions (`[SAME NAME KEPT]`). **Copy** skips the other source.
+- Never creates `x [png].jpg`-style copies: when two sources map to the same output name (e.g. `x.jpg` + `x.png`), the first keeps the name; interactive **Replace** sessions keep colliding originals (`[SAME NAME KEPT]`). **Copy** skips the other source.
 - Writes failed-file details to `ArchiveMedia_errors.txt`.
 - When files fail because they are locked or access is denied, offers `Retry them [R] / Continue [Enter]` and reprocesses only those files. Short locks on the final move are retried automatically (5 attempts, 2 s apart); read-only destinations are overwritten as before.
 - Rejects any photo/video conversion or remux whose output is equal to or larger than its source. In **Copy** mode, writes an unchanged copy with the original extension and relative path, without overwriting an existing fallback file. In **Replace** mode, discards the candidate and leaves the original untouched.
 
 ## Download
 
-[Download ArchiveMedia v6.00.45.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.45.bat)
+[Download ArchiveMedia v6.00.46.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.46.bat)
 
 ## Important
 
 JPEG conversion/resizing is not mathematically lossless. Existing JPEG files already within the configured size limit are copied unchanged unless saved above quality 95.
 
-**v6.0.45 - Under construction ⚠️:** the still-image size and resolution limits were verified on Windows in Copy and Replace modes. Oversized MP4s left by older runs remain in place. Manually inspect prior outputs before cleanup.
+**v6.0.46 - Under construction ⚠️:** resume was verified on Windows in Copy and Replace modes. Auto worker selection was verified with controlled throughput samples. Oversized MP4s left by older runs remain in place. Manually inspect prior outputs before cleanup.
 
 **Safety:** v6.0.13 could delete differently named source files in Replace mode after accepting a larger remux. If that occurred, recover originals from an independent backup where available.
 
