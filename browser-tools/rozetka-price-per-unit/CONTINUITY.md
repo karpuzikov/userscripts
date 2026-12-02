@@ -1,7 +1,7 @@
 # Rozetka - Price per unit - Continuity
 
 ## Product
-- Version: 0.3.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.4.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -25,12 +25,17 @@
 
 ## Known limits
 - Only titles are parsed; a quantity missing from the title gives no badge.
-- Sort (0.3.0): an extra option `Дешевші за <unit>` in Rozetka's own `select#sort`; its change event is stopped in document capture so Angular never navigates to it. Remembered in `localStorage['rozetka-price-per-unit-sort']`. CSS `order` only; ranks rendered products of the loaded pages. Never add own sort controls.
+- Sort (0.3.0): an extra option `Дешевші за <unit>` in Rozetka's own `select#sort`; its change event is stopped in document capture so Angular never navigates to it. Remembered in `localStorage['rozetka-price-per-unit-sort']`. CSS `order` only; ranks every loaded cell. Never add own sort controls.
 - Off-screen lazy tiles get badges once rendered.
 
 ## Live test 0.3.0 (2026-12-03)
 - Built-in browser, exact file injected, SSD `seller=rozetka_only`: PASS option appears, 60/60 badged and ascending; PASS switching to the native cheapest sort navigates and clears the order. NOT RUN: Tampermonkey, together with Only in stock, multi-page listing.
 - Multiplier must not start inside a word (`SN850X 4TB` was read as 850 x 4 TB).
+
+## All pages (0.4.0, 2026-12-03)
+- While sorting: restarts from page 1, clicks `Показати ще` until none (max 1200; not when Only in stock is on, which does it itself).
+- Rozetka renders only about the first 60 tiles; others are ranked by `.g-id` through `common-api.rozetka.com.ua/v1/api/product/details` (60 ids per request).
+- Live: SSD seller=rozetka_only loaded 451/451 and all got an order, alone and with Only in stock (visible top ascending, in stock). NOT RUN: Tampermonkey.
 
 ## Next
 - User installs, tests a few categories (SSD, water, toilet paper); then drop `Under construction ⚠️`.
