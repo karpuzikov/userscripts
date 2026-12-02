@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.41.bat` (semantic version 6.0.41), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.40.bat`.
+- Current working build: `ArchiveMedia v6.00.42.bat` (semantic version 6.0.42), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.41.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -196,3 +196,7 @@
 - User sees stalls during scanning in v6.0.40. Cause NOT diagnosed; this build only adds counters, no behavior fix.
 - A monitor thread prints `[DIAG]` every 5 s, also to `%LOCALAPPDATA%\Karpuzikov Tools\ArchiveMedia\diag.txt`: rates, queue depths, held results, busy analyzers, slowest file, main-thread time blocked on processing, queue-full time, folder listing/sort time.
 - Next: read the user's log from a stall. Windows test of the extracted, patched ps1 (Copy child run, 62 images, SSD, av1_nvenc): completed, DIAG lines printed. BAT launch, pickers, Replace, video and HDD: **NOT RUN**.
+
+## Media-only log - ArchiveMedia v6.0.42 (2026-12-03)
+- User does not want non-picture/non-video files listed. Result lines print only for RAW/photo/video extensions; other files are still skipped/copied as before and counted in totals; failures still print.
+- Diagnostics from v6.0.41 stay; stall still undiagnosed.
