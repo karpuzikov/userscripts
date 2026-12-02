@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { findQuantityInTitleForTypedUnit: quantity } = require('./Rozetka_Price_per_Unit.user.js');
+const { findQuantityInTitleForTypedUnit: quantity, detectUnits } = require('./Rozetka_Price_per_Unit.user.js');
 
 test('reads quantities in the typed unit, multipacks and counted words', () => {
   assert.equal(quantity('SSD диск Kingston NV3 1TB M.2 2280 NVMe PCIe 4.0 x4 (SNV3S/1000G)', 'GB'), 1000);
@@ -35,4 +35,12 @@ test('counted words match their other plural forms', () => {
   assert.equal(quantity('Пиво 6 пляшок', 'пляшка'), 6);
   assert.equal(quantity('Серветки 3 пачки', 'пачка'), 3);
   assert.equal(quantity('Туалетний папір 8 рулонів', 'рулони'), 8);
+});
+
+test('detects the units the titles actually use', () => {
+  const units = (titles) => detectUnits(titles).map(({ unit }) => unit);
+  assert.deepEqual(units(['SSD 1TB M.2', 'SSD 256GB 2.5"', 'SSD 480GB']), ['GB']);
+  assert.deepEqual(units(['Red Bull 0.25 л x 24 банки', 'Red Bull 0.355 л х 24 банки']), ['л', 'банка']);
+  assert.deepEqual(units(['Дезодорант 150 мл', 'Дезодорант 50 мл', 'Дезодорант-стік, 50 г']), ['мл']);
+  assert.deepEqual(units(['Чохол', 'Кабель']), []);
 });
