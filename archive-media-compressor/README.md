@@ -1,10 +1,10 @@
 # Archive Media Compressor
 
-Download and double-click `ArchiveMedia v6.00.42.bat`.
+Download and double-click `ArchiveMedia v6.00.43.bat`.
 
 ## Single-file design
 
-`ArchiveMedia v6.00.42.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
+`ArchiveMedia v6.00.43.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
 
 On startup it:
 
@@ -28,7 +28,7 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 - Detects NVIDIA, Intel, and AMD hardware encoding support.
 - Automatically chooses analysis and encode concurrency for the current PC and source storage.
 - Standardizes videos to MP4 and photos to JPG.
-- Uses bitrate/resolution rules to avoid unnecessary video re-encoding.
+- Uses bitrate/resolution rules to avoid unnecessary video re-encoding. A video within 1080p that was already encoded by NVENC/QSV/AMF/libx265 through FFmpeg (stream encoder tag) is never encoded again.
 - Reduces video above 1080p to a 1920x1080-equivalent size.
 - Copies already-suitable MP4/JPEG files unchanged when possible. JPEGs saved above quality 95 are re-encoded at quality 95 (4:2:0).
 - Limits converted photos to a 4096x2160-equivalent size.
@@ -43,13 +43,13 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 
 ## Download
 
-[Download ArchiveMedia v6.00.42.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.42.bat)
+[Download ArchiveMedia v6.00.43.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.43.bat)
 
 ## Important
 
 JPEG conversion/resizing is not mathematically lossless. Existing JPEG files already within the configured size limit are copied unchanged unless saved above quality 95.
 
-**v6.0.42 - Under construction ⚠️:** the no-growth guard is implemented but has not yet passed real Windows runtime testing. The new version does not remove oversized MP4s left by older runs. Manually inspect prior outputs before cleanup.
+**v6.0.43 - Under construction ⚠️:** the no-growth guard is implemented but has not yet passed real Windows runtime testing. The new version does not remove oversized MP4s left by older runs. Manually inspect prior outputs before cleanup.
 
 **Safety:** v6.0.13 could delete differently named source files in Replace mode after accepting a larger remux. If that occurred, recover originals from an independent backup where available.
 
