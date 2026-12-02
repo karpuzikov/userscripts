@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RuTracker - Bulk Torrent Downloader
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.0
+// @version      1.0.1
 // @description  Download all .torrent metadata files from your RuTracker torrent listing, across every page, into a selected folder.
 // @match        https://rutracker.org/forum/tracker.php*
 // @homepageURL  https://github.com/karpuzikov/userscripts/tree/main/browser-tools/rutracker-bulk-torrent-downloader
@@ -100,26 +100,34 @@
 
     async function request(url, signal, options = {}) {
         const r = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal, ...options });
+        if (r.status === 429) {
+            const retry = r.headers.get('Retry-After');
+            throw new Error('Rate limited. Resume later in the same folder' + (retry ? ' (Retry-After: ' + retry + ')' : '') + '.');
+        }
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r;
     }
 
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    let preferredMethod = 'GET';
 
     async function download(id, url, signal) {
         // RuTracker's normal download flow uses a per-topic bb_dl cookie.
         document.cookie = 'bb_dl=' + id + '; Path=/forum/; Secure; SameSite=Lax';
         const referrer = location.origin + '/forum/viewtopic.php?t=' + id;
-        let r = await request(url, signal, { referrer });
-        let bytes = new Uint8Array(await r.arrayBuffer());
-        if (!isTorrent(bytes)) {
-            r = await request(url, signal, {
-                method: 'POST', body: new URLSearchParams({ t: id }), referrer
-            });
-            bytes = new Uint8Array(await r.arrayBuffer());
+        const methods = [preferredMethod, preferredMethod === 'GET' ? 'POST' : 'GET'];
+        for (const method of methods) {
+            const options = method === 'POST'
+                ? { method, body: new URLSearchParams({ t: id }), referrer }
+                : { method, referrer };
+            const r = await request(url, signal, options);
+            const bytes = new Uint8Array(await r.arrayBuffer());
+            if (isTorrent(bytes)) {
+                preferredMethod = method;
+                return bytes;
+            }
         }
-        if (!isTorrent(bytes)) throw new Error('Server did not return a valid .torrent for topic ' + id);
-        return bytes;
+        throw new Error('Server did not return a valid .torrent for topic ' + id);
     }
 
     button.addEventListener('click', async () => {
@@ -149,7 +157,7 @@
                 if (!next) break;
                 const [offset, url] = next;
                 status.textContent = 'Scanning pages: ' + visited.size + ' | ' + torrents.size + ' torrents';
-                await wait(1000);
+                await wait(100);
                 const r = await request(url, signal);
                 const data = await r.arrayBuffer();
                 const type = r.headers.get('content-type') || '';
@@ -180,7 +188,7 @@
                 try { await writable.write(bytes); await writable.close(); }
                 catch (e) { try { await writable.abort(); } catch {} throw e; }
                 saved++;
-                await wait(1500);
+                await wait(200);
             }
             status.textContent = 'Done: ' + saved + ' saved, ' + skipped + ' existing (' + total + ' total).';
         } catch (e) {
