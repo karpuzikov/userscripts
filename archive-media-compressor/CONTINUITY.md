@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.47.bat` (semantic version 6.0.47), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.46.bat`.
+- Current working build: `ArchiveMedia v6.00.48.bat` (semantic version 6.0.48), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.47.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -222,3 +222,6 @@
 - Now Replace-mode skips are recorded and printed by the scan thread itself; other tasks wait in our own queue and are handed over only when a worker is free.
 - Still possible: analysis itself slows on folders of slow-to-read files (results are released in scan order).
 - The first v6.0.47 upload carried two payloads (build script variable clash); rebuilt. Verify every build by running the BAT's own extraction line and comparing the ps1.
+
+## No flickering progress line - ArchiveMedia v6.0.48 (2026-12-03)
+- User: the "Scanning and processing" line flickers. Write-Progress removed; the same counters now go to the console window title.
