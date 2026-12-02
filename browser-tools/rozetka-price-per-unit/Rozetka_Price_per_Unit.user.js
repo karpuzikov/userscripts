@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rozetka - Price per unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.2.0
+// @version      0.3.0
 // @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
@@ -26,7 +26,7 @@
     const NUMBER_PATTERN = '(\\d+(?:[.,]\\d+)?)';
     const NOT_PART_OF_WORD_BEFORE = '(?<![\\p{L}\\d.,])';
     const NOT_PART_OF_WORD_AFTER = '(?![\\p{L}])';
-    const MULTIPLIER_BEFORE_PATTERN = /(\d+)\s*(?:шт\.?|pcs)?\s*(?:[xх×*]|шт\.?\s*по)\s*$/iu;
+    const MULTIPLIER_BEFORE_PATTERN = /(?<![\p{L}\d.,])(\d+)\s*(?:шт\.?|pcs)?\s*(?:[xх×*]|шт\.?\s*по)\s*$/iu;
     const MULTIPLIER_AFTER_PATTERN = /^\s*(?:[xх×*]\s*(\d+)|(\d+)\s*(?:шт|pcs))/iu;
     // "Набір пива 12 банок ... 0,5 л": a pack count elsewhere in the title.
     const PACK_COUNT_ANYWHERE_PATTERN = /(?<![\p{L}\d.,])(\d+)\s*(?:шт|pcs|бан\p{L}*|пляш\p{L}*|пач\p{L}*|рул\p{L}*)/iu;
@@ -96,6 +96,7 @@
     const PRICE_PER_UNIT_BADGE_ATTRIBUTE = 'data-rozetka-price-per-unit';
     const PRICE_PER_UNIT_STORAGE_PREFIX = 'rozetka-price-per-unit:';
     const SORT_STORAGE_KEY = 'rozetka-price-per-unit-sort';
+    const SORT_OPTION_VALUE = 'price-per-unit';
     let typedUnit = '';
     let sortIsOn = false;
     let storageKeyForCurrentCategory = '';
@@ -151,8 +152,7 @@
             font-weight: 600;
             color: #FFFFFF;
         }
-        #${PRICE_PER_UNIT_INPUT_ID}-row label { display: flex; align-items: center; gap: 8px; }
-        #${PRICE_PER_UNIT_INPUT_ID}-row label:first-child { width: 100%; }
+        #${PRICE_PER_UNIT_INPUT_ID}-row label { display: flex; align-items: center; gap: 8px; width: 100%; }
         #${PRICE_PER_UNIT_INPUT_ID} {
             flex: 1;
             min-width: 0;
@@ -203,16 +203,40 @@
         input.value = typedUnit;
         input.addEventListener('input', () => saveTypedUnit(input.value));
         unitLabel.append(input);
-        const sortCheckbox = document.createElement('input');
-        sortCheckbox.type = 'checkbox';
-        sortCheckbox.checked = sortIsOn;
-        sortCheckbox.addEventListener('change', () => saveSortIsOn(sortCheckbox.checked));
-        const sortLabel = document.createElement('label');
-        sortLabel.append(sortCheckbox, 'Cheapest per unit first');
-        row.append(unitLabel, sortLabel);
+        row.append(unitLabel);
         // Stay outside Angular's own filter stack, which it controls on updates.
         filters.before(row);
     }
+
+    // Sorting lives in Rozetka's own sort menu as one extra option.
+    function mountSortOption() {
+        const select = document.querySelector('select#sort');
+        // Same hydration rule as the unit field.
+        if (!select || select.closest('[ngh]') || !document.getElementById(PRICE_PER_UNIT_INPUT_ID)) return;
+        let option = select.querySelector(`option[value="${SORT_OPTION_VALUE}"]`);
+        if (!typedUnit.trim()) {
+            if (option) {
+                if (option.selected) select.value = select.querySelector('option[selected]')?.value || 'rank';
+                option.remove();
+            }
+            return;
+        }
+        if (!option) {
+            option = new Option('', SORT_OPTION_VALUE);
+            select.append(option);
+        }
+        const label = `Дешевші за ${typedUnit.trim()}`;
+        if (option.textContent !== label) option.textContent = label;
+        if (sortIsOn && select.value !== SORT_OPTION_VALUE) select.value = SORT_OPTION_VALUE;
+    }
+
+    // Capture on document runs before Angular's listener, which must not navigate to our unknown sort value.
+    document.addEventListener('change', (event) => {
+        if (event.target.id !== 'sort') return;
+        const isOurs = event.target.value === SORT_OPTION_VALUE;
+        if (isOurs) event.stopImmediatePropagation();
+        saveSortIsOn(isOurs);
+    }, true);
 
     // Writes only an attribute on the price (shown via CSS ::after): extra child nodes would break Angular hydration.
     function updatePricePerUnitBadges() {
@@ -237,6 +261,7 @@
             }
         }
         sortCellsByUnitPrice(pricedCells);
+        mountSortOption();
     }
 
     // Reorders with CSS `order` only, so Angular keeps owning the DOM. Cells without a unit price go last.

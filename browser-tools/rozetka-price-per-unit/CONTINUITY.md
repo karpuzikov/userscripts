@@ -1,7 +1,7 @@
 # Rozetka - Price per unit - Continuity
 
 ## Product
-- Version: 0.2.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.3.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -25,8 +25,12 @@
 
 ## Known limits
 - Only titles are parsed; a quantity missing from the title gives no badge.
-- Sort (0.2.0, `Cheapest per unit first`, remembered in `localStorage['rozetka-price-per-unit-sort']`) sets CSS `order` on `rz-catalog-goods` children. It ranks only products on the page that Rozetka has rendered; other catalog pages are not included. Products without a unit price go last.
+- Sort (0.3.0): an extra option `Дешевші за <unit>` in Rozetka's own `select#sort`; its change event is stopped in document capture so Angular never navigates to it. Remembered in `localStorage['rozetka-price-per-unit-sort']`. CSS `order` only; ranks rendered products of the loaded pages. Never add own sort controls.
 - Off-screen lazy tiles get badges once rendered.
+
+## Live test 0.3.0 (2026-12-03)
+- Built-in browser, exact file injected, SSD `seller=rozetka_only`: PASS option appears, 60/60 badged and ascending; PASS switching to the native cheapest sort navigates and clears the order. NOT RUN: Tampermonkey, together with Only in stock, multi-page listing.
+- Multiplier must not start inside a word (`SN850X 4TB` was read as 850 x 4 TB).
 
 ## Next
 - User installs, tests a few categories (SSD, water, toilet paper); then drop `Under construction ⚠️`.
