@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.46.bat` (semantic version 6.0.46), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.45.bat`.
+- Current working build: `ArchiveMedia v6.00.47.bat` (semantic version 6.0.47), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.46.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -215,3 +215,9 @@
 - Diagnosed from the user's live diag.txt (147k files, SSD, 48 workers): scan fell from ~1500 files/s to ~5/s on iPhone HEIC folders, 10-20 s per file, all workers busy. Each HEIC was fully decoded twice (dimensions, alpha minimum).
 - Now `magick identify -ping` gives size and alpha state; pixels are decoded only if an alpha channel is reported (TIFF always, ping misses its alpha). Measured on one real file under load: 5.3 s + 7.1 s -> 0.8 s.
 - Seen, not changed: ForEach-Object -Parallel buffers the whole backlog (137k queued), so processing never throttles the scan; shorter dips from slow folder listing remain possible.
+
+## Output froze behind conversions - ArchiveMedia v6.0.47 (2026-12-03)
+- User: v6.0.46 still stalls, in random folders. The HEIC fix was only one cause.
+- Log of the v6.0.46 run: 136k files queued behind 4 processing workers, SKIPs included, done rate down to 0.8/s, main thread blocked up to 67 s in the hand-over.
+- Now Replace-mode skips are recorded and printed by the scan thread itself; other tasks wait in our own queue and are handed over only when a worker is free.
+- Still possible: analysis itself slows on folders of slow-to-read files (results are released in scan order).
