@@ -1,10 +1,10 @@
 # Archive Media Compressor
 
-Download and double-click `ArchiveMedia v6.00.48.bat`.
+Download and double-click `ArchiveMedia v6.00.49.bat`.
 
 ## Single-file design
 
-`ArchiveMedia v6.00.48.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
+`ArchiveMedia v6.00.49.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
 
 On startup it:
 
@@ -27,7 +27,7 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 - Resume restores the last session's mode, folders, exclusions, and worker setting. Successful files are checkpointed under LocalAppData and skipped if file size and modification time still match. Resume is available for sessions started with this release.
 - Recursively preserves the source folder structure.
 - Detects NVIDIA, Intel, and AMD hardware encoding support.
-- Automatically chooses analysis concurrency for the current PC and source storage. Auto processing starts at four workers and tries up to eight on successive comparable groups dominated by video encodes. Choose Fixed 4 to disable trials.
+- Automatically chooses analysis concurrency for the current PC and source storage. Auto processing starts at four workers and tries up to eight on successive comparable groups dominated by video encodes. Choose Fixed 4 to disable trials. The startup prompt shows the Auto range, and each processing group shows its current worker count.
 - Discovers files one directory at a time. It analyzes up to 10,000 files, finishes processing that group, then resumes discovery. The alpha-channel scan uses the same checks as v6.0.39.
 - Standardizes videos to MP4 and most photos to JPG.
 - Keeps animated GIFs byte-for-byte and converts single-frame GIFs to PNG, preserving dimensions and transparency. Keeps the original GIF if it cannot be inspected or its PNG name is already occupied.
@@ -47,13 +47,13 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 
 ## Download
 
-[Download ArchiveMedia v6.00.48.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.48.bat)
+[Download ArchiveMedia v6.00.49.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.49.bat)
 
 ## Important
 
 JPEG conversion/resizing is not mathematically lossless. Existing JPEG files already within the configured size limit are copied unchanged unless saved above quality 95.
 
-**v6.0.48 - Under construction ⚠️:** the 10,000-file batch boundary was verified on Windows. Oversized MP4s left by older runs remain in place. Manually inspect prior outputs before cleanup.
+**v6.0.49 - Under construction ⚠️:** Auto worker counts are shown at startup and before each processing group. Oversized MP4s left by older runs remain in place. Manually inspect prior outputs before cleanup.
 
 **Safety:** v6.0.13 could delete differently named source files in Replace mode after accepting a larger remux. If that occurred, recover originals from an independent backup where available.
 
