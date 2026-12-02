@@ -1,7 +1,7 @@
 # Rozetka - Only in stock - Continuity
 
 ## Product
-- Version: 1.1.3 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 1.1.4 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-only-in-stock/Rozetka_Only_in_Stock.user.js`. Tests: `node --test browser-tools/rozetka-only-in-stock/rozetka-only-in-stock.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`. No project-specific rules file.
@@ -14,6 +14,7 @@
 - One MutationObserver (childList + `class`/`ngh` attributes) triggers an rAF-coalesced refresh: mount button, hide tiles, load next page.
 
 ## Contracts (do not regress)
+- 1.1.4: write the button label only when it changes (it rewrote itself every frame). User report `cannot uncheck` was NOT reproduced; this is the suspected cause.
 - 1.1.3: if a `page=N` listing ends with every tile unavailable and no `Показати ще`, replace the URL with page 1, once per listing per tab (`sessionStorage['rz-only-in-stock-first-page-jump']`).
 - Rozetka is Angular 20 SSR with incremental hydration and event replay. Never insert DOM into server-rendered Angular markup before it hydrates: the button mounts only after `rz-filter-stack` loses its `ngh` attribute. v1.1.0 inserted the button at document-idle; Angular then hydrated the filter-stack component into the script's button and Rozetka's own filters stopped working.
 - Rozetka filters, sorting and `Показати ще` are Angular router navigations; a newer navigation cancels a pending one. Auto-loading never clicks `Показати ще` within 10 s of trusted user input (`pointerdown`/`keydown`/`change`, except on the toggle) unless the URL changed since; after the user's URL change it waits 1.5 s for the new listing to render.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rozetka - Only in stock
 // @namespace    https://rozetka.com.ua/
-// @version      1.1.3
+// @version      1.1.4
 // @description  Add an Only in stock toggle to Rozetka's catalog filters.
 // @match        https://*.rozetka.com.ua/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-only-in-stock/Rozetka_Only_in_Stock.user.js
@@ -179,6 +179,12 @@
         } catch { /* Without storage the loop guard cannot work, so stay on this page. */ }
     }
 
+    // Rewriting the same text still replaces the text node, which re-triggers the observer every frame
+    // and swaps the node out from under the pointer while the user clicks.
+    function setButtonText(button, text) {
+        if (button.textContent !== text) button.textContent = text;
+    }
+
     function loadRemainingPages(count) {
         if (route !== location.href) {
             route = location.href;
@@ -191,7 +197,7 @@
         if (!enabled) {
             paginator?.classList.remove(PAGER_HIDDEN_CLASS);
             const button = document.getElementById(BUTTON_ID);
-            if (button) button.textContent = 'Only in stock';
+            if (button) setButtonText(button, 'Only in stock');
             return;
         }
 
@@ -205,8 +211,8 @@
 
         const button = document.getElementById(BUTTON_ID);
         if (button) {
-            button.textContent = partial ? `Only in stock (${count}, partial)` :
-                more || loading ? 'Only in stock (loading...)' : `Only in stock (${count})`;
+            setButtonText(button, partial ? `Only in stock (${count}, partial)` :
+                more || loading ? 'Only in stock (loading...)' : `Only in stock (${count})`);
         }
 
         if (!more && button && !loading && !partial) goToFirstPageIfNothingInStock(count);

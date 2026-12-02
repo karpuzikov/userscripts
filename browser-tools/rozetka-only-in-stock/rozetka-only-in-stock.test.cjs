@@ -264,3 +264,13 @@ test('a later page with nothing in stock jumps to page 1 once', () => {
   assert.deepEqual([...open().jumps], [`${base}seller=rozetka_only/`]);
   assert.deepEqual([...open().jumps], [], 'no reload loop when nothing at all is in stock');
 });
+
+test('an unchanged label is not rewritten, so the observer cannot loop on itself', () => {
+  const app = start({ remembered: true, tiles: [makeTile()] });
+  let writes = 0;
+  let text = app.button().textContent;
+  Object.defineProperty(app.button(), 'textContent', { get: () => text, set: (value) => { writes++; text = value; } });
+  app.change();
+  app.change();
+  assert.equal(writes, 0);
+});
