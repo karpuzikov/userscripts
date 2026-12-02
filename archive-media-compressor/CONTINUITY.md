@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.40.bat` (semantic version 6.0.40), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.39.bat`.
+- Current working build: `ArchiveMedia v6.00.41.bat` (semantic version 6.0.41), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.40.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -191,3 +191,8 @@
 - `Invoke-ArchiveMediaScanPipeline` (generator piped into the existing processing `ForEach-Object -Parallel`): (1) producer thread walks folders (DirectoryInfo enumeration, no per-file stat; reparse points skipped; Copy mode re-creates folders as it goes) and queues each folder's files sorted .jpg/.mp4 first; (2) `$AnalysisParallel` analysis threads consume a BlockingCollection (cap 2000); (3) the main thread releases results in scan order (keeps the "first file owns the output name" collision rule), applies the Replace/Copy collision handling, and yields each task to processing immediately. Processing blocks the generator while all workers are busy.
 - Retry-locked-files pass reuses `$tasks` (scriptblock closure). "No files found" is now raised after the run when zero files were scanned. Progress line: found / analyzed / queued / done.
 - Photos still convert on the CPU (ImageMagick); only video uses the GPU encoder. Linux harness (pwsh 7.7, stub magick): Copy + Replace, collisions, 2400 files (processing started ~2 s before the last analysis), empty folder. Windows runtime: **NOT RUN**.
+
+## Scan stall diagnostics - ArchiveMedia v6.0.41 (2026-12-03)
+- User sees stalls during scanning in v6.0.40. Cause NOT diagnosed; this build only adds counters, no behavior fix.
+- A monitor thread prints `[DIAG]` every 5 s, also to `%LOCALAPPDATA%\Karpuzikov Tools\ArchiveMedia\diag.txt`: rates, queue depths, held results, busy analyzers, slowest file, main-thread time blocked on processing, queue-full time, folder listing/sort time.
+- Next: read the user's log from a stall. Windows test of the extracted, patched ps1 (Copy child run, 62 images, SSD, av1_nvenc): completed, DIAG lines printed. BAT launch, pickers, Replace, video and HDD: **NOT RUN**.
