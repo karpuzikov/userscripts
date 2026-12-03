@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpCity - Original Media Link Parser
 // @namespace    https://simpcity.cr/
-// @version      1.5.0
+// @version      1.5.1
 // @description  Copy media host links in post order from one SimpCity page or an entire thread.
 // @author       karpuzikov
 // @match        https://simpcity.cr/threads/*
@@ -968,6 +968,10 @@
             const base = threadBaseUrl();
             let last = wholeThread ? lastVisiblePage(document, base) : 1;
             for (let page = 1; page <= last; page++) {
+                if (page > 1) {
+                    setStatus(`Waiting 1 second before page ${page} of ${last}...`);
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+                }
                 const url = wholeThread ? (page === 1 ? base : base + 'page-' + page) : location.href;
                 setStatus(wholeThread ? `Reading page ${page} of ${last}...` : 'Reading current page...');
                 const doc = await fetchDocument(url);
