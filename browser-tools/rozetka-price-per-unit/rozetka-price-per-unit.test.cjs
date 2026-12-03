@@ -53,6 +53,8 @@ test('reads clothing pack sizes from the name or the product link', () => {
   assert.equal(findPackSize('3-пак Звичайна посадка', ''), 3);
   assert.equal(findPackSize('Чоловік Синій Боксери', '/bokserki,-nabir-z-3-shtuk-siniy-o-5330459'), 3);
   assert.equal(findPackSize('Чоловік Синій Боксери', '/cholovik-siniy-bokseri-o-5330459'), 1);
+  assert.equal(findPackSize('Шкарпетки з бавовною 5 pack', ''), 5);
+  assert.equal(findPackSize('Боксери, 5 пар', ''), 5);
   assert.equal(parseDecimalPrice('1 299,00 UAH'), 1299);
   assert.equal(parseDecimalPrice('1.099,00 UAH'), 1099);
 });

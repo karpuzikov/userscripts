@@ -1,14 +1,15 @@
 // ==UserScript==
 // @name         Rozetka - Price per unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.9.0
-// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain and LC Waikiki catalog price and sorts by it.
+// @version      0.10.0
+// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki and Sinsay catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
 // @match        https://eva.ua/*
 // @match        https://brain.com.ua/*
 // @match        https://www.lcwaikiki.ua/*
 // @match        https://lcwaikiki.ua/*
+// @match        https://www.sinsay.com/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js
 // @downloadURL  https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js
 // @run-at       document-idle
@@ -109,7 +110,7 @@
 
     // Clothing names its pack size in many ways, sometimes only in the product link; no number means one item.
     const PACK_SIZE_PATTERNS = [
-        /(\d+)\s*-?\s*(?:пар|шт|упаков|пак|уп\.)/iu,
+        /(\d+)\s*-?\s*(?:пар|шт|упаков|пак|pack|уп\.)/iu,
         /(?:набір|набор|комплект|упаковка)\s+(?:з|із|из)\s+(\d+)/iu,
         /(?:nabir|komplekt|upakovka)-(?:z|iz)-(\d+)/i,
         /(?:^|[-/])(\d+)-(?:shtuk|sht|par|pak|upakov)/i,
@@ -144,8 +145,9 @@
     const IS_EVA = location.hostname === 'eva.ua';
     const IS_BRAIN = location.hostname === 'brain.com.ua';
     const IS_LCW = location.hostname.endsWith('lcwaikiki.ua');
-    // LC Waikiki lists a whole category on one page, so it has no "show more".
-    const SITE = IS_LCW ? { cell: '.product-grid > *', showMore: null } : IS_BRAIN ? { cell: '.br-pcg-product-wrapper', showMore: '.more-articles-link' }
+    const IS_SINSAY = location.hostname.endsWith('sinsay.com');
+    // LC Waikiki and Sinsay list these categories on one page, so there is no "show more".
+    const SITE = IS_SINSAY ? { cell: '#categoryProducts > article', showMore: null } : IS_LCW ? { cell: '.product-grid > *', showMore: null } : IS_BRAIN ? { cell: '.br-pcg-product-wrapper', showMore: '.more-articles-link' }
         : IS_EVA ? { cell: '.listing-items-grid > *', showMore: '[data-testid="load-more-button"]' }
             : { cell: 'rz-catalog-goods > *', showMore: 'rz-paginator [data-testid="show_more_btn"]' };
     const CELL_SELECTOR = SITE.cell;
@@ -158,6 +160,8 @@
     };
     // Ukrainian pages live under /ua/ (Rozetka, EVA) or /ukr/ (Brain). Read live: the language switch does not reload.
     const pageLanguage = () => {
+        // Sinsay paths are /ua/uk/ or /ua/ru/.
+        if (IS_SINSAY) return location.pathname.startsWith('/ua/ru/') ? 'ru' : 'uk';
         // LC Waikiki is Ukrainian unless the path says /ru/.
         if (IS_LCW) return location.pathname.startsWith('/ru/') ? 'ru' : 'uk';
         return /^\/(ua|ukr)\//.test(location.pathname) ? 'uk' : 'ru';
@@ -174,7 +178,7 @@
 
     // shortcut: unit is remembered per category id (/c80109/); search pages share one key. Upgrade if search needs its own.
     function readStorageKeyForCurrentCategory() {
-        if (IS_EVA || IS_LCW) return PRICE_PER_UNIT_STORAGE_PREFIX + location.pathname;
+        if (IS_EVA || IS_LCW || IS_SINSAY) return PRICE_PER_UNIT_STORAGE_PREFIX + location.pathname;
         if (IS_BRAIN) return PRICE_PER_UNIT_STORAGE_PREFIX + (location.pathname.match(/\/category\/([^/]+)/)?.[1] || 'other');
         return PRICE_PER_UNIT_STORAGE_PREFIX + (location.pathname.match(/\/c(\d+)\//)?.[1] || 'other');
     }
@@ -270,12 +274,13 @@
         }
         #${PRICE_PER_UNIT_INPUT_ID}-units button[aria-pressed="true"] { border-color: #C6F432; color: #C6F432; }
         #${PRICE_PER_UNIT_INPUT_ID}-units button:focus-visible { outline: 2px solid #3B82F6; }
+        #${PRICE_PER_UNIT_INPUT_ID}-row:has(+ #categoryProducts),
         .product-list #${PRICE_PER_UNIT_INPUT_ID}-row { max-width: 360px; margin: 8px 16px; }
         [${EVA_OPTION_ATTRIBUTE}] .radio__button[aria-checked="true"] { background: radial-gradient(circle, currentColor 40%, transparent 45%); }
         /* While our sort is on, the site's own radio must not look selected. */
         [${EVA_SORT_LABEL_ATTRIBUTE}-group] label:not([${EVA_OPTION_ATTRIBUTE}]) .radio__indicator { visibility: hidden; }
         [${EVA_SORT_LABEL_ATTRIBUTE}] { font-size: 0 !important; }
-        [${EVA_SORT_LABEL_ATTRIBUTE}]::after { content: attr(${EVA_SORT_LABEL_ATTRIBUTE}); font-size: 14px; }
+        [${EVA_SORT_LABEL_ATTRIBUTE}]::after { content: attr(${EVA_SORT_LABEL_ATTRIBUTE}); font-size: 14px; line-height: 18px; }
     `;
     document.head.append(style);
 
@@ -285,9 +290,9 @@
         return isHydrated ? document.querySelector(`[data-testid="m-filter-sidebar"] > :not(#${PRICE_PER_UNIT_INPUT_ID}-row)`) : null;
     }
 
-    // LC Waikiki is a React app without a filter sidebar: the field goes above the products, after hydration.
-    function findLcwProducts() {
-        const area = document.querySelector('.product-list__content-area');
+    // React shops without a filter sidebar: the field goes above the products, after hydration.
+    function findHydrated(selector) {
+        const area = document.querySelector(selector);
         return area && Object.keys(area).some((key) => key.startsWith('__react')) ? area : null;
     }
 
@@ -296,7 +301,8 @@
         const hydratedFilters = filters?.hasAttribute('ngh') ? null : filters;
         const otherAnchor = IS_BRAIN ? document.querySelector('.br-sidebar .filters-lg') : hydratedFilters;
         const siteAnchor = IS_EVA ? findEvaFilters() : otherAnchor;
-        const anchor = IS_LCW ? findLcwProducts() : siteAnchor;
+        const clothingAnchor = IS_SINSAY ? findHydrated('#categoryProducts') : findHydrated('.product-list__content-area');
+        const anchor = IS_LCW || IS_SINSAY ? clothingAnchor : siteAnchor;
         // Same rule as Rozetka - Only in stock: never insert DOM before the framework hydrates the filters.
         if (!anchor || document.getElementById(PRICE_PER_UNIT_INPUT_ID)) return;
 
@@ -398,6 +404,10 @@
 
     // Sorting lives in Rozetka's own sort menu as one extra option.
     function mountSortOption() {
+        if (IS_SINSAY) {
+            mountSinsaySortOption();
+            return;
+        }
         if (IS_LCW) {
             mountLcwSortOption();
             return;
@@ -428,6 +438,46 @@
         const label = `${texts().cheapestPer} ${typedUnit.trim()}`;
         if (option.textContent !== label) option.textContent = label;
         if (sortIsOn && select.value !== SORT_OPTION_VALUE) select.value = SORT_OPTION_VALUE;
+    }
+
+    // Sinsay's sort dropdown is a list of rows that exists only while open; ours is one more row.
+    function mountSinsaySortOption() {
+        const label = `${texts().cheapestPer} ${typedUnit.trim()}`;
+        const current = document.querySelector('[data-testid="sort-toggle"] label');
+        if (current) {
+            if (sortIsOn && typedUnit.trim()) {
+                if (current.getAttribute(EVA_SORT_LABEL_ATTRIBUTE) !== label) current.setAttribute(EVA_SORT_LABEL_ATTRIBUTE, label);
+            } else if (current.hasAttribute(EVA_SORT_LABEL_ATTRIBUTE)) {
+                current.removeAttribute(EVA_SORT_LABEL_ATTRIBUTE);
+            }
+        }
+        const nativeRow = document.querySelector('[data-testid^="sort-option-"][data-checked="false"]');
+        const list = nativeRow?.parentElement;
+        if (!list || !typedUnit.trim()) return;
+        let option = list.querySelector(`[${EVA_OPTION_ATTRIBUTE}]`);
+        if (!option) {
+            option = document.createElement('div');
+            option.className = nativeRow.className;
+            option.setAttribute(EVA_OPTION_ATTRIBUTE, '');
+            const text = document.createElement('span');
+            text.className = nativeRow.querySelector('span')?.className || '';
+            option.append(text);
+            list.append(option);
+        }
+        const text = sortIsOn ? `✓ ${label}` : label;
+        if (option.firstChild.textContent !== text) option.firstChild.textContent = text;
+    }
+
+    if (IS_SINSAY) {
+        document.addEventListener('click', (event) => {
+            if (event.target.closest?.(`[${EVA_OPTION_ATTRIBUTE}]`)) {
+                event.stopImmediatePropagation();
+                saveSortIsOn(true);
+                document.querySelector('[data-testid="sort-toggle"]')?.click();
+            } else if (event.target.closest?.('[data-testid^="sort-option-"]')) {
+                saveSortIsOn(false);
+            }
+        }, true);
     }
 
     // LC Waikiki sorts with radio buttons inside its filter drawer; ours is one more of them.
@@ -608,7 +658,19 @@
         });
     }
 
+    function readSinsayProducts() {
+        return [...document.querySelectorAll(CELL_SELECTOR)].flatMap((cell) => {
+            // Banners are articles too; they have no price.
+            const priceElement = cell.querySelector('[data-testid="product-price"]');
+            const link = cell.querySelector('[data-testid="product-name"]');
+            if (!priceElement || !link) return [];
+            const size = findPackSize(link.textContent, link.getAttribute('href') || '');
+            return [{ cell, priceElement, title: `${size} шт ${size} пар`, price: parseDecimalPrice(priceElement.textContent) }];
+        });
+    }
+
     function readProducts(idsWithoutDetails) {
+        if (IS_SINSAY) return readSinsayProducts();
         if (IS_LCW) return readLcwProducts();
         if (IS_BRAIN) return readBrainProducts();
         return IS_EVA ? readEvaProducts() : readRozetkaProducts(idsWithoutDetails);
