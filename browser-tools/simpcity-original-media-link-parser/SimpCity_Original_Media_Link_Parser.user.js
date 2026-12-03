@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpCity - Original Media Link Parser
 // @namespace    https://simpcity.cr/
-// @version      1.3.1
+// @version      1.4.0
 // @description  Copy media host links in post order from one SimpCity page or an entire thread.
 // @author       karpuzikov
 // @match        https://simpcity.cr/threads/*
@@ -14,6 +14,7 @@
 // @connect      pixeldrain.com
 // @connect      cyberdrop.cr
 // @connect      api.cyberdrop.cr
+// @connect      bunkr.black
 // @connect      bunkr.ac
 // @connect      bunkr.cr
 // @connect      bunkr.ws
@@ -42,9 +43,8 @@
     }
 
     const SCRIPT_NAME = 'Original Media Links';
-    const THREAD_LIMIT = 500;
     const REQUEST_CONCURRENCY = 8;
-    const BUNKR_HOST = /(^|\.)bunkr\.(?:ac|cr|pk|si|site|ws)$/i;
+    const BUNKR_HOST = /(^|\.)bunkr\.(?:ac|black|cr|pk|si|site|ws)$/i;
     const DIRECT_IMAGE_EXT = /\.(?:avif|bmp|gif|jpe?g|jxl|png|webp)(?:[?#].*)?$/i;
     const DIRECT_VIDEO_EXT = /\.(?:m4v|mkv|mov|mp4|mpeg|mpg|ogv|webm)(?:[?#].*)?$/i;
 
@@ -200,10 +200,15 @@
         return u.href;
     }
 
-    function findNextPage(doc, currentUrl) {
-        const next = doc.querySelector('a.pageNav-jump--next[href], a[rel="next"][href], link[rel="next"][href]');
-        const href = next?.getAttribute('href');
-        return href ? normalizeUrl(href, currentUrl) : null;
+    function lastVisiblePage(doc, base) {
+        let last = 1;
+        for (const link of doc.querySelectorAll('.pageNav-page a[href], a.pageNav-jump--next[href], link[rel="next"][href], a[rel="next"][href]')) {
+            const href = normalizeUrl(link.getAttribute('href'), base);
+            if (!href || threadBaseUrl(href) !== base) continue;
+            const match = new URL(href).pathname.match(/\/page-(\d+)\/?$/);
+            if (match) last = Math.max(last, Number(match[1]));
+        }
+        return last;
     }
 
     async function fetchDocument(url) {
@@ -223,7 +228,10 @@
         return new DOMParser().parseFromString(text, 'text/html');
     }
 
-    function isGofileShare(url) {
+    function isPostedShare(url) {
+        if (/^(?:www\.)?(?:saint2|cyberdrop)\.cr$/i.test(url.hostname)) {
+            return /^\/a\/[\w-]+\/?$/.test(url.pathname);
+        }
         return /^(?:www\.)?gofile\.io$/i.test(url.hostname) && /^\/d\/[\w-]+\/?$/.test(url.pathname);
     }
 
@@ -263,7 +271,7 @@
                 const nestedImg = a.querySelector('img');
                 const thumb = bestImageUrl(nestedImg, pageUrl);
 
-                if (isGofileShare(u)) {
+                if (isPostedShare(u)) {
                     posted.set(a, href);
                     if (nestedImg) handledImages.add(nestedImg);
                     continue;
@@ -379,7 +387,7 @@
                 try {
                     const u = new URL(href);
                     const host = u.hostname.toLowerCase();
-                    if (isGofileShare(u)) {
+                    if (isPostedShare(u)) {
                         posted.set(unfurl, href);
                     } else if (BUNKR_HOST.test(host)) {
                         const album = u.pathname.match(/^\/a\/([^/?#]+)/i);
@@ -879,26 +887,28 @@
         setButtonBusy(true);
 
         try {
-            let nextUrl = wholeThread ? threadBaseUrl() : location.href;
-            const visited = new Set();
-
-            while (nextUrl && !visited.has(nextUrl) && visited.size < THREAD_LIMIT) {
-                visited.add(nextUrl);
-                setStatus(`Reading page ${visited.size}...`);
-                const doc = await fetchDocument(nextUrl);
-                collectFromDocument(doc, nextUrl);
-                state.pages = visited.size;
-                nextUrl = wholeThread ? findNextPage(doc, nextUrl) : null;
-            }
-
-            if (visited.size >= THREAD_LIMIT && nextUrl) {
-                addUnresolved(nextUrl, `Stopped after ${THREAD_LIMIT} pages`);
+            const base = threadBaseUrl();
+            let last = wholeThread ? lastVisiblePage(document, base) : 1;
+            for (let page = 1; page <= last; page++) {
+                const url = wholeThread ? (page === 1 ? base : base + 'page-' + page) : location.href;
+                setStatus(wholeThread ? `Reading page ${page} of ${last}...` : 'Reading current page...');
+                const doc = await fetchDocument(url);
+                const displayed = Number(doc.querySelector('.pageNav-page--current')?.textContent.trim());
+                if (wholeThread && displayed > 0 && displayed !== page) {
+                    throw new Error(`Forum returned page ${displayed}`);
+                }
+                const before = state.posts;
+                collectFromDocument(doc, url);
+                if (state.posts === before) throw new Error('No forum posts found');
+                state.pages++;
+                if (wholeThread) last = Math.max(last, lastVisiblePage(doc, base));
             }
 
             renderResults('posted');
             setStatus(`${state.pages} page(s), ${state.posts} post(s)`);
         } catch (error) {
-            setStatus(`Error: ${error.message}`);
+            renderResults('posted');
+            setStatus(`Stopped on ${wholeThread ? 'page ' + (state.pages + 1) : 'current page'}: ${error.message}. ${state.pages} page(s) collected.`);
             console.error('[SimpCity Original Media Parser]', error);
         } finally {
             state.running = false;
@@ -1009,9 +1019,9 @@
     function setButtonBusy(busy) {
         const button = document.getElementById('sc-omlp-run');
         if (!button) return;
-        button.disabled = busy;
+        document.getElementById('sc-omlp-page').disabled = busy;
         document.getElementById('sc-omlp-thread').disabled = busy;
-        button.textContent = busy ? 'Parsing...' : 'Parse Page';
+        button.textContent = state.running || state.pages ? 'Open Media Links' : 'Scan Entire Thread';
     }
 
     function createUi() {
@@ -1037,10 +1047,10 @@
         const run = document.createElement('button');
         run.id = 'sc-omlp-run';
         run.type = 'button';
-        run.textContent = 'Parse Page';
+        run.textContent = 'Scan Entire Thread';
         run.addEventListener('click', () => {
             openPanel();
-            parseThread();
+            if (!state.running && !state.pages) parseThread(true);
         });
         document.body.appendChild(run);
 
@@ -1050,7 +1060,8 @@
         panel.innerHTML = `
 <div id="sc-omlp-head">
   <strong>${SCRIPT_NAME}</strong>
-  <button type="button" id="sc-omlp-thread">Parse Entire Thread</button>
+  <button type="button" id="sc-omlp-thread">Scan Entire Thread</button>
+  <button type="button" id="sc-omlp-page">Scan Current Page</button>
   <button type="button" data-view="posted" class="sc-omlp-active">Source links</button>
   <button type="button" data-view="all">Direct URLs</button>
   <button type="button" data-view="images">Images</button>
@@ -1072,10 +1083,21 @@
             b.addEventListener('click', () => selectView(b.dataset.view));
         }
         panel.querySelector('#sc-omlp-thread').addEventListener('click', () => parseThread(true));
+        panel.querySelector('#sc-omlp-page').addEventListener('click', () => parseThread(false));
         panel.querySelector('#sc-omlp-copy').addEventListener('click', copyCurrent);
         panel.querySelector('#sc-omlp-save').addEventListener('click', () => saveCurrent());
         panel.querySelector('#sc-omlp-aria2').addEventListener('click', () => saveCurrent(true));
-        panel.querySelector('#sc-omlp-close').addEventListener('click', () => panel.classList.remove('sc-omlp-open'));
+        function closePanel() {
+            panel.classList.remove('sc-omlp-open');
+            run.focus();
+        }
+        panel.querySelector('#sc-omlp-close').addEventListener('click', closePanel);
+        document.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || !panel.classList.contains('sc-omlp-open')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            closePanel();
+        }, true);
     }
 
     function openPanel() {
