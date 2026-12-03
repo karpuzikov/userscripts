@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         SimpCity - Original Media Link Parser
 // @namespace    https://simpcity.cr/
-// @version      1.2.0
-// @description  Copy direct media downloads from the current SimpCity page or entire thread.
+// @version      1.3.0
+// @description  Copy media host links in post order from one SimpCity page or an entire thread.
 // @author       karpuzikov
 // @match        https://simpcity.cr/threads/*
 // @match        https://www.simpcity.cr/threads/*
@@ -53,7 +53,8 @@
         images: [],
         files: new Set(),
         downloadInfo: new Map(),
-        postedLinks: [],
+        postedLinks: new Set(),
+        resolved: false,
         videos: [],
         unresolved: [],
         seenImages: new Set(),
@@ -228,10 +229,16 @@
         state.posts += roots.length;
 
         for (const root of roots) {
+            const posted = new Map();
             const handledImages = new Set();
+            function queuePosted(node, task) {
+                posted.set(node, task.type === 'turbo' ? `https://turbo.cr/d/${turboIdFromUrl(task.url)}` : task.url);
+                queueTask(task);
+            }
             for (const wrapper of root.querySelectorAll('.js-lbImage[data-src]')) {
                 const url = normalizeUrl(wrapper.getAttribute('data-src'), pageUrl);
                 if (url && DIRECT_IMAGE_EXT.test(url)) {
+                    posted.set(wrapper, url);
                     addImage(url);
                     wrapper.querySelectorAll('img').forEach(img => handledImages.add(img));
                 }
@@ -251,28 +258,29 @@
 
                 if (host === 'goonbox.cr' || host.endsWith('.goonbox.cr')) {
                     if (/\/(?:img|image)\//i.test(path)) {
+                        posted.set(a, href);
                         if (thumb) {
                             const direct = stripCuckcapitalMedium(thumb);
                             if (direct !== thumb || DIRECT_IMAGE_EXT.test(direct)) {
                                 addImage(direct);
                                 handledImages.add(nestedImg);
                             } else {
-                                queueTask({ type: 'goonbox-image', url: href, fallback: thumb });
+                                queuePosted(a, { type: 'goonbox-image', url: href, fallback: thumb });
                             }
                         } else {
-                            queueTask({ type: 'goonbox-image', url: href });
+                            queuePosted(a, { type: 'goonbox-image', url: href });
                         }
                         continue;
                     }
                     if (/\/(?:a|album|albums)\//i.test(path)) {
-                        queueTask({ type: 'goonbox-album', url: href });
+                        queuePosted(a, { type: 'goonbox-album', url: href });
                         continue;
                     }
                 }
 
                 if (host === 'turbo.cr' || host.endsWith('.turbo.cr')) {
                     if (/\/(?:embed|v|d)\//i.test(path)) {
-                        queueTask({ type: 'turbo', url: href });
+                        queuePosted(a, { type: 'turbo', url: href });
                         continue;
                     }
                 }
@@ -281,11 +289,11 @@
                     const single = path.match(/^\/u\/([^/?#]+)/i);
                     const list = path.match(/^\/l\/([^/?#]+)/i);
                     if (single) {
-                        queueTask({ type: 'pixeldrain-file', url: href, id: single[1] });
+                        queuePosted(a, { type: 'pixeldrain-file', url: href, id: single[1] });
                         continue;
                     }
                     if (list) {
-                        queueTask({ type: 'pixeldrain-list', url: href });
+                        queuePosted(a, { type: 'pixeldrain-list', url: href });
                         continue;
                     }
                 }
@@ -293,7 +301,7 @@
                 if (host === 'cyberdrop.cr' || host.endsWith('.cyberdrop.cr')) {
                     const file = path.match(/^\/[ef]\/([^/?#]+)/i);
                     if (file) {
-                        queueTask({ type: 'cyberdrop-file', url: href, id: file[1] });
+                        queuePosted(a, { type: 'cyberdrop-file', url: href, id: file[1] });
                         continue;
                     }
                 }
@@ -302,27 +310,30 @@
                     const album = path.match(/^\/a\/([^/?#]+)/i);
                     const file = path.match(/^\/[fvid]\/([^/?#]+)/i);
                     if (album) {
-                        queueTask({ type: 'bunkr-album', url: href, id: album[1] });
+                        queuePosted(a, { type: 'bunkr-album', url: href, id: album[1] });
                         continue;
                     }
                     if (file) {
-                        queueTask({ type: 'bunkr-media', url: href });
+                        queuePosted(a, { type: 'bunkr-media', url: href });
                         continue;
                     }
                 }
 
                 if (DIRECT_IMAGE_EXT.test(href)) {
+                    posted.set(a, href);
                     addImage(href);
                     if (nestedImg) handledImages.add(nestedImg);
                     continue;
                 }
                 if (DIRECT_VIDEO_EXT.test(href)) {
+                    posted.set(a, href);
                     addVideo(href);
                     continue;
                 }
 
                 if (nestedImg && thumb && !isForumUiImage(nestedImg, thumb)) {
                     if (/cuckcapital\.cr$/i.test(new URL(thumb).hostname) || DIRECT_IMAGE_EXT.test(thumb)) {
+                        posted.set(a, thumb);
                         addImage(thumb);
                         handledImages.add(nestedImg);
                     }
@@ -335,7 +346,7 @@
                 try {
                     const u = new URL(src);
                     if ((u.hostname === 'turbo.cr' || u.hostname.endsWith('.turbo.cr')) && /\/(?:embed|v|d)\//i.test(u.pathname)) {
-                        queueTask({ type: 'turbo', url: src, frame: iframe });
+                        queuePosted(iframe, { type: 'turbo', url: src, frame: iframe });
                         continue;
                     }
                     if (/^(?:www\.)?youtube(?:-nocookie)?\.com$/.test(u.hostname) && u.pathname.startsWith('/embed/')) {
@@ -344,7 +355,7 @@
                     }
                     if ((u.hostname === 'cyberdrop.cr' || u.hostname.endsWith('.cyberdrop.cr'))) {
                         const file = u.pathname.match(/^\/[ef]\/([^/?#]+)/i);
-                        if (file) queueTask({ type: 'cyberdrop-file', url: src, id: file[1] });
+                        if (file) queuePosted(iframe, { type: 'cyberdrop-file', url: src, id: file[1] });
                     }
                 } catch {}
             }
@@ -358,20 +369,23 @@
                     if (BUNKR_HOST.test(host)) {
                         const album = u.pathname.match(/^\/a\/([^/?#]+)/i);
                         const file = u.pathname.match(/^\/[fvid]\/([^/?#]+)/i);
-                        if (album) queueTask({ type: 'bunkr-album', url: href, id: album[1] });
-                        else if (file) queueTask({ type: 'bunkr-media', url: href });
+                        if (album) queuePosted(unfurl, { type: 'bunkr-album', url: href, id: album[1] });
+                        else if (file) queuePosted(unfurl, { type: 'bunkr-media', url: href });
                     } else if (host === 'pixeldrain.com' && /^\/u\/([\w-]+)\/?$/.test(u.pathname)) {
-                        queueTask({ type: 'pixeldrain-file', url: href, id: u.pathname.split('/')[2] });
+                        queuePosted(unfurl, { type: 'pixeldrain-file', url: href, id: u.pathname.split('/')[2] });
                     } else if (host === 'cyberdrop.cr' || host.endsWith('.cyberdrop.cr')) {
                         const file = u.pathname.match(/^\/[ef]\/([^/?#]+)/i);
-                        if (file) queueTask({ type: 'cyberdrop-file', url: href, id: file[1] });
+                        if (file) queuePosted(unfurl, { type: 'cyberdrop-file', url: href, id: file[1] });
                     }
                 } catch {}
             }
 
             for (const video of root.querySelectorAll('video[src], video source[src]')) {
                 const src = normalizeUrl(video.getAttribute('src'), pageUrl);
-                if (src) addVideo(src);
+                if (src) {
+                    posted.set(video, src);
+                    addVideo(src);
+                }
             }
 
             for (const img of root.querySelectorAll('img')) {
@@ -381,11 +395,16 @@
                 try {
                     const host = new URL(src).hostname.toLowerCase();
                     if (host.endsWith('cuckcapital.cr')) {
+                        posted.set(img, src);
                         addImage(src);
                     } else if (DIRECT_IMAGE_EXT.test(src)) {
+                        posted.set(img, src);
                         addImage(src);
                     }
                 } catch {}
+            }
+            for (const node of root.querySelectorAll('a, iframe, img, video, source, [data-url], .js-lbImage')) {
+                if (posted.has(node)) state.postedLinks.add(posted.get(node));
             }
         }
     }
@@ -819,7 +838,8 @@
         state.images = [];
         state.files.clear();
         state.downloadInfo.clear();
-        state.postedLinks = [];
+        state.postedLinks.clear();
+        state.resolved = false;
         state.videos = [];
         state.unresolved = [];
         state.seenImages = new Set();
@@ -839,7 +859,7 @@
         if (state.running) return;
         state.running = true;
         resetState();
-        renderResults('all');
+        renderResults('posted');
         setStatus('Starting...');
         setButtonBusy(true);
 
@@ -860,20 +880,8 @@
                 addUnresolved(nextUrl, `Stopped after ${THREAD_LIMIT} pages`);
             }
 
-            const tasks = state.hostTasks.slice();
-            state.postedLinks = [...new Set([...state.images, ...state.videos, ...tasks.map(t => t.url)])];
-            renderResults(document.getElementById('sc-omlp-panel').dataset.mode);
-            if (tasks.length) {
-                let completed = 0;
-                await runPool(tasks, async task => {
-                    await resolveTask(task);
-                    completed++;
-                    setStatus(`Resolving host links ${completed}/${tasks.length}...`);
-                });
-            }
-
-            renderResults(document.getElementById('sc-omlp-panel').dataset.mode);
-            setStatus(`Done: ${state.pages} page(s), ${state.posts} post(s), ${state.images.length} image(s), ${state.videos.length} video(s)`);
+            renderResults('posted');
+            setStatus(`${state.pages} page(s), ${state.posts} post(s)`);
         } catch (error) {
             setStatus(`Error: ${error.message}`);
             console.error('[SimpCity Original Media Parser]', error);
@@ -883,15 +891,37 @@
         }
     }
 
+    async function selectView(mode) {
+        renderResults(mode);
+        if (mode === 'posted' || state.resolved || state.running) return;
+        state.running = true;
+        setButtonBusy(true);
+        try {
+            let completed = 0;
+            await runPool(state.hostTasks, async task => {
+                await resolveTask(task);
+                setStatus(`Resolving host links ${++completed}/${state.hostTasks.length}...`);
+            });
+            state.resolved = true;
+            renderResults(document.getElementById('sc-omlp-panel').dataset.mode);
+            setStatus(`${state.pages} page(s), ${state.posts} post(s)`);
+        } catch (error) {
+            setStatus(`Error: ${error.message}`);
+        } finally {
+            state.running = false;
+            setButtonBusy(false);
+        }
+    }
+
     function getView(mode) {
-        if (mode === 'posted') return state.postedLinks;
+        if (mode === 'posted') return [...state.postedLinks];
         if (mode === 'images') return state.images.slice();
         if (mode === 'videos') return state.videos.slice();
         if (mode === 'unresolved') return state.unresolved.map(x => x.url);
         return [...new Set([...state.images, ...state.videos, ...state.files])];
     }
 
-    function renderResults(mode = 'all') {
+    function renderResults(mode = 'posted') {
         const panel = document.getElementById('sc-omlp-panel');
         const textarea = document.getElementById('sc-omlp-output');
         const meta = document.getElementById('sc-omlp-meta');
@@ -901,7 +931,7 @@
         panel.querySelector('#sc-omlp-aria2').disabled = mode === 'unresolved' || mode === 'posted';
         const urls = getView(mode);
         textarea.value = urls.join('\n');
-        meta.textContent = `${urls.length} URL(s) | Images: ${state.images.length} | Videos: ${state.videos.length} | Other files: ${state.files.size} | Unresolved: ${state.unresolved.length}`;
+        meta.textContent = mode === 'posted' ? `${urls.length} URL(s)` : `${urls.length} URL(s) | Images: ${state.images.length} | Videos: ${state.videos.length} | Other files: ${state.files.size} | Unresolved: ${state.unresolved.length}`;
 
         for (const b of panel.querySelectorAll('[data-view]')) {
             b.classList.toggle('sc-omlp-active', b.dataset.view === mode);
@@ -1001,15 +1031,15 @@
 
         const panel = document.createElement('div');
         panel.id = 'sc-omlp-panel';
-        panel.dataset.mode = 'all';
+        panel.dataset.mode = 'posted';
         panel.innerHTML = `
 <div id="sc-omlp-head">
   <strong>${SCRIPT_NAME}</strong>
   <button type="button" id="sc-omlp-thread">Parse Entire Thread</button>
-  <button type="button" data-view="all" class="sc-omlp-active">All</button>
+  <button type="button" data-view="posted" class="sc-omlp-active">Source links</button>
+  <button type="button" data-view="all">Direct URLs</button>
   <button type="button" data-view="images">Images</button>
   <button type="button" data-view="videos">Videos</button>
-  <button type="button" data-view="posted">Source links</button>
   <button type="button" data-view="unresolved">Unresolved</button>
   <button type="button" id="sc-omlp-copy">Copy</button>
   <button type="button" id="sc-omlp-save">Save TXT</button>
@@ -1024,7 +1054,7 @@
         document.body.appendChild(panel);
 
         for (const b of panel.querySelectorAll('[data-view]')) {
-            b.addEventListener('click', () => renderResults(b.dataset.view));
+            b.addEventListener('click', () => selectView(b.dataset.view));
         }
         panel.querySelector('#sc-omlp-thread').addEventListener('click', () => parseThread(true));
         panel.querySelector('#sc-omlp-copy').addEventListener('click', copyCurrent);
