@@ -55,6 +55,8 @@ test('reads clothing pack sizes from the name or the product link', () => {
   assert.equal(findPackSize('Чоловік Синій Боксери', '/cholovik-siniy-bokseri-o-5330459'), 1);
   assert.equal(findPackSize('Шкарпетки з бавовною 5 pack', ''), 5);
   assert.equal(findPackSize('Боксери, 5 пар', ''), 5);
+  assert.equal(findPackSize('5 пачек шкарпеток', ''), 5);
+  assert.equal(findPackSize('3 пачка шкарпеток', ''), 3);
   assert.equal(parseDecimalPrice('1 299,00 UAH'), 1299);
   assert.equal(parseDecimalPrice('1.099,00 UAH'), 1099);
 });

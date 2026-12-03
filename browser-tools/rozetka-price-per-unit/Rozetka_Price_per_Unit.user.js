@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Rozetka - Price per unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.10.0
-// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki and Sinsay catalog price and sorts by it.
+// @version      0.11.0
+// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki, Sinsay, Reserved and Cropp catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
 // @match        https://eva.ua/*
@@ -10,6 +10,8 @@
 // @match        https://www.lcwaikiki.ua/*
 // @match        https://lcwaikiki.ua/*
 // @match        https://www.sinsay.com/*
+// @match        https://www.reserved.com/*
+// @match        https://www.cropp.com/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js
 // @downloadURL  https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js
 // @run-at       document-idle
@@ -110,7 +112,7 @@
 
     // Clothing names its pack size in many ways, sometimes only in the product link; no number means one item.
     const PACK_SIZE_PATTERNS = [
-        /(\d+)\s*-?\s*(?:пар|шт|упаков|пак|pack|уп\.)/iu,
+        /(\d+)\s*-?\s*(?:пар|шт|упаков|пак|pack|пач|уп\.)/iu,
         /(?:набір|набор|комплект|упаковка)\s+(?:з|із|из)\s+(\d+)/iu,
         /(?:nabir|komplekt|upakovka)-(?:z|iz)-(\d+)/i,
         /(?:^|[-/])(\d+)-(?:shtuk|sht|par|pak|upakov)/i,
@@ -145,9 +147,12 @@
     const IS_EVA = location.hostname === 'eva.ua';
     const IS_BRAIN = location.hostname === 'brain.com.ua';
     const IS_LCW = location.hostname.endsWith('lcwaikiki.ua');
-    const IS_SINSAY = location.hostname.endsWith('sinsay.com');
-    // LC Waikiki and Sinsay list these categories on one page, so there is no "show more".
-    const SITE = IS_SINSAY ? { cell: '#categoryProducts > article', showMore: null } : IS_LCW ? { cell: '.product-grid > *', showMore: null } : IS_BRAIN ? { cell: '.br-pcg-product-wrapper', showMore: '.more-articles-link' }
+    // Sinsay, Reserved and Cropp are one company (LPP) with the same product grid.
+    const IS_LPP = /(sinsay|reserved|cropp)\.com$/.test(location.hostname);
+    const IS_NEWYORKER = location.hostname.endsWith('newyorker.de');
+    const NEWYORKER_CELL = '[class*="_product-list_"] > a[class*="_product-item-container_"]';
+    // LC Waikiki, LPP and New Yorker list these categories on one page, so there is no "show more".
+    const SITE = IS_NEWYORKER ? { cell: NEWYORKER_CELL, showMore: null } : IS_LPP ? { cell: '#categoryProducts > article', showMore: null } : IS_LCW ? { cell: '.product-grid > *', showMore: null } : IS_BRAIN ? { cell: '.br-pcg-product-wrapper', showMore: '.more-articles-link' }
         : IS_EVA ? { cell: '.listing-items-grid > *', showMore: '[data-testid="load-more-button"]' }
             : { cell: 'rz-catalog-goods > *', showMore: 'rz-paginator [data-testid="show_more_btn"]' };
     const CELL_SELECTOR = SITE.cell;
@@ -160,8 +165,9 @@
     };
     // Ukrainian pages live under /ua/ (Rozetka, EVA) or /ukr/ (Brain). Read live: the language switch does not reload.
     const pageLanguage = () => {
-        // Sinsay paths are /ua/uk/ or /ua/ru/.
-        if (IS_SINSAY) return location.pathname.startsWith('/ua/ru/') ? 'ru' : 'uk';
+        // LPP paths are /ua/uk/ or /ua/ru/; New Yorker has /ua/ only.
+        if (IS_NEWYORKER) return 'uk';
+        if (IS_LPP) return location.pathname.startsWith('/ua/ru/') ? 'ru' : 'uk';
         // LC Waikiki is Ukrainian unless the path says /ru/.
         if (IS_LCW) return location.pathname.startsWith('/ru/') ? 'ru' : 'uk';
         return /^\/(ua|ukr)\//.test(location.pathname) ? 'uk' : 'ru';
@@ -178,7 +184,8 @@
 
     // shortcut: unit is remembered per category id (/c80109/); search pages share one key. Upgrade if search needs its own.
     function readStorageKeyForCurrentCategory() {
-        if (IS_EVA || IS_LCW || IS_SINSAY) return PRICE_PER_UNIT_STORAGE_PREFIX + location.pathname;
+        if (IS_NEWYORKER) return PRICE_PER_UNIT_STORAGE_PREFIX + (new URLSearchParams(location.search).get('web_category') || 'other');
+        if (IS_EVA || IS_LCW || IS_LPP) return PRICE_PER_UNIT_STORAGE_PREFIX + location.pathname;
         if (IS_BRAIN) return PRICE_PER_UNIT_STORAGE_PREFIX + (location.pathname.match(/\/category\/([^/]+)/)?.[1] || 'other');
         return PRICE_PER_UNIT_STORAGE_PREFIX + (location.pathname.match(/\/c(\d+)\//)?.[1] || 'other');
     }
@@ -275,7 +282,11 @@
         #${PRICE_PER_UNIT_INPUT_ID}-units button[aria-pressed="true"] { border-color: #C6F432; color: #C6F432; }
         #${PRICE_PER_UNIT_INPUT_ID}-units button:focus-visible { outline: 2px solid #3B82F6; }
         #${PRICE_PER_UNIT_INPUT_ID}-row:has(+ #categoryProducts),
+        #${PRICE_PER_UNIT_INPUT_ID}-row:has(+ [class*="_grid-container_"]),
         .product-list #${PRICE_PER_UNIT_INPUT_ID}-row { max-width: 360px; margin: 8px 16px; }
+        /* New Yorker's invisible spacers must stay after the sorted products. */
+        [class*="_product-list_"] > [class*="_hidden_"] { order: 100000; }
+        #categoryFilters li[${EVA_OPTION_ATTRIBUTE}] label { cursor: pointer; }
         [${EVA_OPTION_ATTRIBUTE}] .radio__button[aria-checked="true"] { background: radial-gradient(circle, currentColor 40%, transparent 45%); }
         /* While our sort is on, the site's own radio must not look selected. */
         [${EVA_SORT_LABEL_ATTRIBUTE}-group] label:not([${EVA_OPTION_ATTRIBUTE}]) .radio__indicator { visibility: hidden; }
@@ -301,8 +312,9 @@
         const hydratedFilters = filters?.hasAttribute('ngh') ? null : filters;
         const otherAnchor = IS_BRAIN ? document.querySelector('.br-sidebar .filters-lg') : hydratedFilters;
         const siteAnchor = IS_EVA ? findEvaFilters() : otherAnchor;
-        const clothingAnchor = IS_SINSAY ? findHydrated('#categoryProducts') : findHydrated('.product-list__content-area');
-        const anchor = IS_LCW || IS_SINSAY ? clothingAnchor : siteAnchor;
+        const clothingAnchor = IS_LPP ? findHydrated('#categoryProducts') : findHydrated('.product-list__content-area');
+        const shopAnchor = IS_LCW || IS_LPP ? clothingAnchor : siteAnchor;
+        const anchor = IS_NEWYORKER ? document.querySelector('[class*="_grid-container_"]') : shopAnchor;
         // Same rule as Rozetka - Only in stock: never insert DOM before the framework hydrates the filters.
         if (!anchor || document.getElementById(PRICE_PER_UNIT_INPUT_ID)) return;
 
@@ -404,7 +416,12 @@
 
     // Sorting lives in Rozetka's own sort menu as one extra option.
     function mountSortOption() {
-        if (IS_SINSAY) {
+        if (IS_NEWYORKER) {
+            mountNewYorkerSortOption();
+            return;
+        }
+        if (IS_LPP) {
+            mountLppSortList();
             mountSinsaySortOption();
             return;
         }
@@ -468,13 +485,62 @@
         if (option.firstChild.textContent !== text) option.firstChild.textContent = text;
     }
 
-    if (IS_SINSAY) {
+    // Reserved and Cropp sort with a list of radios; ours is one more row.
+    function mountLppSortList() {
+        const list = document.querySelector('#categoryFilters ul.sortBy');
+        const nativeRow = list?.querySelector('li');
+        if (!nativeRow || !typedUnit.trim()) return;
+        let option = list.querySelector(`[${EVA_OPTION_ATTRIBUTE}]`);
+        if (!option) {
+            option = document.createElement('li');
+            option.className = nativeRow.className;
+            option.setAttribute(EVA_OPTION_ATTRIBUTE, '');
+            const text = document.createElement('label');
+            text.className = nativeRow.querySelector('label')?.className || '';
+            option.append(text);
+            list.prepend(option);
+        }
+        const label = `${texts().cheapestPer} ${typedUnit.trim()}`;
+        const text = sortIsOn ? `✓ ${label}` : label;
+        if (option.firstChild.textContent !== text) option.firstChild.textContent = text;
+    }
+
+    // New Yorker has no sorting at all; ours is one more entry among its quick filters.
+    function mountNewYorkerSortOption() {
+        const list = document.querySelector('[class*="_custom-filters_"]');
+        if (!list || !list.firstElementChild) return;
+        let option = list.querySelector(`[${EVA_OPTION_ATTRIBUTE}]`);
+        if (!typedUnit.trim()) {
+            option?.remove();
+            return;
+        }
+        if (!option) {
+            option = document.createElement('div');
+            option.className = list.firstElementChild.className;
+            option.setAttribute(EVA_OPTION_ATTRIBUTE, '');
+            option.append(document.createElement('a'));
+            list.append(option);
+        }
+        const label = `${texts().cheapestPer} ${typedUnit.trim()}`;
+        const text = sortIsOn ? `✓ ${label}` : label;
+        if (option.firstChild.textContent !== text) option.firstChild.textContent = text;
+    }
+
+    if (IS_NEWYORKER) {
+        document.addEventListener('click', (event) => {
+            if (!event.target.closest?.(`[${EVA_OPTION_ATTRIBUTE}]`)) return;
+            event.stopImmediatePropagation();
+            saveSortIsOn(!sortIsOn);
+        }, true);
+    }
+
+    if (IS_LPP) {
         document.addEventListener('click', (event) => {
             if (event.target.closest?.(`[${EVA_OPTION_ATTRIBUTE}]`)) {
                 event.stopImmediatePropagation();
                 saveSortIsOn(true);
                 document.querySelector('[data-testid="sort-toggle"]')?.click();
-            } else if (event.target.closest?.('[data-testid^="sort-option-"]')) {
+            } else if (event.target.closest?.('[data-testid^="sort-option-"], #categoryFilters ul.sortBy li')) {
                 saveSortIsOn(false);
             }
         }, true);
@@ -669,8 +735,61 @@
         });
     }
 
+    // New Yorker tiles don't name the pack size; its product API does (sales_unit).
+    const newYorkerPackSizes = new Map();
+    const newYorkerQueries = new Set();
+
+    async function loadNewYorkerPackSizes(queryUrl) {
+        const url = new URL(queryUrl);
+        url.searchParams.set('limit', '100');
+        let total = 1;
+        try {
+            for (let offset = 0; offset < Math.min(total, 2000); offset += 100) {
+                url.searchParams.set('offset', String(offset));
+                const response = await fetch(url.href);
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const data = await response.json();
+                total = data.totalCount;
+                for (const item of data.items) {
+                    for (const id of [item.id, ...(item.variants || []).map((variant) => variant.product_id)]) {
+                        newYorkerPackSizes.set(id, item.sales_unit || 1);
+                    }
+                }
+            }
+        } catch (error) {
+            console.warn('[Price per unit] New Yorker pack sizes failed', error);
+        }
+        updatePricePerUnitBadges();
+    }
+
+    if (IS_NEWYORKER) {
+        // The page's own listing request carries the current filters; repeat it.
+        new PerformanceObserver((list) => {
+            for (const { name } of list.getEntries()) {
+                if (!name.includes('/csp/products/public/query?') || !name.includes('limit=30')) continue;
+                const key = new URL(name);
+                key.searchParams.delete('offset');
+                if (newYorkerQueries.has(key.href)) continue;
+                newYorkerQueries.add(key.href);
+                loadNewYorkerPackSizes(name);
+            }
+        }).observe({ type: 'resource', buffered: true });
+    }
+
+    function readNewYorkerProducts() {
+        return [...document.querySelectorAll(CELL_SELECTOR)].flatMap((cell) => {
+            // The last price is the one paid: a sale shows the old one first.
+            const priceElement = [...cell.querySelectorAll('[class*="_price-container_"] span')].pop();
+            const size = newYorkerPackSizes.get(cell.getAttribute('href')?.match(/\/detail\/([^/?]+)/)?.[1]);
+            if (!priceElement || !size) return [];
+            const price = Number(priceElement.textContent.replace(/[^\d.]/g, ''));
+            return [{ cell, priceElement, title: `${size} шт ${size} пар`, price }];
+        });
+    }
+
     function readProducts(idsWithoutDetails) {
-        if (IS_SINSAY) return readSinsayProducts();
+        if (IS_NEWYORKER) return readNewYorkerProducts();
+        if (IS_LPP) return readSinsayProducts();
         if (IS_LCW) return readLcwProducts();
         if (IS_BRAIN) return readBrainProducts();
         return IS_EVA ? readEvaProducts() : readRozetkaProducts(idsWithoutDetails);

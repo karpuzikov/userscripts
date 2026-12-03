@@ -1,7 +1,7 @@
 # Rozetka - Price per unit - Continuity
 
 ## Product
-- Version: 0.10.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.11.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -64,6 +64,13 @@
 - Cells `#categoryProducts > article` (banners have no price); one page, no show more. Sort is one extra row in the site dropdown.
 - Live, boxers (uk): 54 badges, ascending after choosing our sort. Sort label line-height fixed afterwards, not re-checked visually.
 - Not tested: socks page (Akamai "Access Denied", not bypassed), native sort turning ours off, /ua/ru/, Tampermonkey.
+
+## Reserved, Cropp, New Yorker (0.11.0, 2026-12-03)
+- Reserved and Cropp share the Sinsay grid (LPP); sort row goes into `#categoryFilters ul.sortBy` (Reserved renders it only when opened).
+- New Yorker: pack size is `sales_unit` from its product query API; no native sort, so ours is a quick-filter entry in the filter panel.
+- Live: Cropp socks (75 badges, ascending, native sort turns ours off); Reserved multipack (41 badges, ascending).
+- New Yorker is switched off (no `@match`): code written but never run, browser safety check was unavailable. Test, then add `// @match        https://www.newyorker.de/*`.
+- Not verified: Reserved search-results URL (`/ua/uk/?query=...`) hung in the test browser; Tampermonkey.
 
 ## Next
 - User installs, tests a few categories (SSD, water, toilet paper); then drop `Under construction ⚠️`.
