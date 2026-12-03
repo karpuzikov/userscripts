@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rozetka - Price per unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.12.0
+// @version      0.13.0
 // @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki, Sinsay, Reserved, Cropp and New Yorker catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
@@ -152,8 +152,10 @@
     const IS_LPP = /(sinsay|reserved|cropp)\.com$/.test(location.hostname);
     const IS_NEWYORKER = location.hostname.endsWith('newyorker.de');
     const NEWYORKER_CELL = '[class*="_product-list_"] > a[class*="_product-item-container_"]';
+    // Reserved's search results are an overlay with its own scrolling grid.
+    const LPP_SEARCH_GRID = '[class*="algolia-content-container-opened"] [data-testid="products-results"] [class*="algolia-products-container"]';
     // LC Waikiki, LPP and New Yorker list these categories on one page, so there is no "show more".
-    const SITE = IS_NEWYORKER ? { cell: NEWYORKER_CELL, showMore: null } : IS_LPP ? { cell: '#categoryProducts > article', showMore: null } : IS_LCW ? { cell: '.product-grid > *', showMore: null } : IS_BRAIN ? { cell: '.br-pcg-product-wrapper', showMore: '.more-articles-link' }
+    const SITE = IS_NEWYORKER ? { cell: NEWYORKER_CELL, showMore: null } : IS_LPP ? { cell: `#categoryProducts > article, ${LPP_SEARCH_GRID} > div`, showMore: null } : IS_LCW ? { cell: '.product-grid > *', showMore: null } : IS_BRAIN ? { cell: '.br-pcg-product-wrapper', showMore: '.more-articles-link' }
         : IS_EVA ? { cell: '.listing-items-grid > *', showMore: '[data-testid="load-more-button"]' }
             : { cell: 'rz-catalog-goods > *', showMore: 'rz-paginator [data-testid="show_more_btn"]' };
     const CELL_SELECTOR = SITE.cell;
@@ -283,8 +285,13 @@
         #${PRICE_PER_UNIT_INPUT_ID}-units button[aria-pressed="true"] { border-color: #C6F432; color: #C6F432; }
         #${PRICE_PER_UNIT_INPUT_ID}-units button:focus-visible { outline: 2px solid #3B82F6; }
         #${PRICE_PER_UNIT_INPUT_ID}-row:has(+ #categoryProducts),
+        #${PRICE_PER_UNIT_INPUT_ID}-row:has(+ [class*="algolia-products-container"]),
         #${PRICE_PER_UNIT_INPUT_ID}-row:has(+ [class*="_grid-container_"]),
         .product-list #${PRICE_PER_UNIT_INPUT_ID}-row { max-width: 360px; margin: 8px 16px; }
+        /* Reserved's search tiles have fixed text heights; the badge needs room. */
+        [class*="algolia-products-container"] figcaption,
+        [class*="algolia-products-container"] figcaption [class*="Wrapper"],
+        [class*="algolia-products-container"] figcaption [class*="StyledPriceContainer"] { height: auto !important; }
         /* New Yorker's invisible spacers must stay after the sorted products. */
         [class*="_product-list_"] > [class*="_hidden_"] { order: 100000; }
         #categoryFilters li[${EVA_OPTION_ATTRIBUTE}] label { cursor: pointer; }
@@ -316,8 +323,14 @@
         const clothingAnchor = IS_LPP ? findHydrated('#categoryProducts') : findHydrated('.product-list__content-area');
         const shopAnchor = IS_LCW || IS_LPP ? clothingAnchor : siteAnchor;
         const anchor = IS_NEWYORKER ? document.querySelector('[class*="_grid-container_"]') : shopAnchor;
+        const searchGrid = IS_LPP ? document.querySelector(LPP_SEARCH_GRID) : null;
+        const mounted = document.getElementById(`${PRICE_PER_UNIT_INPUT_ID}-row`);
+        // Search opens over any page, so the field follows it there and back.
+        if (mounted && IS_LPP && (searchGrid || anchor) && mounted.nextElementSibling !== (searchGrid || anchor)) {
+            (searchGrid || anchor).before(mounted);
+        }
         // Same rule as Rozetka - Only in stock: never insert DOM before the framework hydrates the filters.
-        if (!anchor || document.getElementById(PRICE_PER_UNIT_INPUT_ID)) return;
+        if (!(searchGrid || anchor) || mounted) return;
 
         const row = document.createElement('div');
         row.id = `${PRICE_PER_UNIT_INPUT_ID}-row`;
@@ -342,7 +355,7 @@
         });
         row.append(unitLabel, suggestions);
         // Stay outside Angular's own filter stack, which it controls on updates.
-        anchor.before(row);
+        (searchGrid || anchor).before(row);
     }
 
     const detailsById = new Map();
@@ -423,6 +436,7 @@
         }
         if (IS_LPP) {
             mountLppSortList();
+            mountLppSearchSortOption();
             mountSinsaySortOption();
             return;
         }
@@ -506,6 +520,55 @@
         if (option.firstChild.textContent !== text) option.firstChild.textContent = text;
     }
 
+    function mountLppSearchSortOption() {
+        const list = document.querySelector('[data-testid="sorting"] ul');
+        const nativeRow = list?.querySelector('li');
+        if (!nativeRow || !typedUnit.trim()) return;
+        let option = list.querySelector(`[${EVA_OPTION_ATTRIBUTE}]`);
+        if (!option) {
+            option = document.createElement('li');
+            option.className = nativeRow.classList[0];
+            option.setAttribute(EVA_OPTION_ATTRIBUTE, '');
+            const text = document.createElement('span');
+            text.className = nativeRow.querySelector('span')?.className || '';
+            option.append(text);
+            list.append(option);
+        }
+        const label = `${texts().cheapestPer} ${typedUnit.trim()}`;
+        const text = sortIsOn ? `✓ ${label}` : label;
+        if (option.firstChild.textContent !== text) option.firstChild.textContent = text;
+    }
+
+    // Search results load more only when their grid is scrolled to the end; sorting needs all of them.
+    let searchLoadedFor = '';
+    let searchLoadTimer = 0;
+
+    function loadAllSearchResults() {
+        const grid = document.querySelector(LPP_SEARCH_GRID);
+        if (!grid || searchLoadTimer || searchLoadedFor === location.search) return;
+        let lastCount = 0;
+        let idleTicks = 0;
+        let atEnd = false;
+        searchLoadTimer = setInterval(() => {
+            const count = grid.querySelectorAll(':scope > div').length;
+            idleTicks = count === lastCount ? idleTicks + 1 : 0;
+            lastCount = count;
+            // About ten quiet seconds mean there is nothing more to load.
+            const isDone = idleTicks >= 8;
+            if (isDone || !sortIsOn || !grid.isConnected) {
+                clearInterval(searchLoadTimer);
+                searchLoadTimer = 0;
+                if (isDone) searchLoadedFor = location.search;
+                grid.scrollTop = 0;
+                updatePricePerUnitBadges();
+                return;
+            }
+            // Step back and forth: only a real movement raises the scroll event that loads more.
+            atEnd = !atEnd;
+            grid.scrollTop = atEnd ? grid.scrollHeight : grid.scrollHeight - grid.clientHeight - 300;
+        }, 700);
+    }
+
     // New Yorker has no sorting at all; ours is one more entry among its quick filters.
     function mountNewYorkerSortOption() {
         const list = document.querySelector('[class*="_custom-filters_"]');
@@ -541,7 +604,7 @@
                 event.stopImmediatePropagation();
                 saveSortIsOn(true);
                 document.querySelector('[data-testid="sort-toggle"]')?.click();
-            } else if (event.target.closest?.('[data-testid^="sort-option-"], #categoryFilters ul.sortBy li')) {
+            } else if (event.target.closest?.('[data-testid^="sort-option-"], #categoryFilters ul.sortBy li, [data-testid="sorting"] li')) {
                 saveSortIsOn(false);
             }
         }, true);
@@ -728,8 +791,8 @@
     function readSinsayProducts() {
         return [...document.querySelectorAll(CELL_SELECTOR)].flatMap((cell) => {
             // Banners are articles too; they have no price.
-            const priceElement = cell.querySelector('[data-testid="product-price"]');
-            const link = cell.querySelector('[data-testid="product-name"]');
+            const priceElement = cell.querySelector('[data-testid="product-price"], [class*="StyledFinalPriceText"]');
+            const link = cell.querySelector('[data-testid="product-name"], h3 a');
             if (!priceElement || !link) return [];
             const size = findPackSize(link.textContent, link.getAttribute('href') || '');
             return [{ cell, priceElement, title: `${size} шт ${size} пар`, price: parseDecimalPrice(priceElement.textContent) }];
@@ -839,10 +902,12 @@
                 priceElement.removeAttribute(PRICE_PER_UNIT_BADGE_ATTRIBUTE);
             }
         }
+        if (!sortIsOn) searchLoadedFor = '';
         sortCellsByUnitPrice(pricedCells);
         showDetectedUnits(titles);
         mountSortOption();
         if (sortIsOn && typedUnit.trim()) {
+            if (IS_LPP) loadAllSearchResults();
             fetchDetails(idsWithoutDetails);
             loadNextPage();
         }
@@ -881,7 +946,8 @@
     // Reorders with CSS `order` only, so Angular keeps owning the DOM. Cells without a unit price go last.
     // shortcut: ranks at most MAX_LOADED_CELLS products.
     function sortCellsByUnitPrice(pricedCells) {
-        const isSorting = sortIsOn && pricedCells.length > 0;
+        // Search loads the next batch when its last tile in page order comes into view, so sort only afterwards.
+        const isSorting = sortIsOn && pricedCells.length > 0 && !searchLoadTimer;
         const ranks = new Map(pricedCells
             .sort((a, b) => a.unitPrice - b.unitPrice)
             .map(({ cell }, index) => [cell, index + 1]));

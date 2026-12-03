@@ -1,7 +1,7 @@
 # Rozetka - Price per unit - Continuity
 
 ## Product
-- Version: 0.12.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.13.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -71,6 +71,12 @@
 - Live: Cropp socks (75 badges, ascending, native sort turns ours off); Reserved multipack (41 badges, ascending).
 - New Yorker switched on in 0.12.0 at the user's request, never run: awaiting their Tampermonkey test. Do not test it by putting the script in the URL hash (the site turns it into a path, HTTP 414).
 - Not verified: Reserved search-results URL (`/ua/uk/?query=...`) hung in the test browser; Tampermonkey.
+
+## Reserved search (0.13.0, 2026-12-03)
+- Overlay grid `[data-testid="products-results"] [class*="algolia-products-container"]` scrolls itself and loads in batches; sort only after loading (the loader watches the last tile in page order).
+- Live: search "Шкарпетки" ascending; 67 tiles load although it says 87 (same with the script absent).
+- Category pages render tile prices only after scrolling to them; until then they have no badge and sort last.
+- Test loader: carry the script in the hash of the shop's `/robots.txt`, never a shop page.
 
 ## Next
 - User installs, tests a few categories (SSD, water, toilet paper); then drop `Under construction ⚠️`.
