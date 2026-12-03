@@ -1,7 +1,7 @@
 # Rozetka - Price per unit - Continuity
 
 ## Product
-- Version: 0.8.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.9.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -55,6 +55,10 @@
 ## Brain (0.8.0, 2026-12-03)
 - brain.com.ua: cards `.br-pcg-product-wrapper`, title `.br-pp-desc a`, visible `.br-pp-price`, `.more-articles-link` (appends without URL change; stop at data-page = data-pagescount), extra row in `.sort-buttons-list`.
 - Live (deodorants, uk, мл): all 430 unique products the 19 pages list were loaded and ordered, badged ascending; the site's own sort turns ours off. NOT RUN: Tampermonkey, Russian pages.
+
+## LC Waikiki (0.9.0, 2026-12-03)
+- One page per category (no show more). Price = `.price-in-cart` else `.current-price` (`1.099,00` = 1099). Pack size from the description, else the product link, else 1. Field above the products; extra radio in the filter drawer.
+- Live (uk): socks 69/69 badged, ascending, site sort clears ours. Boxers 96/96 badged before the thousands-separator fix; that fix is unit tested only. NOT RUN: Russian pages, Tampermonkey.
 
 ## Next
 - User installs, tests a few categories (SSD, water, toilet paper); then drop `Under construction ⚠️`.
