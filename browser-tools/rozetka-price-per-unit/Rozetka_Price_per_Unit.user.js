@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Rozetka - Price per unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.11.0
-// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki, Sinsay, Reserved and Cropp catalog price and sorts by it.
+// @version      0.12.0
+// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki, Sinsay, Reserved, Cropp and New Yorker catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
 // @match        https://eva.ua/*
@@ -12,6 +12,7 @@
 // @match        https://www.sinsay.com/*
 // @match        https://www.reserved.com/*
 // @match        https://www.cropp.com/*
+// @match        https://www.newyorker.de/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js
 // @downloadURL  https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js
 // @run-at       document-idle

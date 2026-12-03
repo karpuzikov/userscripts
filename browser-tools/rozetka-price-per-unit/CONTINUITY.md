@@ -1,7 +1,7 @@
 # Rozetka - Price per unit - Continuity
 
 ## Product
-- Version: 0.11.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.12.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -69,7 +69,7 @@
 - Reserved and Cropp share the Sinsay grid (LPP); sort row goes into `#categoryFilters ul.sortBy` (Reserved renders it only when opened).
 - New Yorker: pack size is `sales_unit` from its product query API; no native sort, so ours is a quick-filter entry in the filter panel.
 - Live: Cropp socks (75 badges, ascending, native sort turns ours off); Reserved multipack (41 badges, ascending).
-- New Yorker is switched off (no `@match`): code written but never run, browser safety check was unavailable. Test, then add `// @match        https://www.newyorker.de/*`.
+- New Yorker switched on in 0.12.0 at the user's request, never run: awaiting their Tampermonkey test. Do not test it by putting the script in the URL hash (the site turns it into a path, HTTP 414).
 - Not verified: Reserved search-results URL (`/ua/uk/?query=...`) hung in the test browser; Tampermonkey.
 
 ## Next
