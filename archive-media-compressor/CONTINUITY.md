@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.50.bat` (semantic version 6.0.50), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.49.bat`.
+- Current working build: `ArchiveMedia v6.00.51.bat` (semantic version 6.0.51), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.50.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -231,3 +231,7 @@
 
 ## Say when the scan is finished - ArchiveMedia v6.0.50 (2026-12-03)
 - User thought scanning had stopped: it had finished (13501 files), while [DIAG] lines kept showing +0/s during processing. [DIAG] now goes only to diag.txt, and one SCAN COMPLETE line reports files scanned and still to process.
+
+## Thin transparent PNG edges - ArchiveMedia v6.0.51 (2026-12-03)
+- User: an opaque-looking PNG was kept as PNG; only its 2 leftmost columns were transparent. A transparent edge strip of up to 4 px per side with an opaque interior is now cropped and the PNG converted to JPG.
+- Not fixed: multi-page TIFF output, damaged JPEG error message.
