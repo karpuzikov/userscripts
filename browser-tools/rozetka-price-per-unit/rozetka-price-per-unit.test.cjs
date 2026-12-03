@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { findQuantityInTitleForTypedUnit: quantity, detectUnits } = require('./Rozetka_Price_per_Unit.user.js');
+const { findQuantityInTitleForTypedUnit: quantity, detectUnits, findPackSize, parseDecimalPrice } = require('./Rozetka_Price_per_Unit.user.js');
 
 test('reads quantities in the typed unit, multipacks and counted words', () => {
   assert.equal(quantity('SSD диск Kingston NV3 1TB M.2 2280 NVMe PCIe 4.0 x4 (SNV3S/1000G)', 'GB'), 1000);
@@ -44,4 +44,15 @@ test('detects the kinds of quantity the titles use and offers all their scales',
   assert.deepEqual(kinds(['Дезодорант 150 мл', 'Дезодорант 50 мл', 'Дезодорант-стік, 50 г']), ['мл л']);
   assert.deepEqual(kinds(['Кава 1 кг', 'Кава 250 г']), ['г кг']);
   assert.deepEqual(kinds(['Чохол', 'Кабель']), []);
+});
+
+test('reads clothing pack sizes from the name or the product link', () => {
+  assert.equal(findPackSize('Шкарпетки до щиколотки для чоловіків, 3 пари', ''), 3);
+  assert.equal(findPackSize('Візерункові Чоловічі Слідки 7 Упаковок', ''), 7);
+  assert.equal(findPackSize('Набір із 3 еластичних бавовняних боксерів', ''), 3);
+  assert.equal(findPackSize('3-пак Звичайна посадка', ''), 3);
+  assert.equal(findPackSize('Чоловік Синій Боксери', '/bokserki,-nabir-z-3-shtuk-siniy-o-5330459'), 3);
+  assert.equal(findPackSize('Чоловік Синій Боксери', '/cholovik-siniy-bokseri-o-5330459'), 1);
+  assert.equal(parseDecimalPrice('1 299,00 UAH'), 1299);
+  assert.equal(parseDecimalPrice('1.099,00 UAH'), 1099);
 });
