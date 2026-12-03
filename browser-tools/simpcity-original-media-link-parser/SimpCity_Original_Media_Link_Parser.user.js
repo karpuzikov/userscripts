@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpCity - Original Media Link Parser
 // @namespace    https://simpcity.cr/
-// @version      1.5.2
+// @version      1.6.0
 // @description  Copy media host links in post order from one SimpCity page or an entire thread.
 // @author       karpuzikov
 // @match        https://simpcity.cr/threads/*
@@ -45,12 +45,15 @@
 
     const SCRIPT_NAME = 'Original Media Links';
     const REQUEST_CONCURRENCY = 8;
+    const REQUEST_TIMEOUT_MS = 20000;
     const BUNKR_HOST = /(^|\.)bunkr\.(?:ac|black|cr|pk|si|site|ws)$/i;
     const DIRECT_IMAGE_EXT = /\.(?:avif|bmp|gif|jpe?g|jxl|png|webp)(?:[?#].*)?$/i;
     const DIRECT_VIDEO_EXT = /\.(?:m4v|mkv|mov|mp4|mpeg|mpg|ogv|webm)(?:[?#].*)?$/i;
 
     const state = {
         running: false,
+        controller: null,
+        taskKeys: new Map(),
         images: [],
         files: new Set(),
         downloadInfo: new Map(),
@@ -74,7 +77,7 @@
         if (!value) return null;
         try {
             const url = new URL(String(value).trim(), base);
-            if (!/^https?:$/i.test(url.protocol)) return null;
+            if (!/^https?:$/i.test(url.protocol) || url.username || url.password) return null;
             return url.href;
         } catch {
             return null;
@@ -166,6 +169,7 @@
     }
 
     function addImage(url) {
+        if (state.controller?.signal.aborted) return;
         url = normalizeUrl(stripCuckcapitalMedium(url));
         if (!url || state.seenImages.has(url)) return;
         state.seenImages.add(url);
@@ -173,6 +177,7 @@
     }
 
     function addVideo(url) {
+        if (state.controller?.signal.aborted) return;
         url = normalizeUrl(url);
         if (!url || state.seenVideos.has(url)) return;
         state.seenVideos.add(url);
@@ -180,6 +185,7 @@
     }
 
     function addUnresolved(url, reason = '') {
+        if (state.controller?.signal.aborted) return;
         url = normalizeUrl(url);
         if (!url || state.seenUnresolved.has(url)) return;
         state.seenUnresolved.add(url);
@@ -188,12 +194,14 @@
 
     function queueTask(task) {
         const key = `${task.type}|${task.id || (task.type === 'turbo' && turboIdFromUrl(task.url)) || task.url}`;
-        const existing = state.hostTasks.find(x => x.key === key);
+        const existing = state.taskKeys.get(key);
         if (existing) {
             if (task.frame) existing.frame = task.frame;
             return;
         }
-        state.hostTasks.push({ ...task, key });
+        const queued = { ...task, key };
+        state.hostTasks.push(queued);
+        state.taskKeys.set(key, queued);
     }
 
     function threadBaseUrl(input = location.href) {
@@ -216,21 +224,60 @@
         return last;
     }
 
+    function checkActive(signal = state.controller?.signal) {
+        if (signal?.aborted) throw new Error('Cancelled');
+    }
+
+    function wait(ms, signal = state.controller?.signal) {
+        return new Promise((resolve, reject) => {
+            if (signal?.aborted) return reject(new Error('Cancelled'));
+            const finish = error => {
+                clearTimeout(timer);
+                signal?.removeEventListener('abort', abort);
+                if (error) reject(error);
+                else resolve();
+            };
+            const abort = () => finish(new Error('Cancelled'));
+            const timer = setTimeout(() => finish(), ms);
+            signal?.addEventListener('abort', abort, { once: true });
+        });
+    }
+
     async function fetchDocument(url) {
+        const signal = state.controller?.signal;
+        checkActive(signal);
         const here = new URL(location.href);
         const target = new URL(url);
         const samePage = here.origin === target.origin && here.pathname.replace(/\/$/, '') === target.pathname.replace(/\/$/, '') && here.search === target.search;
         if (samePage) return document;
-
-        const response = await fetch(url, {
-            method: 'GET',
-            credentials: 'include',
-            cache: 'no-store',
-            headers: { 'Accept': 'text/html,application/xhtml+xml' },
-        });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const text = await response.text();
-        return new DOMParser().parseFromString(text, 'text/html');
+        if (target.origin !== here.origin) throw new Error('Unexpected page origin');
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        let timedOut = false;
+        signal?.addEventListener('abort', abort, { once: true });
+        const timer = setTimeout(() => { timedOut = true; controller.abort(); }, REQUEST_TIMEOUT_MS);
+        try {
+            checkActive(signal);
+            const response = await fetch(url, {
+                method: 'GET',
+                credentials: 'include',
+                cache: 'no-store',
+                signal: controller.signal,
+                headers: { 'Accept': 'text/html,application/xhtml+xml' },
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            if (response.url && new URL(response.url).origin !== here.origin) throw new Error('Unexpected page origin');
+            const text = await response.text();
+            checkActive(signal);
+            return new DOMParser().parseFromString(text, 'text/html');
+        } catch (error) {
+            if (timedOut) throw new Error('Page request timed out');
+            checkActive(signal);
+            throw error;
+        } finally {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', abort);
+        }
     }
 
     function isPostedShare(url) {
@@ -240,26 +287,33 @@
         return /^(?:www\.)?gofile\.io$/i.test(url.hostname) && /^\/d\/[\w-]+\/?$/.test(url.pathname);
     }
 
+    // Diagnostic exports retain URL structure, not share IDs or query/fragment values.
+    function diagnosticShape(url) {
+        const u = new URL(url);
+        const route = /^(?:threads|attachments|album|albums|image|images|img|embed|file|files|folder|user|users|api|a|d|e|f|l|u|v)$/i;
+        const path = u.pathname.split('/').map(part => {
+            if (!part || route.test(part)) return part;
+            const extension = part.match(/\.(?:avif|gif|jpe?g|png|webp|mp4|mkv|webm|m3u8|zip|rar|7z)$/i)?.[0] || '';
+            return '[redacted]' + extension;
+        }).join('/');
+        return u.origin + path + (u.search ? '?[redacted]' : '') + (u.hash ? '#[redacted]' : '');
+    }
+
     function inspectPost(root, pageUrl, posted, handledImages) {
         const article = root.closest('article.message');
         const post = article?.getAttribute('data-content')?.match(/^post-(\d+)$/);
         const origin = new URL(pageUrl).origin;
-        const source = post ? pageUrl.split('#')[0] + '#' + (article.getAttribute('id') || post[0]) : pageUrl;
+        const pageNumber = new URL(pageUrl).pathname.match(/\/page-(\d+)\/?$/)?.[1] || '1';
+        const source = 'page ' + pageNumber + (post ? ', post ' + post[1] : '');
         const recognized = new Set(posted.values());
         function record(url, kind) {
             if (!url || recognized.has(url)) return;
             const u = new URL(url);
             if (u.origin === origin && /^\/(?:threads|members|goto|posts|styles|data\/avatars)\//.test(u.pathname)) return;
-            u.username = u.password = '';
-            for (const key of [...u.searchParams.keys()]) {
-                if (/token|signature|credential|password|authorization|^sig$|^key$/i.test(key)) {
-                    u.searchParams.set(key, '[redacted]');
-                }
-            }
             let group = state.missing.get(u.hostname);
             if (!group) state.missing.set(u.hostname, group = new Map());
             let entry = group.get(u.href);
-            if (!entry) group.set(u.href, entry = { kinds: new Set(), posts: new Set() });
+            if (!entry) group.set(u.href, entry = { display: diagnosticShape(u.href), kinds: new Set(), posts: new Set() });
             entry.kinds.add(kind);
             entry.posts.add(source);
         }
@@ -292,13 +346,13 @@
     }
 
     function debugReport() {
-        const lines = ['SimpCity media parser ' + GM_info.script.version, threadBaseUrl(),
+        const lines = ['SimpCity media parser ' + GM_info.script.version, diagnosticShape(threadBaseUrl()),
             state.scanStatus, state.pages + ' pages, ' + state.posts + ' posts, ' + state.postedLinks.size + ' source links',
-            state.missing.size + ' hosts with unrecognized URLs'];
+            state.missing.size + ' hosts with unclassified URLs (including non-media links)'];
         for (const [host, entries] of [...state.missing].sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0]))) {
             lines.push('', host + ' (' + entries.size + ' unique URLs)');
-            for (const [url, entry] of entries) {
-                lines.push(url, '  ' + [...entry.kinds].join(', '), ...[...entry.posts].map(post => '  ' + post));
+            for (const entry of entries.values()) {
+                lines.push(entry.display, '  ' + [...entry.kinds].join(', '), ...[...entry.posts].map(post => '  ' + post));
             }
         }
         if (state.unmappedFrames.size) {
@@ -520,20 +574,81 @@
         return false;
     }
 
-    function gmRequest(options) {
-        return new Promise((resolve, reject) => {
-            GM_xmlhttpRequest({
-                method: options.method || 'GET',
-                url: options.url,
-                headers: options.headers || {},
-                timeout: options.timeout || 20000,
-                responseType: options.responseType || 'text',
-                data: options.data,
-                onload: response => resolve(response),
-                onerror: error => reject(new Error(error?.error || 'Network error')),
-                ontimeout: () => reject(new Error('Request timed out')),
+    let activeRequests = 0;
+    const requestQueue = [];
+
+    function drainRequestQueue() {
+        while (activeRequests < REQUEST_CONCURRENCY && requestQueue.length) {
+            const entry = requestQueue.shift();
+            entry.signal?.removeEventListener('abort', entry.abort);
+            if (entry.signal?.aborted) {
+                entry.reject(new Error('Cancelled'));
+                continue;
+            }
+            activeRequests++;
+            let released = false;
+            entry.resolve(() => {
+                if (released) return;
+                released = true;
+                activeRequests--;
+                drainRequestQueue();
             });
+        }
+    }
+
+    function acquireRequestSlot(signal) {
+        return new Promise((resolve, reject) => {
+            if (signal?.aborted) return reject(new Error('Cancelled'));
+            const entry = { signal, resolve, reject };
+            entry.abort = () => {
+                const index = requestQueue.indexOf(entry);
+                if (index !== -1) requestQueue.splice(index, 1);
+                reject(new Error('Cancelled'));
+            };
+            signal?.addEventListener('abort', entry.abort, { once: true });
+            requestQueue.push(entry);
+            drainRequestQueue();
         });
+    }
+
+    async function gmRequest(options) {
+        const signal = state.controller?.signal;
+        const release = await acquireRequestSlot(signal);
+        try {
+            checkActive(signal);
+            return await new Promise((resolve, reject) => {
+                let handle, settled = false;
+                const finish = (error, response) => {
+                    if (settled) return;
+                    settled = true;
+                    signal?.removeEventListener('abort', abort);
+                    if (error) reject(error);
+                    else resolve(response);
+                };
+                const abort = () => {
+                    try { handle?.abort(); } catch {}
+                    finish(new Error('Cancelled'));
+                };
+                signal?.addEventListener('abort', abort, { once: true });
+                try {
+                    handle = GM_xmlhttpRequest({
+                        method: options.method || 'GET',
+                        url: options.url,
+                        headers: options.headers || {},
+                        timeout: options.timeout || REQUEST_TIMEOUT_MS,
+                        responseType: options.responseType || 'text',
+                        data: options.data,
+                        onload: response => finish(null, response),
+                        onerror: () => finish(new Error('Network error')),
+                        ontimeout: () => finish(new Error('Request timed out')),
+                        onabort: () => finish(new Error('Cancelled')),
+                    });
+                } catch (error) { finish(error); }
+                if (signal?.aborted) abort();
+            });
+        } finally {
+            release();
+        }
     }
 
     async function gmJson(url, headers = {}, options = {}) {
@@ -909,15 +1024,20 @@
     }
 
     async function runPool(items, worker, concurrency = REQUEST_CONCURRENCY) {
+        const signal = state.controller?.signal;
         let index = 0;
+        let firstError;
         const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-            while (true) {
+            while (!signal?.aborted && !firstError) {
                 const current = index++;
                 if (current >= items.length) return;
-                await worker(items[current], current, items.length);
+                try { await worker(items[current], current, items.length); }
+                catch (error) { firstError ||= error; }
             }
         });
-        await Promise.all(runners);
+        await Promise.allSettled(runners);
+        checkActive(signal);
+        if (firstError) throw firstError;
     }
 
     async function resolveTask(task) {
@@ -947,6 +1067,7 @@
         state.pages = 0;
         state.posts = 0;
         state.hostTasks = [];
+        state.taskKeys.clear();
     }
 
     function setStatus(text) {
@@ -957,6 +1078,8 @@
     async function parseThread(wholeThread = false, view = 'posted') {
         if (state.running) return;
         state.running = true;
+        state.controller = new AbortController();
+        const signal = state.controller.signal;
         resetState();
         state.wholeThread = wholeThread;
         state.scanStatus = 'Scanning';
@@ -970,11 +1093,13 @@
             for (let page = 1; page <= last; page++) {
                 if (page > 1) {
                     setStatus(`Waiting 1 second before page ${page} of ${last}...`);
-                    await new Promise(resolve => setTimeout(resolve, 1000));
+                    await wait(1000, signal);
                 }
+                checkActive(signal);
                 const url = wholeThread ? (page === 1 ? base : base + 'page-' + page) : location.href;
                 setStatus(wholeThread ? `Reading page ${page} of ${last}...` : 'Reading current page...');
                 const doc = await fetchDocument(url);
+                checkActive(signal);
                 const displayed = Number(doc.querySelector('.pageNav-page--current')?.textContent.trim());
                 if (wholeThread && displayed > 0 && displayed !== page) {
                     throw new Error(`Forum returned page ${displayed}`);
@@ -990,34 +1115,41 @@
             renderResults(document.getElementById('sc-omlp-panel').dataset.mode);
             setStatus(`${state.pages} page(s), ${state.posts} post(s)`);
         } catch (error) {
-            state.scanStatus = `Incomplete on page ${state.pages + 1}: ${error.message}`;
+            state.scanStatus = signal.aborted ? `Cancelled after ${state.pages} page(s)` : `Incomplete on page ${state.pages + 1}: ${error.message}`;
             renderResults(document.getElementById('sc-omlp-panel').dataset.mode);
-            setStatus(`Stopped on ${wholeThread ? 'page ' + (state.pages + 1) : 'current page'}: ${error.message}. ${state.pages} page(s) collected.`);
-            console.error('[SimpCity Original Media Parser]', error);
+            setStatus(signal.aborted ? state.scanStatus : `Stopped on ${wholeThread ? 'page ' + (state.pages + 1) : 'current page'}: ${error.message}. ${state.pages} page(s) collected.`);
+            if (!signal.aborted) console.error('[SimpCity Original Media Parser]', error);
         } finally {
             state.running = false;
+            state.controller = null;
             setButtonBusy(false);
         }
     }
 
     async function selectView(mode) {
+        if (state.running) return;
         renderResults(mode);
-        if (mode === 'debug' || mode === 'posted' || state.resolved || state.running) return;
+        if (mode === 'debug' || mode === 'posted' || state.resolved || !state.pages) return;
         state.running = true;
+        state.controller = new AbortController();
+        const signal = state.controller.signal;
         setButtonBusy(true);
         try {
             let completed = 0;
             await runPool(state.hostTasks, async task => {
                 await resolveTask(task);
-                setStatus(`Resolving host links ${++completed}/${state.hostTasks.length}...`);
+                if (!signal.aborted) setStatus(`Resolving host links ${++completed}/${state.hostTasks.length}...`);
             });
+            checkActive(signal);
             state.resolved = true;
             renderResults(document.getElementById('sc-omlp-panel').dataset.mode);
             setStatus(`${state.pages} page(s), ${state.posts} post(s)`);
         } catch (error) {
-            setStatus(`Error: ${error.message}`);
+            renderResults(mode);
+            setStatus(signal.aborted ? 'Resolution cancelled; results may be incomplete' : `Error: ${error.message}`);
         } finally {
             state.running = false;
+            state.controller = null;
             setButtonBusy(false);
         }
     }
@@ -1037,7 +1169,7 @@
         if (!panel || !textarea || !meta) return;
 
         panel.dataset.mode = mode;
-        panel.querySelector('#sc-omlp-aria2').disabled = mode === 'debug' || mode === 'unresolved' || mode === 'posted';
+        panel.querySelector('#sc-omlp-aria2').disabled = state.running || mode === 'debug' || mode === 'unresolved' || mode === 'posted';
         const urls = mode === 'debug' ? [] : getView(mode);
         textarea.value = mode === 'debug' ? debugReport() : urls.join('\n');
         panel.querySelector('#sc-omlp-save').textContent = mode === 'debug' ? 'Save Report' : 'Save TXT';
@@ -1057,6 +1189,7 @@
     }
 
     async function copyCurrent() {
+        if (state.running) return;
         const textarea = document.getElementById('sc-omlp-output');
         if (!textarea) return;
         const text = textarea.value;
@@ -1085,6 +1218,7 @@
     }
 
     function saveCurrent(aria2 = false) {
+        if (state.running) return;
         const textarea = document.getElementById('sc-omlp-output');
         if (!textarea) return;
         const mode = document.getElementById('sc-omlp-panel')?.dataset.mode || 'all';
@@ -1102,10 +1236,13 @@
     }
 
     function setButtonBusy(busy) {
-        const button = document.getElementById('sc-omlp-run');
-        if (!button) return;
-        document.getElementById('sc-omlp-page').disabled = busy;
-        document.getElementById('sc-omlp-thread').disabled = busy;
+        const panel = document.getElementById('sc-omlp-panel');
+        if (!panel) return;
+        for (const button of panel.querySelectorAll('button:not(#sc-omlp-close)')) {
+            button.disabled = busy || (button.id === 'sc-omlp-aria2' && ['debug', 'unresolved', 'posted'].includes(panel.dataset.mode));
+        }
+        panel.querySelector('#sc-omlp-close').textContent = busy ? 'Cancel & close' : 'Close';
+        panel.setAttribute('aria-busy', String(busy));
     }
 
     function createUi() {
@@ -1120,7 +1257,8 @@
 #sc-omlp-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #sc-omlp-head strong{font-size:16px;margin-right:auto}
 #sc-omlp-panel button{border:1px solid #666;border-radius:6px;padding:7px 10px;background:#333;color:#eee;cursor:pointer}
-#sc-omlp-panel button:hover,#sc-omlp-panel button.sc-omlp-active{background:#2f6fed;border-color:#2f6fed;color:#fff}
+#sc-omlp-panel button:disabled{opacity:.45;cursor:default}
+#sc-omlp-panel button:not(:disabled):hover,#sc-omlp-panel button.sc-omlp-active{background:#2f6fed;border-color:#2f6fed;color:#fff}
 #sc-omlp-output{width:100%;flex:1;min-height:45vh;box-sizing:border-box;resize:none;background:#111;color:#e8e8e8;border:1px solid #555;border-radius:6px;padding:10px;font:12px/1.45 Consolas,monospace;white-space:pre}
 #sc-omlp-status,#sc-omlp-meta{color:#bbb}
 #sc-omlp-unresolved-details{display:none;max-height:18vh;overflow:auto;white-space:pre-wrap;background:#151515;border:1px solid #444;border-radius:6px;padding:8px;color:#e7ad66;font:12px/1.4 Consolas,monospace}
@@ -1138,6 +1276,8 @@
         const panel = document.createElement('div');
         panel.id = 'sc-omlp-panel';
         panel.dataset.mode = 'posted';
+        panel.setAttribute('role', 'dialog');
+        panel.setAttribute('aria-label', SCRIPT_NAME);
         panel.innerHTML = `
 <div id="sc-omlp-head">
   <strong>${SCRIPT_NAME}</strong>
@@ -1154,16 +1294,17 @@
   <button type="button" id="sc-omlp-aria2">Save for aria2</button>
   <button type="button" id="sc-omlp-close">Close</button>
 </div>
-<div id="sc-omlp-status">Ready</div>
+<div id="sc-omlp-status" role="status" aria-live="polite">Ready</div>
 <div id="sc-omlp-meta">0 URL(s)</div>
 <textarea id="sc-omlp-output" spellcheck="false" readonly></textarea>
 <div id="sc-omlp-unresolved-details"></div>
 <div id="sc-omlp-note">Turbo direct video URLs are signed and may expire. Re-run the parser to refresh them.</div>`;
         document.body.appendChild(panel);
+        setButtonBusy(false);
 
         for (const b of panel.querySelectorAll('[data-view]')) {
             b.addEventListener('click', () => {
-                if (b.dataset.view === 'debug' && !state.wholeThread && !state.running) parseThread(true, 'debug');
+                if (b.dataset.view === 'debug' && (!state.wholeThread || state.scanStatus !== 'Scan complete') && !state.running) parseThread(true, 'debug');
                 else selectView(b.dataset.view);
             });
         }
@@ -1173,6 +1314,10 @@
         panel.querySelector('#sc-omlp-save').addEventListener('click', () => saveCurrent());
         panel.querySelector('#sc-omlp-aria2').addEventListener('click', () => saveCurrent(true));
         function closePanel() {
+            if (state.running) {
+                setStatus('Cancelling...');
+                state.controller?.abort();
+            }
             panel.classList.remove('sc-omlp-open');
             run.focus();
         }
@@ -1186,7 +1331,10 @@
     }
 
     function openPanel() {
-        document.getElementById('sc-omlp-panel')?.classList.add('sc-omlp-open');
+        const panel = document.getElementById('sc-omlp-panel');
+        if (!panel) return;
+        panel.classList.add('sc-omlp-open');
+        panel.querySelector('#sc-omlp-close')?.focus();
     }
 
     createUi();
