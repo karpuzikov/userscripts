@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpCity - Original Media Link Parser
 // @namespace    https://simpcity.cr/
-// @version      1.1.1
+// @version      1.2.0
 // @description  Copy direct media downloads from the current SimpCity page or entire thread.
 // @author       karpuzikov
 // @match        https://simpcity.cr/threads/*
@@ -52,6 +52,8 @@
         running: false,
         images: [],
         files: new Set(),
+        downloadInfo: new Map(),
+        postedLinks: [],
         videos: [],
         unresolved: [],
         seenImages: new Set(),
@@ -561,10 +563,17 @@
             addUnresolved(task.url, 'Could not read Turbo video ID');
             return;
         }
+        function addDownload(url) {
+            url = normalizeUrl(url);
+            if (!url) throw new Error('Invalid player URL');
+            const filename = new URL(url).searchParams.get('fn') || '';
+            state.downloadInfo.set(url, { referer: `https://turbo.cr/embed/${id}`, filename });
+            addVideo(url);
+        }
         try {
             const loaded = await loadedTurboUrl(task);
             if (loaded) {
-                addVideo(loaded);
+                addDownload(loaded);
                 return;
             }
             const data = await gmJson(`https://turbo.cr/api/sign?v=${encodeURIComponent(id)}`, {
@@ -574,7 +583,7 @@
             });
             const direct = data?.url || data?.data?.url;
             if (data?.success !== false && typeof direct === 'string' && /^https?:\/\//i.test(direct)) {
-                addVideo(direct);
+                addDownload(direct);
                 return;
             }
             throw new Error(data?.message || 'No signed URL returned');
@@ -587,7 +596,7 @@
                 const source = doc.querySelector('video[src], video source[src]');
                 const url = normalizeUrl(source?.getAttribute('src'), embed);
                 if (!url) throw new Error('Player contains no download URL');
-                addVideo(url);
+                addDownload(url);
             } catch (fallbackError) {
                 addUnresolved(task.url, `Turbo: ${error.message}. ${fallbackError.message}`);
             }
@@ -603,6 +612,7 @@
         try {
             const data = await gmJson(`https://pixeldrain.com/api/file/${encodeURIComponent(id)}/info`, { 'Accept': 'application/json' });
             const direct = `https://pixeldrain.com/api/file/${encodeURIComponent(id)}`;
+            state.downloadInfo.set(direct, { filename: data?.name || '' });
             if (!addMediaByMime(direct, data?.mime_type || '', data?.name || '')) state.files.add(direct);
         } catch (error) {
             state.files.add(`https://pixeldrain.com/api/file/${encodeURIComponent(id)}`);
@@ -713,7 +723,9 @@
 
             const direct = decryptBunkrUrl(data);
             if (!direct || !/^https?:\/\//i.test(direct)) throw new Error('No direct URL returned');
-            if (!addMediaByMime(direct, data?.mime_type || data?.mime || '', name || data?.name || data?.filename || '')) {
+            const filename = name || data?.name || data?.filename || '';
+            state.downloadInfo.set(normalizeUrl(direct), { referer, filename });
+            if (!addMediaByMime(direct, data?.mime_type || data?.mime || '', filename)) {
                 state.files.add(direct);
             }
             return true;
@@ -806,6 +818,8 @@
     function resetState() {
         state.images = [];
         state.files.clear();
+        state.downloadInfo.clear();
+        state.postedLinks = [];
         state.videos = [];
         state.unresolved = [];
         state.seenImages = new Set();
@@ -847,6 +861,8 @@
             }
 
             const tasks = state.hostTasks.slice();
+            state.postedLinks = [...new Set([...state.images, ...state.videos, ...tasks.map(t => t.url)])];
+            renderResults(document.getElementById('sc-omlp-panel').dataset.mode);
             if (tasks.length) {
                 let completed = 0;
                 await runPool(tasks, async task => {
@@ -856,7 +872,7 @@
                 });
             }
 
-            renderResults('all');
+            renderResults(document.getElementById('sc-omlp-panel').dataset.mode);
             setStatus(`Done: ${state.pages} page(s), ${state.posts} post(s), ${state.images.length} image(s), ${state.videos.length} video(s)`);
         } catch (error) {
             setStatus(`Error: ${error.message}`);
@@ -868,6 +884,7 @@
     }
 
     function getView(mode) {
+        if (mode === 'posted') return state.postedLinks;
         if (mode === 'images') return state.images.slice();
         if (mode === 'videos') return state.videos.slice();
         if (mode === 'unresolved') return state.unresolved.map(x => x.url);
@@ -881,6 +898,7 @@
         if (!panel || !textarea || !meta) return;
 
         panel.dataset.mode = mode;
+        panel.querySelector('#sc-omlp-aria2').disabled = mode === 'unresolved' || mode === 'posted';
         const urls = getView(mode);
         textarea.value = urls.join('\n');
         meta.textContent = `${urls.length} URL(s) | Images: ${state.images.length} | Videos: ${state.videos.length} | Other files: ${state.files.size} | Unresolved: ${state.unresolved.length}`;
@@ -912,15 +930,31 @@
         }
     }
 
-    function saveCurrent() {
+    function aria2Input(urls) {
+        return urls.map(url => {
+            const info = state.downloadInfo.get(url) || {};
+            const lines = [url];
+            if (info.referer) lines.push('  referer=' + info.referer);
+            const filename = String(info.filename || '').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '_')
+                .trim().replace(/[. ]+$/, '');
+            if (filename && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(filename)) {
+                lines.push('  out=' + filename);
+            }
+            return lines.join('\r\n');
+        }).join('\r\n');
+    }
+
+    function saveCurrent(aria2 = false) {
         const textarea = document.getElementById('sc-omlp-output');
         if (!textarea) return;
         const mode = document.getElementById('sc-omlp-panel')?.dataset.mode || 'all';
         const title = document.querySelector('h1')?.textContent?.trim().replace(/[\\/:*?"<>|]+/g, '_') || 'SimpCity';
-        const blob = new Blob([textarea.value + (textarea.value ? '\n' : '')], { type: 'text/plain;charset=utf-8' });
+        if (aria2 && (mode === 'unresolved' || mode === 'posted')) return;
+        const body = aria2 ? aria2Input(getView(mode)) : textarea.value;
+        const blob = new Blob([body + (body ? '\n' : '')], { type: 'text/plain;charset=utf-8' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `${title} - ${mode} media URLs.txt`;
+        a.download = aria2 ? `SimpCity-${mode}.aria2.txt` : `${title} - ${mode} media URLs.txt`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -975,9 +1009,11 @@
   <button type="button" data-view="all" class="sc-omlp-active">All</button>
   <button type="button" data-view="images">Images</button>
   <button type="button" data-view="videos">Videos</button>
+  <button type="button" data-view="posted">Source links</button>
   <button type="button" data-view="unresolved">Unresolved</button>
   <button type="button" id="sc-omlp-copy">Copy</button>
   <button type="button" id="sc-omlp-save">Save TXT</button>
+  <button type="button" id="sc-omlp-aria2">Save for aria2</button>
   <button type="button" id="sc-omlp-close">Close</button>
 </div>
 <div id="sc-omlp-status">Ready</div>
@@ -992,7 +1028,8 @@
         }
         panel.querySelector('#sc-omlp-thread').addEventListener('click', () => parseThread(true));
         panel.querySelector('#sc-omlp-copy').addEventListener('click', copyCurrent);
-        panel.querySelector('#sc-omlp-save').addEventListener('click', saveCurrent);
+        panel.querySelector('#sc-omlp-save').addEventListener('click', () => saveCurrent());
+        panel.querySelector('#sc-omlp-aria2').addEventListener('click', () => saveCurrent(true));
         panel.querySelector('#sc-omlp-close').addEventListener('click', () => panel.classList.remove('sc-omlp-open'));
     }
 
