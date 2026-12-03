@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpCity - Original Media Link Parser
 // @namespace    https://simpcity.cr/
-// @version      1.1.0
+// @version      1.1.1
 // @description  Copy direct media downloads from the current SimpCity page or entire thread.
 // @author       karpuzikov
 // @match        https://simpcity.cr/threads/*
@@ -16,6 +16,10 @@
 // @connect      api.cyberdrop.cr
 // @connect      bunkr.ac
 // @connect      bunkr.cr
+// @connect      bunkr.ws
+// @connect      bunkr.site
+// @connect      bunkr.pk
+// @connect      bunkr.si
 // @connect      apidl.bunkr.ru
 // @connect      get.bunkrr.su
 // @run-at       document-idle
@@ -40,6 +44,7 @@
     const SCRIPT_NAME = 'Original Media Links';
     const THREAD_LIMIT = 500;
     const REQUEST_CONCURRENCY = 8;
+    const BUNKR_HOST = /(^|\.)bunkr\.(?:ac|cr|pk|si|site|ws)$/i;
     const DIRECT_IMAGE_EXT = /\.(?:avif|bmp|gif|jpe?g|jxl|png|webp)(?:[?#].*)?$/i;
     const DIRECT_VIDEO_EXT = /\.(?:m4v|mkv|mov|mp4|mpeg|mpg|ogv|webm)(?:[?#].*)?$/i;
 
@@ -291,7 +296,7 @@
                     }
                 }
 
-                if (/(^|\.)bunkr\.(ac|cr)$/.test(host)) {
+                if (BUNKR_HOST.test(host)) {
                     const album = path.match(/^\/a\/([^/?#]+)/i);
                     const file = path.match(/^\/[fvid]\/([^/?#]+)/i);
                     if (album) {
@@ -331,6 +336,10 @@
                         queueTask({ type: 'turbo', url: src, frame: iframe });
                         continue;
                     }
+                    if (/^(?:www\.)?youtube(?:-nocookie)?\.com$/.test(u.hostname) && u.pathname.startsWith('/embed/')) {
+                        addUnresolved(src, 'YouTube player');
+                        continue;
+                    }
                     if ((u.hostname === 'cyberdrop.cr' || u.hostname.endsWith('.cyberdrop.cr'))) {
                         const file = u.pathname.match(/^\/[ef]\/([^/?#]+)/i);
                         if (file) queueTask({ type: 'cyberdrop-file', url: src, id: file[1] });
@@ -344,7 +353,7 @@
                 try {
                     const u = new URL(href);
                     const host = u.hostname.toLowerCase();
-                    if (/(^|\.)bunkr\.(ac|cr)$/.test(host)) {
+                    if (BUNKR_HOST.test(host)) {
                         const album = u.pathname.match(/^\/a\/([^/?#]+)/i);
                         const file = u.pathname.match(/^\/[fvid]\/([^/?#]+)/i);
                         if (album) queueTask({ type: 'bunkr-album', url: href, id: album[1] });
@@ -732,7 +741,21 @@
             if (!ids.length) {
                 ids = [...block.matchAll(/\bid\s*:\s*(\d+)/gi)].map(m => ({ id: m[1], name: '' }));
             }
-            if (!ids.length) throw new Error('No files found in album data');
+            if (!ids.length) {
+                const doc = new DOMParser().parseFromString(page, 'text/html');
+                const links = new Set();
+                for (const anchor of doc.querySelectorAll('a[href]')) {
+                    const href = normalizeUrl(anchor.getAttribute('href'), response.finalUrl || task.url);
+                    if (!href) continue;
+                    const u = new URL(href);
+                    if (BUNKR_HOST.test(u.hostname) && /^\/[fvid]\/[\w-]+\/?$/.test(u.pathname)) {
+                        links.add(u.origin + u.pathname);
+                    }
+                }
+                if (!links.size) throw new Error('No files found in album data');
+                await runPool([...links], url => resolveBunkrMedia({ url }), 6);
+                return;
+            }
 
             await runPool(ids, item => resolveBunkrFileId(item.id, task.url, item.name), Math.min(REQUEST_CONCURRENCY, 6));
         } catch (error) {
