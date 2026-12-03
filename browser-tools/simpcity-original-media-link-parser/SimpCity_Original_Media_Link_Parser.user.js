@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         SimpCity - Original Media Link Parser
 // @namespace    https://simpcity.cr/
-// @version      1.4.0
+// @version      1.5.0
 // @description  Copy media host links in post order from one SimpCity page or an entire thread.
 // @author       karpuzikov
 // @match        https://simpcity.cr/threads/*
 // @match        https://www.simpcity.cr/threads/*
 // @match        https://turbo.cr/embed/*
 // @grant        GM_xmlhttpRequest
+// @grant        GM_info
 // @grant        GM_setClipboard
 // @connect      goonbox.cr
 // @connect      turbo.cr
@@ -54,6 +55,10 @@
         files: new Set(),
         downloadInfo: new Map(),
         postedLinks: new Set(),
+        missing: new Map(),
+        unmappedFrames: new Map(),
+        wholeThread: false,
+        scanStatus: 'Ready',
         resolved: false,
         videos: [],
         unresolved: [],
@@ -233,6 +238,74 @@
             return /^\/a\/[\w-]+\/?$/.test(url.pathname);
         }
         return /^(?:www\.)?gofile\.io$/i.test(url.hostname) && /^\/d\/[\w-]+\/?$/.test(url.pathname);
+    }
+
+    function inspectPost(root, pageUrl, posted, handledImages) {
+        const article = root.closest('article.message');
+        const post = article?.getAttribute('data-content')?.match(/^post-(\d+)$/);
+        const origin = new URL(pageUrl).origin;
+        const source = post ? pageUrl.split('#')[0] + '#' + (article.getAttribute('id') || post[0]) : pageUrl;
+        const recognized = new Set(posted.values());
+        function record(url, kind) {
+            if (!url || recognized.has(url)) return;
+            const u = new URL(url);
+            if (u.origin === origin && /^\/(?:threads|members|goto|posts|styles|data\/avatars)\//.test(u.pathname)) return;
+            u.username = u.password = '';
+            for (const key of [...u.searchParams.keys()]) {
+                if (/token|signature|credential|password|authorization|^sig$|^key$/i.test(key)) {
+                    u.searchParams.set(key, '[redacted]');
+                }
+            }
+            let group = state.missing.get(u.hostname);
+            if (!group) state.missing.set(u.hostname, group = new Map());
+            let entry = group.get(u.href);
+            if (!entry) group.set(u.href, entry = { kinds: new Set(), posts: new Set() });
+            entry.kinds.add(kind);
+            entry.posts.add(source);
+        }
+        for (const node of root.querySelectorAll('a[href], iframe, video, source, img, object[data], embed[src], [data-src], [data-url]')) {
+            const tag = node.tagName.toLowerCase();
+            if (tag === 'iframe' && !['src', 'data-src', 'data-url'].some(attr => normalizeUrl(node.getAttribute(attr), pageUrl))) {
+                state.unmappedFrames.set(source, 1 + (state.unmappedFrames.get(source) || 0));
+            }
+            if (tag === 'img' && (handledImages.has(node) || node.closest('.js-unfurl, [data-unfurl]'))) continue;
+            for (const attr of ['href', 'src', 'data-url', 'data-src', 'data']) {
+                const raw = node.getAttribute(attr);
+                if (!raw) continue;
+                const url = attr === 'href' ? unwrapSimpCityRedirect(raw, node, pageUrl) : normalizeUrl(raw, pageUrl);
+                if (!url || (tag === 'img' && isForumUiImage(node, url))) continue;
+                // Some recognized embeds get a canonical URL. An unknown anchor may instead have contributed only its thumbnail.
+                if (posted.has(node) && (posted.get(node) === url ||
+                    ((tag === 'iframe' || tag === 'a') && /^(?:www\.)?(?:turbo|cyberdrop)\.cr$/.test(new URL(url).hostname)
+                        && /\/(?:embed|e|v|d|f)\//.test(new URL(url).pathname)))) continue;
+                record(url, tag + '[' + attr + ']');
+            }
+        }
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node.parentElement?.closest('a, script, style, .js-unfurl')) continue;
+            for (const match of node.nodeValue.matchAll(/https?:\/\/[^\s<>"']+/gi)) {
+                record(normalizeUrl(match[0].replace(/[.,;!]+$/, ''), pageUrl), 'post text');
+            }
+        }
+    }
+
+    function debugReport() {
+        const lines = ['SimpCity media parser ' + GM_info.script.version, threadBaseUrl(),
+            state.scanStatus, state.pages + ' pages, ' + state.posts + ' posts, ' + state.postedLinks.size + ' source links',
+            state.missing.size + ' hosts with unrecognized URLs'];
+        for (const [host, entries] of [...state.missing].sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0]))) {
+            lines.push('', host + ' (' + entries.size + ' unique URLs)');
+            for (const [url, entry] of entries) {
+                lines.push(url, '  ' + [...entry.kinds].join(', '), ...[...entry.posts].map(post => '  ' + post));
+            }
+        }
+        if (state.unmappedFrames.size) {
+            lines.push('', 'Frames without a recoverable URL');
+            for (const [source, count] of state.unmappedFrames) lines.push(`${count} at ${source}`);
+        }
+        return lines.join('\n');
     }
 
     function collectFromDocument(doc, pageUrl) {
@@ -429,6 +502,7 @@
             for (const node of root.querySelectorAll('a, iframe, img, video, source, [data-url], .js-lbImage')) {
                 if (posted.has(node)) state.postedLinks.add(posted.get(node));
             }
+            inspectPost(root, pageUrl, posted, handledImages);
         }
     }
 
@@ -862,6 +936,8 @@
         state.files.clear();
         state.downloadInfo.clear();
         state.postedLinks.clear();
+        state.missing.clear();
+        state.unmappedFrames.clear();
         state.resolved = false;
         state.videos = [];
         state.unresolved = [];
@@ -878,11 +954,13 @@
         if (el) el.textContent = text;
     }
 
-    async function parseThread(wholeThread = false) {
+    async function parseThread(wholeThread = false, view = 'posted') {
         if (state.running) return;
         state.running = true;
         resetState();
-        renderResults('posted');
+        state.wholeThread = wholeThread;
+        state.scanStatus = 'Scanning';
+        renderResults(view);
         setStatus('Starting...');
         setButtonBusy(true);
 
@@ -904,10 +982,12 @@
                 if (wholeThread) last = Math.max(last, lastVisiblePage(doc, base));
             }
 
-            renderResults('posted');
+            state.scanStatus = 'Scan complete';
+            renderResults(document.getElementById('sc-omlp-panel').dataset.mode);
             setStatus(`${state.pages} page(s), ${state.posts} post(s)`);
         } catch (error) {
-            renderResults('posted');
+            state.scanStatus = `Incomplete on page ${state.pages + 1}: ${error.message}`;
+            renderResults(document.getElementById('sc-omlp-panel').dataset.mode);
             setStatus(`Stopped on ${wholeThread ? 'page ' + (state.pages + 1) : 'current page'}: ${error.message}. ${state.pages} page(s) collected.`);
             console.error('[SimpCity Original Media Parser]', error);
         } finally {
@@ -918,7 +998,7 @@
 
     async function selectView(mode) {
         renderResults(mode);
-        if (mode === 'posted' || state.resolved || state.running) return;
+        if (mode === 'debug' || mode === 'posted' || state.resolved || state.running) return;
         state.running = true;
         setButtonBusy(true);
         try {
@@ -953,10 +1033,11 @@
         if (!panel || !textarea || !meta) return;
 
         panel.dataset.mode = mode;
-        panel.querySelector('#sc-omlp-aria2').disabled = mode === 'unresolved' || mode === 'posted';
-        const urls = getView(mode);
-        textarea.value = urls.join('\n');
-        meta.textContent = mode === 'posted' ? `${urls.length} URL(s)` : `${urls.length} URL(s) | Images: ${state.images.length} | Videos: ${state.videos.length} | Other files: ${state.files.size} | Unresolved: ${state.unresolved.length}`;
+        panel.querySelector('#sc-omlp-aria2').disabled = mode === 'debug' || mode === 'unresolved' || mode === 'posted';
+        const urls = mode === 'debug' ? [] : getView(mode);
+        textarea.value = mode === 'debug' ? debugReport() : urls.join('\n');
+        panel.querySelector('#sc-omlp-save').textContent = mode === 'debug' ? 'Save Report' : 'Save TXT';
+        meta.textContent = mode === 'debug' ? `${state.missing.size} hosts to review` : mode === 'posted' ? `${urls.length} URL(s)` : `${urls.length} URL(s) | Images: ${state.images.length} | Videos: ${state.videos.length} | Other files: ${state.files.size} | Unresolved: ${state.unresolved.length}`;
 
         for (const b of panel.querySelectorAll('[data-view]')) {
             b.classList.toggle('sc-omlp-active', b.dataset.view === mode);
@@ -978,7 +1059,7 @@
         try {
             if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
             else GM_setClipboard(text, 'text');
-            setStatus(`Copied ${text ? text.split('\n').length : 0} URL(s)`);
+            setStatus(document.getElementById('sc-omlp-panel')?.dataset.mode === 'debug' ? 'Copied report' : `Copied ${text ? text.split('\n').length : 0} URL(s)`);
         } catch {
             GM_setClipboard(text, 'text');
             setStatus('Copied');
@@ -1004,12 +1085,12 @@
         if (!textarea) return;
         const mode = document.getElementById('sc-omlp-panel')?.dataset.mode || 'all';
         const title = document.querySelector('h1')?.textContent?.trim().replace(/[\\/:*?"<>|]+/g, '_') || 'SimpCity';
-        if (aria2 && (mode === 'unresolved' || mode === 'posted')) return;
+        if (aria2 && (mode === 'debug' || mode === 'unresolved' || mode === 'posted')) return;
         const body = aria2 ? aria2Input(getView(mode)) : textarea.value;
         const blob = new Blob([body + (body ? '\n' : '')], { type: 'text/plain;charset=utf-8' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = aria2 ? `SimpCity-${mode}.aria2.txt` : `${title} - ${mode} media URLs.txt`;
+        a.download = mode === 'debug' ? 'SimpCity-host-report.txt' : aria2 ? `SimpCity-${mode}.aria2.txt` : `${title} - ${mode} media URLs.txt`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -1062,6 +1143,7 @@
   <strong>${SCRIPT_NAME}</strong>
   <button type="button" id="sc-omlp-thread">Scan Entire Thread</button>
   <button type="button" id="sc-omlp-page">Scan Current Page</button>
+  <button type="button" data-view="debug">Debug Thread</button>
   <button type="button" data-view="posted" class="sc-omlp-active">Source links</button>
   <button type="button" data-view="all">Direct URLs</button>
   <button type="button" data-view="images">Images</button>
@@ -1080,7 +1162,10 @@
         document.body.appendChild(panel);
 
         for (const b of panel.querySelectorAll('[data-view]')) {
-            b.addEventListener('click', () => selectView(b.dataset.view));
+            b.addEventListener('click', () => {
+                if (b.dataset.view === 'debug' && !state.wholeThread && !state.running) parseThread(true, 'debug');
+                else selectView(b.dataset.view);
+            });
         }
         panel.querySelector('#sc-omlp-thread').addEventListener('click', () => parseThread(true));
         panel.querySelector('#sc-omlp-page').addEventListener('click', () => parseThread(false));
