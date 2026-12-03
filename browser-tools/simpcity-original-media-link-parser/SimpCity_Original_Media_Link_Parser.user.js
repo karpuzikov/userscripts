@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpCity - Original Media Link Parser
 // @namespace    https://simpcity.cr/
-// @version      1.5.1
+// @version      1.5.2
 // @description  Copy media host links in post order from one SimpCity page or an entire thread.
 // @author       karpuzikov
 // @match        https://simpcity.cr/threads/*
@@ -1106,7 +1106,6 @@
         if (!button) return;
         document.getElementById('sc-omlp-page').disabled = busy;
         document.getElementById('sc-omlp-thread').disabled = busy;
-        button.textContent = state.running || state.pages ? 'Open Media Links' : 'Scan Entire Thread';
     }
 
     function createUi() {
@@ -1132,11 +1131,8 @@
         const run = document.createElement('button');
         run.id = 'sc-omlp-run';
         run.type = 'button';
-        run.textContent = 'Scan Entire Thread';
-        run.addEventListener('click', () => {
-            openPanel();
-            if (!state.running && !state.pages) parseThread(true);
-        });
+        run.textContent = 'Open Media Links';
+        run.addEventListener('click', openPanel);
         document.body.appendChild(run);
 
         const panel = document.createElement('div');
