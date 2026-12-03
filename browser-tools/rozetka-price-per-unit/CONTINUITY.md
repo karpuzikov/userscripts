@@ -1,7 +1,7 @@
 # Rozetka - Price per unit - Continuity
 
 ## Product
-- Version: 0.13.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.14.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -77,6 +77,10 @@
 - Live: search "Шкарпетки" ascending; 67 tiles load although it says 87 (same with the script absent).
 - Category pages render tile prices only after scrolling to them; until then they have no badge and sort last.
 - Test loader: carry the script in the hash of the shop's `/robots.txt`, never a shop page.
+
+## House (0.14.0, 2026-12-03)
+- housebrand.com is the same LPP grid as Cropp/Reserved; no code beyond the host.
+- Live, desktop width: boxers 37 and socks 58 badges, ascending; native sort turns ours off. Narrow layout has no `ul.sortBy`, so no sort row there.
 
 ## Next
 - User installs, tests a few categories (SSD, water, toilet paper); then drop `Under construction ⚠️`.
