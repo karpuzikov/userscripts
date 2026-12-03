@@ -1,7 +1,7 @@
 # Rozetka - Price per unit - Continuity
 
 ## Product
-- Version: 0.9.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.10.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -59,6 +59,11 @@
 ## LC Waikiki (0.9.0, 2026-12-03)
 - One page per category (no show more). Price = `.price-in-cart` else `.current-price` (`1.099,00` = 1099). Pack size from the description, else the product link, else 1. Field above the products; extra radio in the filter drawer.
 - Live (uk): socks 69/69 badged, ascending, site sort clears ours. Boxers 96/96 badged before the thousands-separator fix; that fix is unit tested only. NOT RUN: Russian pages, Tampermonkey.
+
+## Sinsay (0.10.0, 2026-12-03)
+- Cells `#categoryProducts > article` (banners have no price); one page, no show more. Sort is one extra row in the site dropdown.
+- Live, boxers (uk): 54 badges, ascending after choosing our sort. Sort label line-height fixed afterwards, not re-checked visually.
+- Not tested: socks page (Akamai "Access Denied", not bypassed), native sort turning ours off, /ua/ru/, Tampermonkey.
 
 ## Next
 - User installs, tests a few categories (SSD, water, toilet paper); then drop `Under construction ⚠️`.
