@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpCity - Original Media Link Parser
 // @namespace    https://simpcity.cr/
-// @version      1.3.0
+// @version      1.3.1
 // @description  Copy media host links in post order from one SimpCity page or an entire thread.
 // @author       karpuzikov
 // @match        https://simpcity.cr/threads/*
@@ -223,6 +223,10 @@
         return new DOMParser().parseFromString(text, 'text/html');
     }
 
+    function isGofileShare(url) {
+        return /^(?:www\.)?gofile\.io$/i.test(url.hostname) && /^\/d\/[\w-]+\/?$/.test(url.pathname);
+    }
+
     function collectFromDocument(doc, pageUrl) {
         let roots = [...doc.querySelectorAll('article.message .message-userContent')];
         if (!roots.length) roots = [...doc.querySelectorAll('.message-userContent, .bbWrapper')];
@@ -232,7 +236,10 @@
             const posted = new Map();
             const handledImages = new Set();
             function queuePosted(node, task) {
-                posted.set(node, task.type === 'turbo' ? `https://turbo.cr/d/${turboIdFromUrl(task.url)}` : task.url);
+                let url = task.url;
+                if (task.type === 'turbo') url = `https://turbo.cr/d/${turboIdFromUrl(url)}`;
+                if (task.type === 'cyberdrop-file') url = `https://cyberdrop.cr/f/${task.id}`;
+                posted.set(node, url);
                 queueTask(task);
             }
             for (const wrapper of root.querySelectorAll('.js-lbImage[data-src]')) {
@@ -255,6 +262,12 @@
                 const path = u.pathname;
                 const nestedImg = a.querySelector('img');
                 const thumb = bestImageUrl(nestedImg, pageUrl);
+
+                if (isGofileShare(u)) {
+                    posted.set(a, href);
+                    if (nestedImg) handledImages.add(nestedImg);
+                    continue;
+                }
 
                 if (host === 'goonbox.cr' || host.endsWith('.goonbox.cr')) {
                     if (/\/(?:img|image)\//i.test(path)) {
@@ -366,7 +379,9 @@
                 try {
                     const u = new URL(href);
                     const host = u.hostname.toLowerCase();
-                    if (BUNKR_HOST.test(host)) {
+                    if (isGofileShare(u)) {
+                        posted.set(unfurl, href);
+                    } else if (BUNKR_HOST.test(host)) {
                         const album = u.pathname.match(/^\/a\/([^/?#]+)/i);
                         const file = u.pathname.match(/^\/[fvid]\/([^/?#]+)/i);
                         if (album) queuePosted(unfurl, { type: 'bunkr-album', url: href, id: album[1] });
