@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Rozetka - Price per unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.13.0
-// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki, Sinsay, Reserved, Cropp and New Yorker catalog price and sorts by it.
+// @version      0.14.0
+// @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki, Sinsay, Reserved, Cropp, House and New Yorker catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
 // @match        https://eva.ua/*
@@ -12,6 +12,7 @@
 // @match        https://www.sinsay.com/*
 // @match        https://www.reserved.com/*
 // @match        https://www.cropp.com/*
+// @match        https://www.housebrand.com/*
 // @match        https://www.newyorker.de/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js
 // @downloadURL  https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js
@@ -148,8 +149,8 @@
     const IS_EVA = location.hostname === 'eva.ua';
     const IS_BRAIN = location.hostname === 'brain.com.ua';
     const IS_LCW = location.hostname.endsWith('lcwaikiki.ua');
-    // Sinsay, Reserved and Cropp are one company (LPP) with the same product grid.
-    const IS_LPP = /(sinsay|reserved|cropp)\.com$/.test(location.hostname);
+    // Sinsay, Reserved, Cropp and House are one company (LPP) with the same product grid.
+    const IS_LPP = /(sinsay|reserved|cropp|housebrand)\.com$/.test(location.hostname);
     const IS_NEWYORKER = location.hostname.endsWith('newyorker.de');
     const NEWYORKER_CELL = '[class*="_product-list_"] > a[class*="_product-item-container_"]';
     // Reserved's search results are an overlay with its own scrolling grid.
