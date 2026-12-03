@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         SimpCity - Original Media Link Parser
 // @namespace    https://simpcity.cr/
-// @version      1.0.1
-// @description  Parse an entire SimpCity thread and list original/direct image and video URLs.
+// @version      1.1.0
+// @description  Copy direct media downloads from the current SimpCity page or entire thread.
 // @author       karpuzikov
 // @match        https://simpcity.cr/threads/*
 // @match        https://www.simpcity.cr/threads/*
+// @match        https://turbo.cr/embed/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setClipboard
 // @connect      goonbox.cr
@@ -13,6 +14,7 @@
 // @connect      pixeldrain.com
 // @connect      cyberdrop.cr
 // @connect      api.cyberdrop.cr
+// @connect      bunkr.ac
 // @connect      bunkr.cr
 // @connect      apidl.bunkr.ru
 // @connect      get.bunkrr.su
@@ -21,6 +23,19 @@
 
 (() => {
     'use strict';
+
+    // A loaded Turbo player can already have a signed URL assigned by its own JavaScript.
+    const turboMessage = 'sc-original-media-player-url';
+    if (location.hostname === 'turbo.cr') {
+        window.addEventListener('message', event => {
+            if (event.source !== parent || !/^https:\/\/(?:www\.)?simpcity\.cr$/.test(event.origin)
+                || event.data !== turboMessage) return;
+            const video = document.querySelector('video');
+            const url = video?.currentSrc || video?.src || video?.querySelector('source[src]')?.src;
+            event.source.postMessage({ type: turboMessage, url }, event.origin);
+        });
+        return;
+    }
 
     const SCRIPT_NAME = 'Original Media Links';
     const THREAD_LIMIT = 500;
@@ -31,6 +46,7 @@
     const state = {
         running: false,
         images: [],
+        files: new Set(),
         videos: [],
         unresolved: [],
         seenImages: new Set(),
@@ -71,11 +87,6 @@
     }
 
     function unwrapSimpCityRedirect(rawUrl, anchor, base) {
-        const visible = anchor?.textContent?.trim();
-        if (visible && /^https?:\/\/\S+$/i.test(visible)) {
-            return normalizeUrl(decodeHtml(visible), base);
-        }
-
         const absolute = normalizeUrl(rawUrl, base);
         if (!absolute) return null;
 
@@ -89,6 +100,10 @@
             }
         } catch {}
 
+        if (new URL(absolute).hostname === new URL(base).hostname) {
+            const visible = anchor?.textContent?.trim();
+            if (/^https?:\/\/\S+$/i.test(visible)) return normalizeUrl(visible, base);
+        }
         return absolute;
     }
 
@@ -129,7 +144,7 @@
         const cls = String(img?.className || '');
         const alt = String(img?.getAttribute('alt') || '');
         if (/avatar|smilie|emoji|reaction|icon/i.test(cls)) return true;
-        if (/^:\w+:$/.test(alt)) return true;
+        if (img?.closest('.js-unfurl, [data-unfurl]') || /^:\w+:$/.test(alt)) return true;
         try {
             const h = new URL(url).hostname.toLowerCase();
             if (h === 'cdn.jsdelivr.net' && /twemoji/i.test(url)) return true;
@@ -159,8 +174,12 @@
     }
 
     function queueTask(task) {
-        const key = `${task.type}|${task.url}`;
-        if (state.hostTasks.some(x => x.key === key)) return;
+        const key = `${task.type}|${task.id || (task.type === 'turbo' && turboIdFromUrl(task.url)) || task.url}`;
+        const existing = state.hostTasks.find(x => x.key === key);
+        if (existing) {
+            if (task.frame) existing.frame = task.frame;
+            return;
+        }
         state.hostTasks.push({ ...task, key });
     }
 
@@ -203,6 +222,13 @@
 
         for (const root of roots) {
             const handledImages = new Set();
+            for (const wrapper of root.querySelectorAll('.js-lbImage[data-src]')) {
+                const url = normalizeUrl(wrapper.getAttribute('data-src'), pageUrl);
+                if (url && DIRECT_IMAGE_EXT.test(url)) {
+                    addImage(url);
+                    wrapper.querySelectorAll('img').forEach(img => handledImages.add(img));
+                }
+            }
 
             for (const a of root.querySelectorAll('a[href]')) {
                 const raw = a.getAttribute('href');
@@ -265,7 +291,7 @@
                     }
                 }
 
-                if (host === 'bunkr.cr' || host.endsWith('.bunkr.cr')) {
+                if (/(^|\.)bunkr\.(ac|cr)$/.test(host)) {
                     const album = path.match(/^\/a\/([^/?#]+)/i);
                     const file = path.match(/^\/[fvid]\/([^/?#]+)/i);
                     if (album) {
@@ -302,7 +328,7 @@
                 try {
                     const u = new URL(src);
                     if ((u.hostname === 'turbo.cr' || u.hostname.endsWith('.turbo.cr')) && /\/(?:embed|v|d)\//i.test(u.pathname)) {
-                        queueTask({ type: 'turbo', url: src });
+                        queueTask({ type: 'turbo', url: src, frame: iframe });
                         continue;
                     }
                     if ((u.hostname === 'cyberdrop.cr' || u.hostname.endsWith('.cyberdrop.cr'))) {
@@ -318,11 +344,13 @@
                 try {
                     const u = new URL(href);
                     const host = u.hostname.toLowerCase();
-                    if (host === 'bunkr.cr' || host.endsWith('.bunkr.cr')) {
+                    if (/(^|\.)bunkr\.(ac|cr)$/.test(host)) {
                         const album = u.pathname.match(/^\/a\/([^/?#]+)/i);
                         const file = u.pathname.match(/^\/[fvid]\/([^/?#]+)/i);
                         if (album) queueTask({ type: 'bunkr-album', url: href, id: album[1] });
                         else if (file) queueTask({ type: 'bunkr-media', url: href });
+                    } else if (host === 'pixeldrain.com' && /^\/u\/([\w-]+)\/?$/.test(u.pathname)) {
+                        queueTask({ type: 'pixeldrain-file', url: href, id: u.pathname.split('/')[2] });
                     } else if (host === 'cyberdrop.cr' || host.endsWith('.cyberdrop.cr')) {
                         const file = u.pathname.match(/^\/[ef]\/([^/?#]+)/i);
                         if (file) queueTask({ type: 'cyberdrop-file', url: href, id: file[1] });
@@ -336,7 +364,7 @@
             }
 
             for (const img of root.querySelectorAll('img')) {
-                if (handledImages.has(img)) continue;
+                if (handledImages.has(img) || img.closest('.js-unfurl, [data-unfurl]')) continue;
                 const src = bestImageUrl(img, pageUrl);
                 if (!src || isForumUiImage(img, src)) continue;
                 try {
@@ -494,6 +522,30 @@
         } catch { return null; }
     }
 
+    function loadedTurboUrl(task) {
+        const frame = task.frame;
+        if (!frame || frame.ownerDocument !== document || !frame.contentWindow) return null;
+        const origin = new URL(task.url).origin;
+        return new Promise(resolve => {
+            function finish(url) {
+                clearTimeout(timer);
+                window.removeEventListener('message', receive);
+                resolve(url);
+            }
+            function receive(event) {
+                if (event.source !== frame.contentWindow || event.origin !== origin
+                    || event.data?.type !== turboMessage) return;
+                const url = event.data.url;
+                if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return finish(null);
+                const expiry = Number(new URL(url).searchParams.get('exp'));
+                finish(expiry && expiry < Date.now() / 1000 + 60 ? null : url);
+            }
+            const timer = setTimeout(() => finish(null), 500);
+            window.addEventListener('message', receive);
+            frame.contentWindow.postMessage(turboMessage, origin);
+        });
+    }
+
     async function resolveTurbo(task) {
         const id = turboIdFromUrl(task.url);
         if (!id) {
@@ -501,6 +553,11 @@
             return;
         }
         try {
+            const loaded = await loadedTurboUrl(task);
+            if (loaded) {
+                addVideo(loaded);
+                return;
+            }
             const data = await gmJson(`https://turbo.cr/api/sign?v=${encodeURIComponent(id)}`, {
                 'Accept': 'application/json',
                 'Referer': `https://turbo.cr/embed/${id}`,
@@ -513,7 +570,18 @@
             }
             throw new Error(data?.message || 'No signed URL returned');
         } catch (error) {
-            addUnresolved(`https://turbo.cr/v/${id}`, `Turbo direct URL failed: ${error.message}`);
+            try {
+                const embed = `https://turbo.cr/embed/${encodeURIComponent(id)}`;
+                const response = await gmRequest({ url: embed });
+                if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+                const doc = new DOMParser().parseFromString(response.responseText, 'text/html');
+                const source = doc.querySelector('video[src], video source[src]');
+                const url = normalizeUrl(source?.getAttribute('src'), embed);
+                if (!url) throw new Error('Player contains no download URL');
+                addVideo(url);
+            } catch (fallbackError) {
+                addUnresolved(task.url, `Turbo: ${error.message}. ${fallbackError.message}`);
+            }
         }
     }
 
@@ -526,9 +594,9 @@
         try {
             const data = await gmJson(`https://pixeldrain.com/api/file/${encodeURIComponent(id)}/info`, { 'Accept': 'application/json' });
             const direct = `https://pixeldrain.com/api/file/${encodeURIComponent(id)}`;
-            addMediaByMime(direct, data?.mime_type || '', data?.name || '');
+            if (!addMediaByMime(direct, data?.mime_type || '', data?.name || '')) state.files.add(direct);
         } catch (error) {
-            addUnresolved(task.url, `Pixeldrain file info failed: ${error.message}`);
+            state.files.add(`https://pixeldrain.com/api/file/${encodeURIComponent(id)}`);
         }
     }
 
@@ -631,14 +699,13 @@
                 'Origin': 'https://get.bunkrr.su',
             }, {
                 method: 'POST',
-                data: JSON.stringify({ id: Number(id) }),
+                data: JSON.stringify({ id }),
             });
 
             const direct = decryptBunkrUrl(data);
             if (!direct || !/^https?:\/\//i.test(direct)) throw new Error('No direct URL returned');
             if (!addMediaByMime(direct, data?.mime_type || data?.mime || '', name || data?.name || data?.filename || '')) {
-                addUnresolved(sourceUrl, 'Bunkr returned an unsupported media type');
-                return false;
+                state.files.add(direct);
             }
             return true;
         } catch (error) {
@@ -715,6 +782,7 @@
 
     function resetState() {
         state.images = [];
+        state.files.clear();
         state.videos = [];
         state.unresolved = [];
         state.seenImages = new Set();
@@ -730,15 +798,16 @@
         if (el) el.textContent = text;
     }
 
-    async function parseThread() {
+    async function parseThread(wholeThread = false) {
         if (state.running) return;
         state.running = true;
         resetState();
+        renderResults('all');
         setStatus('Starting...');
         setButtonBusy(true);
 
         try {
-            let nextUrl = threadBaseUrl();
+            let nextUrl = wholeThread ? threadBaseUrl() : location.href;
             const visited = new Set();
 
             while (nextUrl && !visited.has(nextUrl) && visited.size < THREAD_LIMIT) {
@@ -747,7 +816,7 @@
                 const doc = await fetchDocument(nextUrl);
                 collectFromDocument(doc, nextUrl);
                 state.pages = visited.size;
-                nextUrl = findNextPage(doc, nextUrl);
+                nextUrl = wholeThread ? findNextPage(doc, nextUrl) : null;
             }
 
             if (visited.size >= THREAD_LIMIT && nextUrl) {
@@ -779,7 +848,7 @@
         if (mode === 'images') return state.images.slice();
         if (mode === 'videos') return state.videos.slice();
         if (mode === 'unresolved') return state.unresolved.map(x => x.url);
-        return [...state.images, ...state.videos];
+        return [...new Set([...state.images, ...state.videos, ...state.files])];
     }
 
     function renderResults(mode = 'all') {
@@ -791,7 +860,7 @@
         panel.dataset.mode = mode;
         const urls = getView(mode);
         textarea.value = urls.join('\n');
-        meta.textContent = `${urls.length} URL(s) | Images: ${state.images.length} | Videos: ${state.videos.length} | Unresolved: ${state.unresolved.length}`;
+        meta.textContent = `${urls.length} URL(s) | Images: ${state.images.length} | Videos: ${state.videos.length} | Other files: ${state.files.size} | Unresolved: ${state.unresolved.length}`;
 
         for (const b of panel.querySelectorAll('[data-view]')) {
             b.classList.toggle('sc-omlp-active', b.dataset.view === mode);
@@ -839,7 +908,8 @@
         const button = document.getElementById('sc-omlp-run');
         if (!button) return;
         button.disabled = busy;
-        button.textContent = busy ? 'Parsing...' : 'Parse Original Media';
+        document.getElementById('sc-omlp-thread').disabled = busy;
+        button.textContent = busy ? 'Parsing...' : 'Parse Page';
     }
 
     function createUi() {
@@ -865,7 +935,7 @@
         const run = document.createElement('button');
         run.id = 'sc-omlp-run';
         run.type = 'button';
-        run.textContent = 'Parse Original Media';
+        run.textContent = 'Parse Page';
         run.addEventListener('click', () => {
             openPanel();
             parseThread();
@@ -878,6 +948,7 @@
         panel.innerHTML = `
 <div id="sc-omlp-head">
   <strong>${SCRIPT_NAME}</strong>
+  <button type="button" id="sc-omlp-thread">Parse Entire Thread</button>
   <button type="button" data-view="all" class="sc-omlp-active">All</button>
   <button type="button" data-view="images">Images</button>
   <button type="button" data-view="videos">Videos</button>
@@ -896,6 +967,7 @@
         for (const b of panel.querySelectorAll('[data-view]')) {
             b.addEventListener('click', () => renderResults(b.dataset.view));
         }
+        panel.querySelector('#sc-omlp-thread').addEventListener('click', () => parseThread(true));
         panel.querySelector('#sc-omlp-copy').addEventListener('click', copyCurrent);
         panel.querySelector('#sc-omlp-save').addEventListener('click', saveCurrent);
         panel.querySelector('#sc-omlp-close').addEventListener('click', () => panel.classList.remove('sc-omlp-open'));
