@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @homepageURL  https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox
-// @version      1.0.80
+// @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
+// @version      1.0.81
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -14,9 +14,9 @@
 // @match        https://listen.tidal.com/album/*
 // @match        https://tidal.com/album/*
 // @match        https://www.setlist.fm/setlist/*
-// @downloadURL  https://raw.githubusercontent.com/karpuzikov/userscripts/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js
-// @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.meta.js
-// @supportURL   https://github.com/karpuzikov/userscripts/issues
+// @downloadURL  https://raw.githubusercontent.com/karpuzikov/musicbrainz-toolbox/main/MusicBrainz_ToolBox.user.js
+// @updateURL    https://raw.githubusercontent.com/karpuzikov/musicbrainz-toolbox/main/MusicBrainz_ToolBox.meta.js
+// @supportURL   https://github.com/karpuzikov/musicbrainz-toolbox/issues
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
