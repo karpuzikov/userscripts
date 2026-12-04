@@ -183,3 +183,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.89: "Scan wrong recordings" on artist recordings and release pages (title differs or length off by 8 s+), suggests a same-artist recording and prefills relinking in the release editor.
 
 - 1.0.90: wrong recordings scanner also on recording pages.
+
+- 1.0.91: recording pages highlight mismatching track titles/lengths without scanning.
