@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz - Beatport Catalog Number Finder
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      0.1.8
+// @version      0.1.9
 // @description  Find missing digital-release catalog numbers on Beatport and review safe MusicBrainz edits.
 // @author       karpuzikov
 // @license      MIT
@@ -981,7 +981,7 @@
         return {status:'stop',reason:'Several label rows were found without a unique label match. Use Copy catalog and choose the correct row manually.'};
     }
     function proposedEditNote(record) {
-        return 'Catalog number ' + record.catalog + ' verified from Beatport: ' +
+        return 'Added catalog number ' + record.catalog + ', verified from Beatport: ' +
             record.beatport + '\n' + SCRIPT_URL;
     }
     function findEditableEditNote() {

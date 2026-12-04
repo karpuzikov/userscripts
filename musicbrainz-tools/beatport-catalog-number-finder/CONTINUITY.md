@@ -107,3 +107,7 @@
 - User request: the floating panel showed on every artist page (including `/artist/<MBID>/edit`) and was always open. Now: runs only on the artist overview `/artist/<MBID>`, panel starts `hidden`, toggled by a native `Beatport catnos (N)` tab appended to MusicBrainz `ul.tabs` (N = unopened saved edits). Old floating `♪ Beatport catnos` button removed. Missing `ul.tabs` throws an explicit console error.
 - Audit notes (not fixed, low risk): saved results are not pruned when a release gains a catalog number elsewhere (edit page fails closed); the "finish the CAPTCHA" status appears after 5 s even when Beatport is merely slow; pending edit records stay 2 h after a successful fill.
 - Checks: node --check PASS; jsdom: panel hidden on load, tab toggles it, nothing injected on `/artist/<MBID>/edit`. NOT RUN: real Chrome/Tampermonkey.
+
+## 0.1.9
+
+- Edit notes say what the script did.

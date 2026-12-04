@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.4.2
+// @version      1.4.3
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -4662,7 +4662,7 @@ function __bpMbGmXmlhttpRequest(details) {
         target.searchParams.set(prefix + 'url.0.link_type_id', String(LINK_TYPE[type]));
         target.searchParams.set(
             prefix + 'edit_note',
-            `Matched ${type} from Beatport release ${source} (release ${releaseMbid})\nScript: ${SCRIPT_URL}`
+            `Added the Beatport link to this ${type}, matched from Beatport release ${source} (release ${releaseMbid})\nScript: ${SCRIPT_URL}`
         );
         return target.href;
     }
@@ -4761,7 +4761,7 @@ function __bpMbGmXmlhttpRequest(details) {
                             { entityType: 'url', name: item.url },
                         ],
                     })),
-                    editNote: `Matched from Beatport release ${source} (release ${releaseMbid})
+                    editNote: `Added Beatport link relationships matched from Beatport release ${source} (release ${releaseMbid})
 Script: ${SCRIPT_URL}`,
                     makeVotable: false,
                 }),
@@ -4813,7 +4813,7 @@ Script: ${SCRIPT_URL}`,
         for (const [name, value] of [
             ['urls.0.url', source],
             ['urls.0.link_type', String(LINK_TYPE.release)],
-            ['edit_note', `Add Beatport link\nScript: ${SCRIPT_URL}`],
+            ['edit_note', `Added the Beatport release link to this release.\nScript: ${SCRIPT_URL}`],
         ]) {
             const input = element('input', '', form);
             input.type = 'hidden';

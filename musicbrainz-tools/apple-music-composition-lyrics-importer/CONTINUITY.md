@@ -131,3 +131,7 @@
 - ToolBox v1.0.59 owns Apple import UI on MusicBrainz release relationship pages through `data-karpuzikov-apple-import-owner="toolbox"` on the document root. The installed standalone **v2.3.23** detects this marker across Tampermonkey sandboxes, delays its UI injection 2 seconds to allow ToolBox document-idle boot, and hides its empty panel when Toolbox becomes owner. It does **not** discard a running import or staged-results panel. Without ToolBox, its entire v2.3.22 album/direct-song/Work-matching behavior is retained as an independent fallback (version number and status bumped).
 - Compatibility rule: **ToolBox is the single owner when installed**, with one Apple icon, UPC barcode fallback, optional Apple Music song URL, Credit Hoarder review, and Work resolution. Do not add competing controls. Users must update both scripts; older already-installed userscript versions will not automatically receive the new yield behavior until native Tampermonkey update.
 - Static syntax and ownership checks passed; no real browser test for v2.3.23 yet. New parity tests with Toolbox and Bridge JSON required. Both products remain **Under construction ⚠️**.
+
+## 2.3.24
+
+- Edit notes say what the script did.

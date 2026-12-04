@@ -392,3 +392,7 @@ This rule applies to all current and future ComfyUI workflows created or updated
 - For MiniMax H3 Image-to-Video, the optimized prompt must use exactly these sections: `integrated_multimodal_description`, `overall_soundscape`, and `non_diegetic_music`. Motion should be chronological and physically plausible.
 - For MiniMax H3 workflows with audio disabled, the optimizer must set both `overall_soundscape` and `non_diegetic_music` to exactly `none`.
 - The existing Qwen Image 2.1 workflow architecture using `TextGenerate` + source image + ON/OFF switch + failure fallback is the canonical implementation pattern to reuse in future workflows.
+
+## MusicBrainz edit notes - mandatory
+
+Every MusicBrainz script must say in the edit note what it did, in plain words, so other editors understand the edit. A script link alone is not enough.

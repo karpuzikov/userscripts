@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Harmony ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.7
+// @version      1.0.8
 // @description  Combines Harmony ISRC copying and one-click MusicBrainz external-ID linking.
 // @author       karpuzikov
 // @license      MIT
@@ -25,7 +25,7 @@
 (() => {
     'use strict';
 
-    const CURRENT_VERSION = '1.0.7';
+    const CURRENT_VERSION = '1.0.8';
     const CHECK_KEY = 'harmony-toolbox-self-update-check-v1';
     const CHECK_INTERVAL = 10 * 60 * 1000;
     const META_API =
@@ -424,7 +424,8 @@
             if (editNoteKey) {
                 const currentNote = url.searchParams.get(editNoteKey) || '';
                 if (!currentNote.includes(SCRIPT_GITHUB_URL)) {
-                    const suffix = `Harmony one-click script: ${SCRIPT_GITHUB_URL}`;
+                    const suffix = `Added the data Harmony suggested for this ${type} (mainly external links).\n` +
+                        `Harmony one-click script: ${SCRIPT_GITHUB_URL}`;
                     url.searchParams.set(
                         editNoteKey,
                         currentNote ? `${currentNote}\n\n${suffix}` : suffix

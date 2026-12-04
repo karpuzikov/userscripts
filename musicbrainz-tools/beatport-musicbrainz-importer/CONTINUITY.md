@@ -62,3 +62,7 @@
 
 ## 1.4.1 - Native look
 - Release actions panel uses MusicBrainz headings and button styles, without a custom border, below the release tabs.
+
+## 1.4.3
+
+- Edit notes say what the script did.

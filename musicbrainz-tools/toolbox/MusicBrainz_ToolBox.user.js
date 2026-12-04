@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.82
+// @version      1.0.83
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -40,6 +40,14 @@
 // @connect      qobuz.com
 // @run-at       document-idle
 // ==/UserScript==
+
+// Adds "what this action did" to an edit note, with the script link once.
+function mbtbNote(current, what, url) {
+    const note = String(current || '').trimEnd();
+    if (note.includes(what)) return note;
+    const addition = note.includes(url) ? what : `${what}\nScript: ${url}`;
+    return note ? `${note}\n\n${addition}` : addition;
+}
 
 (() => {
     'use strict';
@@ -735,7 +743,7 @@
         'use strict';
     
         const SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
-        const EDIT_NOTE = `better one is uploaded\n\nScript: ${SCRIPT_URL}`;
+        const EDIT_NOTE = `Removed this cover art: a better one is uploaded.\n\nScript: ${SCRIPT_URL}`;
         const STORAGE_KEY = 'mb_boiu_remove';
     
         if (/^\/release\/[^/]+\/cover-art\/?$/.test(location.pathname)) {
@@ -861,12 +869,9 @@
     
         function appendScriptLinkToEditNote() {
             const textarea = document.querySelector('#edit-note-text, textarea.edit-note');
-            if (!textarea || textarea.value.includes(SCRIPT_URL)) return;
+            if (!textarea || textarea.value.includes('Removed all external links.')) return;
     
-            const currentNote = textarea.value.trimEnd();
-            const newNote = currentNote
-                ? `${currentNote}\n\nScript: ${SCRIPT_URL}`
-                : `Script: ${SCRIPT_URL}`;
+            const newNote = mbtbNote(textarea.value, 'Removed all external links.', SCRIPT_URL);
     
             const setter = Object.getOwnPropertyDescriptor(
                 HTMLTextAreaElement.prototype,
@@ -1021,12 +1026,9 @@
     
         function appendScriptLinkToEditNote() {
             const textarea = document.querySelector('#edit-note-text, textarea.edit-note');
-            if (!textarea || textarea.value.includes(SCRIPT_URL)) return;
+            if (!textarea || textarea.value.includes('Copied the first release event date to the other release events.')) return;
     
-            const currentNote = textarea.value.trimEnd();
-            const newNote = currentNote
-                ? `${currentNote}\n\nScript: ${SCRIPT_URL}`
-                : `Script: ${SCRIPT_URL}`;
+            const newNote = mbtbNote(textarea.value, 'Copied the first release event date to the other release events.', SCRIPT_URL);
     
             const setter = Object.getOwnPropertyDescriptor(
                 HTMLTextAreaElement.prototype,
@@ -1129,12 +1131,9 @@
     
         function appendScriptLinkToEditNote() {
             const textarea = document.querySelector('#edit-note-text, textarea.edit-note');
-            if (!textarea || textarea.value.includes(SCRIPT_URL)) return;
+            if (!textarea || textarea.value.includes('Replaced the release events with a single Worldwide event on the same date.')) return;
     
-            const currentNote = textarea.value.trimEnd();
-            const newNote = currentNote
-                ? `${currentNote}\n\nScript: ${SCRIPT_URL}`
-                : `Script: ${SCRIPT_URL}`;
+            const newNote = mbtbNote(textarea.value, 'Replaced the release events with a single Worldwide event on the same date.', SCRIPT_URL);
     
             const setter = Object.getOwnPropertyDescriptor(
                 HTMLTextAreaElement.prototype,
@@ -1782,25 +1781,16 @@
             const editNote = ed?.rootField?.editNote;
 
             if (typeof editNote === 'function') {
-                const current = String(editNote() || '');
-                if (!current.includes(SCRIPT_URL)) {
-                    editNote(
-                        current
-                            ? current.trimEnd() + '\n\nScript: ' + SCRIPT_URL
-                            : 'Script: ' + SCRIPT_URL
-                    );
-                }
+                editNote(mbtbNote(editNote(), 'Applied an artist match to the other credits with the same name on this release.', SCRIPT_URL));
                 return;
             }
 
             const textarea = document.querySelector(
                 '#edit-note-text, textarea.edit-note'
             );
-            if (!textarea || textarea.value.includes(SCRIPT_URL)) return;
+            if (!textarea || textarea.value.includes('Applied an artist match to the other credits with the same name on this release.')) return;
 
-            const next = textarea.value.trimEnd()
-                ? textarea.value.trimEnd() + '\n\nScript: ' + SCRIPT_URL
-                : 'Script: ' + SCRIPT_URL;
+            const next = mbtbNote(textarea.value, 'Applied an artist match to the other credits with the same name on this release.', SCRIPT_URL);
 
             const setter = Object.getOwnPropertyDescriptor(
                 HTMLTextAreaElement.prototype,
@@ -2387,15 +2377,7 @@
         function appendEditNote() {
             const editNote = editor()?.rootField?.editNote;
             if (typeof editNote !== 'function') return;
-
-            const current = String(editNote() || '');
-            if (current.includes(SCRIPT_URL)) return;
-
-            editNote(
-                current.trimEnd()
-                    ? current.trimEnd() + '\n\nScript: ' + SCRIPT_URL
-                    : 'Script: ' + SCRIPT_URL
-            );
+            editNote(mbtbNote(editNote(), 'Removed remixers from track artist credits where the track title already credits them for the remix.', SCRIPT_URL));
         }
 
         function removeDetectedRemixers() {
@@ -2555,26 +2537,18 @@
             // Shared Toolbox CSS supplies layout only; visual styling is native MusicBrainz.
         }
 
-        function appendScriptLinkToEditNote() {
+        function appendScriptLinkToEditNote(what) {
             const ed = editor();
             const editNote = ed?.rootField?.editNote;
             if (typeof editNote === 'function') {
-                const current = String(editNote() || '');
-                if (!current.includes(SCRIPT_URL)) {
-                    editNote(current
-                        ? `${current.replace(/\s+$/, '')}\n\nScript: ${SCRIPT_URL}`
-                        : `Script: ${SCRIPT_URL}`);
-                }
+                editNote(mbtbNote(editNote(), what, SCRIPT_URL));
                 return;
             }
-    
+
             const textarea = document.querySelector('#edit-note-text, textarea.edit-note');
-            if (!textarea || textarea.value.includes(SCRIPT_URL)) return;
+            if (!textarea || textarea.value.includes(what)) return;
     
-            const current = textarea.value.trimEnd();
-            const next = current
-                ? `${current}\n\nScript: ${SCRIPT_URL}`
-                : `Script: ${SCRIPT_URL}`;
+            const next = mbtbNote(textarea.value, what, SCRIPT_URL);
     
             const setter = Object.getOwnPropertyDescriptor(
                 HTMLTextAreaElement.prototype,
@@ -2858,7 +2832,7 @@
                 'Replace tracklist title with recording title',
                 () => {
                     if (writeTrackTitle(track, sourceTitle, recording)) {
-                        appendScriptLinkToEditNote();
+                        appendScriptLinkToEditNote('Copied track titles from their linked recordings.');
                         renderTrack(track);
                     }
                 }
@@ -2903,7 +2877,7 @@
     
                         const linkedCredit = await cloneLinkedArtistCredit(recording?.artistCredit);
                         track.artistCredit(linkedCredit);
-                        appendScriptLinkToEditNote();
+                        appendScriptLinkToEditNote('Copied track artist credits from their linked recordings.');
                         renderTrack(track);
                     } catch (error) {
                         console.error(`[${SCRIPT_NAME}]`, error);
@@ -3471,16 +3445,10 @@
             return false;
         }
     
-        function appendEditNote(ed) {
+        function appendEditNote(ed, what) {
             const editNote = ed?.rootField?.editNote;
             if (typeof editNote !== 'function') return;
-    
-            const current = String(editNote() || '');
-            if (current.includes(SCRIPT_URL)) return;
-    
-            editNote(current
-                ? `${current.replace(/\s+$/, '')}\n\nScript: ${SCRIPT_URL}`
-                : `Script: ${SCRIPT_URL}`);
+            editNote(mbtbNote(editNote(), what, SCRIPT_URL));
         }
     
         function setStatus(message, kind = '') {
@@ -3574,7 +3542,7 @@
                     }
                 }
     
-                if (changed) appendEditNote(ed);
+                if (changed) appendEditNote(ed, 'Copied track titles from their linked recordings.');
     
                 const parts = [];
                 if (changed) parts.push(`${changed} title(s) copied`);
@@ -3643,7 +3611,7 @@
                     }
                 }
     
-                if (changed) appendEditNote(ed);
+                if (changed) appendEditNote(ed, 'Copied track artist credits from their linked recordings.');
     
                 const parts = [];
                 if (changed) parts.push(`${changed} artist credit(s) copied`);
@@ -3790,13 +3758,7 @@
         function appendEditNote(ed) {
             const editNote = ed?.rootField?.editNote;
             if (typeof editNote !== 'function') return;
-    
-            const current = String(editNote() || '');
-            if (current.includes(SCRIPT_URL)) return;
-    
-            editNote(current
-                ? `${current.replace(/\s+$/, '')}\n\nScript: ${SCRIPT_URL}`
-                : `Script: ${SCRIPT_URL}`);
+            editNote(mbtbNote(editNote(), 'Checked for duplicate pending edits before submitting.', SCRIPT_URL));
         }
     
         function ensureStatusElement() {
@@ -6811,10 +6773,6 @@
             };
         }
     
-        function appendAttribution(note, url) {
-            if (note.includes(url)) return note;
-            return (note.trimEnd() ? note.trimEnd() + '\n\n' : '') + 'Script: ' + url;
-        }
     
         function bubbleTargetsRow(bubble, row) {
             if (bubble?.visible?.() !== true || !row?.isConnected) return false;
@@ -7828,7 +7786,8 @@
             if (!needsAttribution) return;
             const textarea = document.querySelector('#edit-note-text, #edit-note textarea.edit-note');
             if (!textarea) return;
-            const value = appendAttribution(textarea.value, SCRIPT_URL);
+            const value = mbtbNote(textarea.value,
+                'Linked tracks to existing recordings chosen by Recording Matcher.', SCRIPT_URL);
             if (value === textarea.value) return;
             const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
             if (setter) setter.call(textarea, value);
@@ -21409,7 +21368,11 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             return;
         }
         if (skipped.length && !confirm('These changes will be skipped: ' + skipped.join(', ') + ' Continue?')) return;
+        const restored = [...table.querySelectorAll('tr')].filter(tr => tr.querySelector('td.new'))
+            .map(tr => tr.querySelector('th')?.textContent.trim().replace(/:$/, '').toLowerCase())
+            .filter(label => label && !skipped.some(item => item.toLowerCase().startsWith(label)));
         set('edit_note', `Repeating edit ${location.origin}/edit/${editId} (${status.trim()}).\n` +
+            `Restores that edit's recording changes: ${restored.join(', ')}.\n` +
             'Script: https://github.com/karpuzikov/musicbrainz-toolbox');
         location.assign(target.href);
     }
@@ -21629,6 +21592,9 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             return;
         }
         editor.rootField.editNote?.(`Repeating edit ${location.origin}/edit/${editId} (${pending.status}).\n` +
+            `Restored ${applied} track change(s) from it (titles, numbers, lengths or artists).\n` +
+            (merged.length ? `Merged artists followed: ${merged.join('; ')}.\n` : '') +
+            (skipped.length ? `Not restored: ${skipped.join('; ')}.\n` : '') +
             'Script: https://github.com/karpuzikov/musicbrainz-toolbox');
         note.textContent = `Repeat edit #${editId}: ${applied} change(s) restored. Review them, then submit.${skippedText}`;
     }

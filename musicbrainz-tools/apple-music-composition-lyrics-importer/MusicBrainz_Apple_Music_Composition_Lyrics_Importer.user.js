@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Apple Music works credits -> MusicBrainz
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      2.3.23
+// @version      2.3.24
 // @description  Resolve the correct Apple Music release and import supported Apple Music credits to the proper MusicBrainz Recording, Work, or Release relationships.
 // @author       karpuzikov
 // @license      MIT
@@ -135,7 +135,7 @@ function __amMbGmXmlhttpRequest(details) {
     'use strict';
 
     const PAGE = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    const SCRIPT_VERSION = '2.3.23';
+    const SCRIPT_VERSION = '2.3.24';
     let MB = PAGE.MB;
     const APPLE_API_BASE = 'https://amp-api.music.apple.com/v1';
     const APPLE_TOKEN_BOOTSTRAP_URL = 'https://music.apple.com/us/browse';
@@ -1136,7 +1136,7 @@ function __amMbGmXmlhttpRequest(details) {
 
         const sourceLine = `Apple Music credits: ${state.appleUrl}`;
         const scriptLine =
-            'Imported with Apple Music works credits -> MusicBrainz; missing Works were searched first, and newly created Works use Work type Song with a user-selected lyrics language.' +
+            'Added work credits listed on Apple Music, imported with Apple Music works credits -> MusicBrainz; missing Works were searched first, and newly created Works use Work type Song with a user-selected lyrics language.' +
             `\nScript: ${SCRIPT_URL}`;
         const current = String(editorState.editNoteField.value || '').trimEnd();
         const addition = `${sourceLine}\n${scriptLine}`;

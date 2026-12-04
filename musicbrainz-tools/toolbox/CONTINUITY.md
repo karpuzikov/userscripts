@@ -154,3 +154,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 1.0.82
 
 - "Repeatable edits" finder: marked edit search (`&repeatable=1`) filtered client-side from `/edit/<id>/data`; about 1 request/s, misses cached in `repeat-finder-done`. Recording artist changes whose artists are already present (any order or join phrase) are not offered.
+
+## 1.0.83
+
+- Rule: every edit note says what the script did, not only the script link. Use `mbtbNote(current, what, SCRIPT_URL)`.
