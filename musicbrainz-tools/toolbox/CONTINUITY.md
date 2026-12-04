@@ -175,3 +175,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 1.0.87
 
 - Finder rule (user requirement): an edit applied or replaced by ANY other edit is never listed. A field counts only while it still holds the pre-edit value (credits compared by text, so merges alone do not count).
+
+## 1.0.88
+
+- Repeat edit on a medium edit checks the medium first and says "Already applied or replaced" (or that only recording links remain, unsupported) without opening the editor.

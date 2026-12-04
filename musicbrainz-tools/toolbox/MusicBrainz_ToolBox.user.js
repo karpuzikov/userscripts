@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.87
+// @version      1.0.88
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21263,6 +21263,36 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const data = JSON.parse(page.querySelector('#edit-raw-data')?.textContent || 'null') || {};
         if (!release || !data.old?.tracklist || !data.new?.tracklist) {
             throw new Error('Only tracklist changes of a medium edit can be repeated.');
+        }
+        // Check first: do not open the editor when there is nothing to restore.
+        const loaded = await fetch(`/ws/js/medium/${data.entity_id}?inc=recordings`, { credentials: 'same-origin' });
+        if (!loaded.ok) throw new Error(`Could not load the medium (HTTP ${loaded.status}).`);
+        const tracks = new Map((await loaded.json()).tracks.map(track => [track.id, track]));
+        const credit = names => JSON.stringify((names || []).map(name =>
+            [String(name.artist?.id), name.name, name.join_phrase ?? name.joinPhrase ?? '']));
+        let restorable = false;
+        let links = false;
+        for (const wanted of data.new.tracklist) {
+            const before = data.old.tracklist.find(track => track.id === wanted.id);
+            const current = tracks.get(wanted.id);
+            if (!before || !current) continue;
+            const open = (was, will, now) => was !== will && now === was;
+            restorable ||= open(before.name, wanted.name, current.name) ||
+                open(String(before.number), String(wanted.number), String(current.number)) ||
+                open(before.length, wanted.length, current.length) ||
+                open(credit(before.artist_credit?.names), credit(wanted.artist_credit?.names),
+                    credit(current.artistCredit?.names));
+            links ||= open(String(before.recording_id), String(wanted.recording_id), String(current.recording?.id));
+        }
+        if (!restorable) {
+            const note = document.createElement('small');
+            note.setAttribute('role', 'status');
+            note.textContent = links
+                ? 'Only recording links are left to change: Repeat edit cannot restore those yet.'
+                : 'Already applied or replaced: repeating it would change nothing.';
+            if (!links) GM_setValue(appliedKey, true);
+            wrapper.replaceChildren(note);
+            return;
         }
         GM_setValue('repeat-edit-pending', JSON.stringify({
             editId,
