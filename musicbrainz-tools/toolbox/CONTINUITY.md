@@ -209,3 +209,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.102: titles on the Corazón (remix) recording are not flagged (TITLE_OK list).
 
 - 1.0.103: "One recording for all" sidebar button applies one hand-picked recording to every highlighted track.
+
+- 1.0.104: one hand-pick button per song (title and length range) instead of one for all.
