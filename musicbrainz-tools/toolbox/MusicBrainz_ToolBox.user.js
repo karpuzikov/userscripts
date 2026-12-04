@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.73
+// @version      1.0.74
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21355,7 +21355,11 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
 
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = 'Repeat edit';
+    // Static markup only; MusicBrainz styles buttons inside ".buttons".
+    button.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+        'stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ' +
+        'style="vertical-align:-2px;margin-right:5px"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/>' +
+        '<path d="M21 3v5h-5"/></svg>Repeat edit';
     button.addEventListener('click', async () => {
         button.disabled = true;
         try {
@@ -21365,7 +21369,11 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         }
         button.disabled = false;
     });
-    header.after(button);
+    const wrapper = document.createElement('span');
+    wrapper.className = 'buttons';
+    wrapper.style.cssText = 'display:block;margin:6px 0;overflow:hidden';
+    wrapper.append(button);
+    header.after(wrapper);
 })();
 
 })();
