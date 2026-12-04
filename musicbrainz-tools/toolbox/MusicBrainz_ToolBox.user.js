@@ -21302,8 +21302,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const response = await fetch(`/edit/${editId}/data`, { credentials: 'same-origin' });
         if (!response.ok) throw new Error(`Could not load the edit data (HTTP ${response.status}).`);
         const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-        const text = page.querySelector('#content')?.textContent || '';
-        const data = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+        const data = JSON.parse(page.querySelector('#edit-raw-data')?.textContent || 'null') || {};
         if (!release || !data.old?.tracklist || !data.new?.tracklist) {
             throw new Error('Only tracklist changes of a medium edit can be repeated.');
         }
