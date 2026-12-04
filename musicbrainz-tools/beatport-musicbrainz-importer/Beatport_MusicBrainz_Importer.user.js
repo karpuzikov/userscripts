@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.4.0
+// @version      1.4.1
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -4775,8 +4775,16 @@ Script: ${SCRIPT_URL}`,
         }
     }
 
+    // MusicBrainz styles buttons inside ".buttons".
+    function buttonRow(parent) {
+        const row = element('span', '', parent);
+        row.className = 'buttons';
+        row.style.cssText = 'display:block;overflow:hidden';
+        return row;
+    }
+
     function linkAllButton(items, parent, status) {
-        const button = element('button', `Link all ${items.length}`, parent);
+        const button = element('button', `Link all ${items.length}`, buttonRow(parent));
         button.type = 'button';
         button.addEventListener('click', async () => {
             button.disabled = true;
@@ -4810,16 +4818,18 @@ Script: ${SCRIPT_URL}`,
             input.name = name;
             input.value = value;
         }
-        element('button', 'Add Beatport link to this release', form).type = 'submit';
+        element('button', 'Add Beatport link to this release', buttonRow(form)).type = 'submit';
     }
 
     async function show() {
         const panel = element('section');
-        panel.style.cssText = 'margin: 1em 0; padding: 0 1em 1em; border: 2px solid #01ff95;';
         element('h2', 'Beatport release actions', panel);
         const status = element('p', 'Loading Beatport and MusicBrainz data...', panel);
         status.setAttribute('role', 'status');
-        (document.getElementById('content') || document.body).prepend(panel);
+        // Below the release tabs, like the page's own sections.
+        const tabs = document.querySelector('#content .tabs');
+        if (tabs) tabs.after(panel);
+        else (document.getElementById('content') || document.body).prepend(panel);
 
         try {
             const result = await collect();
