@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.100
+// @version      1.0.101
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21832,7 +21832,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             .replace(/[([](?:feat|ft)\b[^)\]]*[)\]]/g, '');
         // Tags that name the same recording.
         const bare = plain.replace(/\brmx\b/g, 'remix')
-            .replace(/[([](?:original(?: (?:mix|version))?|radio edit|pilule bleue)[)\]]/g, '');
+            .replace(/[([](?:original(?: (?:mix|version))?|radio edit|pilule (?:bleue|violette))[)\]]/g, '');
         return bare.replace(/[^\p{L}\p{N}]/gu, '') || plain.trim();
     };
     // One letter added, dropped or changed ("Imposible" / "Impossible") is a
