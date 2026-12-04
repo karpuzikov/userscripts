@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.92
+// @version      1.0.93
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -10594,7 +10594,15 @@ function mbtbNote(current, what, url) {
 
             async function init() {
                 const context = pageContext();
-                if (!context) return;
+                if (!context) {
+                    // Recording pages list labels too, but get no relationship column.
+                    if (/(^|\.)musicbrainz\.org$/i.test(location.hostname) &&
+                            new RegExp('^/recording/' + UUID + '/?$', 'i').test(location.pathname)) {
+                        installStyle();
+                        collapseLabelDisambiguations();
+                    }
+                    return;
+                }
 
                 installStyle();
                 collapseLabelDisambiguations();
@@ -21763,12 +21771,13 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             if (!title || !row.cells[0]?.querySelector('a[href*="/track/"]')) continue;
             const [, name, time] = row.cells;
             const marked = [];
-            if (norm(name.textContent) !== norm(title)) marked.push([name, 'Track title differs from the recording']);
+            if (norm(name.textContent) !== norm(title)) marked.push([name, 'Track title differs from the recording', 'rgba(255, 90, 90, 0.35)']);
             if (gap(ms(time.textContent), length) >= 8000) {
-                marked.push([time, 'Length differs from the recording by 8 s or more']);
+                marked.push([time, 'Length differs from the recording by 8 s or more', 'rgba(255, 170, 0, 0.4)']);
             }
-            for (const [cell, reason] of marked) {
-                cell.style.backgroundColor = 'rgba(255, 90, 90, 0.3)';
+            // Red: wrong by name. Orange: wrong by length.
+            for (const [cell, reason, color] of marked) {
+                cell.style.backgroundColor = color;
                 cell.title = `Possibly wrong recording link: ${reason}`;
             }
         }

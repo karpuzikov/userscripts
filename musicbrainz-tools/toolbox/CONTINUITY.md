@@ -187,3 +187,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.91: recording pages highlight mismatching track titles/lengths without scanning.
 
 - 1.0.92: recording pages have a sidebar "Fix wrong recordings" button instead of the scan button.
+
+- 1.0.93: title (red) and length (orange) mismatches coloured differently; label disambiguations hidden on recording pages.
