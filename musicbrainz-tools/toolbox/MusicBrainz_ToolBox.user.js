@@ -21555,7 +21555,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 names.push({ artist, name: name.name, joinPhrase: name.join_phrase || '' });
             }
             if (names.length !== newNames.length) {
-                skipped.push(`track ${wanted.number}: artist not found`);
+                skipped.push(`track ${wanted.number}: an artist was removed or merged`);
                 continue;
             }
             track.artistCredit({ names });
