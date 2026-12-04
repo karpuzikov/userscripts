@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.2.21
-// @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and Harmony relationship actions for new and existing releases.
+// @version      1.3.0
+// @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
-// @match        https://musicbrainz.org/release/add*
+// @match        https://musicbrainz.org/release/*
 // @match        https://beta.musicbrainz.org/release/add*
 // @match        *://www.bptoptracker.com/*
 // @match        *://bptoptracker.com/*
@@ -27,22 +27,22 @@
 const __bpMbNativeFetch = window.fetch.bind(window);
 const __bpMbNativeGmXmlhttpRequest = GM_xmlhttpRequest;
 
-// With only an MBID, Harmony discovers supported sources on the saved release.
-function __bpMbActionsUrl(releaseId, unlinkedSource) {
-    const url = new URL('https://harmony.pulsewidth.org.uk/release/actions');
-    if (releaseId) url.searchParams.set('release_mbid', releaseId);
-    if (unlinkedSource) url.searchParams.set('url', unlinkedSource);
+// Release actions run on musicbrainz.org itself (see the last section).
+function __bpMbActionsUrl(beatportUrl, releaseId) {
+    // For new imports MusicBrainz appends release_mbid to this redirect target.
+    const url = new URL('https://musicbrainz.org/release/' + (releaseId || 'bpmb-actions'));
+    url.searchParams.set('bpmb_source', beatportUrl);
     return url.href;
 }
 
 function __bpMbActionLink(candidate, source) {
     const link = document.createElement('a');
-    link.href = __bpMbActionsUrl(candidate.id, candidate.linkState === 'unlinked' ? source : '');
+    link.href = __bpMbActionsUrl(source, candidate.id);
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     link.textContent = 'Action';
     const label = [candidate.title || candidate.id, candidate.disambiguation].filter(Boolean).join(' - ');
-    link.title = 'Review relationships in Harmony: ' + label;
+    link.title = 'Link Beatport relationships: ' + label;
     link.setAttribute('aria-label', link.title);
     link.style.cssText = 'font: 600 13px/1.3 sans-serif; text-decoration: underline;';
     return link;
@@ -1899,7 +1899,7 @@ function __bpMbGmXmlhttpRequest(details) {
         const releaseType = mapReleaseType(release?.type?.name);
 
         params.push(['name', title]);
-        params.push(['redirect_uri', __bpMbActionsUrl()]);
+        params.push(['redirect_uri', __bpMbActionsUrl(sourceUrl)]);
         addArtistCreditParams(params, '', releaseCredits);
         if (releaseType) params.push(['type', releaseType]);
         params.push(['status', 'official']);
@@ -4334,7 +4334,7 @@ function __bpMbGmXmlhttpRequest(details) {
         const params = new URLSearchParams();
 
         params.set('name', release.title);
-        params.set('redirect_uri', __bpMbActionsUrl());
+        if (release.beatportUrl) params.set('redirect_uri', __bpMbActionsUrl(release.beatportUrl));
         params.set('status', 'official');
         params.set('packaging', 'None');
 
@@ -4528,4 +4528,274 @@ function __bpMbGmXmlhttpRequest(details) {
     } catch (error) {
         console.error('[BPTopTracker -> MusicBrainz] Importer failed:', error);
     }
+})();
+
+// Release actions: the Harmony "Release Actions" workflow for Beatport data.
+// Lists missing Beatport links for the saved release's artists, label and
+// recordings as seeded MusicBrainz edit pages. The user reviews and submits each.
+(() => {
+    'use strict';
+
+    if (location.hostname !== 'musicbrainz.org') return;
+    const source = new URLSearchParams(location.search).get('bpmb_source');
+    if (!source) return;
+    const sourceMatch = source.match(/^https:\/\/www\.beatport\.com\/(?:[a-z-]+\/)?release\/[^/?#]+\/(\d+)/i);
+    if (!sourceMatch) return;
+
+    const UUID_PART = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+    if (/^\/release\/bpmb-actions\/?$/.test(location.pathname)) {
+        const mbid = new URLSearchParams(location.search).get('release_mbid') || '';
+        if (new RegExp('^' + UUID_PART + '$', 'i').test(mbid)) {
+            location.replace(__bpMbActionsUrl(source, mbid));
+        }
+        return;
+    }
+    const releaseMbid = location.pathname.match(new RegExp('^/release/(' + UUID_PART + ')/?$', 'i'))?.[1];
+    if (!releaseMbid) return;
+
+    // MusicBrainz "purchase for download" URL relationship type per entity type.
+    const LINK_TYPE = { artist: 176, label: 959, recording: 254, release: 74 };
+    const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/beatport-musicbrainz-importer/Beatport_MusicBrainz_Importer.user.js';
+
+    const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+    const normalize = value => clean(value).normalize('NFKC').replace(/[\u2018\u2019]/g, "'").toLocaleLowerCase();
+    const isrcOf = value => String(value ?? '').replace(/-/g, '').trim().toUpperCase();
+    const beatportUrl = (type, entity) => entity?.id
+        ? `https://www.beatport.com/${type}/${entity.slug || '-'}/${entity.id}`
+        : '';
+    const hasBeatportLink = (entity, url) => {
+        const [, type, id] = url.match(/\/(artist|label|release|track)\/[^/]+\/(\d+)/);
+        const wanted = new RegExp(`beatport\\.com/(?:[a-z-]+/)?${type}/[^/]+/${id}/?$`, 'i');
+        return (entity?.relations || []).some(rel => wanted.test(rel?.url?.resource || ''));
+    };
+
+    function get(url) {
+        return new Promise((resolve, reject) => {
+            __bpMbGmXmlhttpRequest({
+                method: 'GET',
+                url,
+                timeout: 30000,
+                onload: response => response.status >= 200 && response.status < 300
+                    ? resolve(response.responseText)
+                    : reject(new Error(`HTTP ${response.status}: ${url}`)),
+                onerror: () => reject(new Error('Request failed: ' + url)),
+                ontimeout: () => reject(new Error('Request timed out: ' + url)),
+            });
+        });
+    }
+
+    async function mb(path) {
+        await __bpMbSleep(1100);
+        return JSON.parse(await get(`https://musicbrainz.org/ws/2/${path}&fmt=json`));
+    }
+
+    async function loadBeatport() {
+        const html = await get(source);
+        const node = new DOMParser().parseFromString(html, 'text/html').getElementById('__NEXT_DATA__');
+        const next = JSON.parse(node?.textContent || 'null');
+        const release = next?.props?.pageProps?.release;
+        if (!release || String(release.id) !== sourceMatch[1]) {
+            throw new Error('Could not read the Beatport release data');
+        }
+        const tracks = [];
+        for (const trackUrl of release.tracks || []) {
+            const id = String(trackUrl).match(/\/tracks\/(\d+)\/?$/)?.[1];
+            if (!id) continue;
+            const json = JSON.parse(await get(
+                `https://www.beatport.com/_next/data/${next.buildId}/en/track/track/${id}.json?id=${id}`
+            ));
+            const data = (json.pageProps?.dehydratedState?.queries || [])
+                .find(query => query?.queryKey?.[0] === `track-details-${id}`)?.state?.data;
+            if (!data) throw new Error(`Beatport track ${id} details were not found`);
+            const name = clean(data.track_name);
+            const mix = clean(data.mix_name);
+            const plain = !mix || /^original mix$/i.test(mix) || normalize(name).endsWith(normalize(`(${mix})`));
+            tracks.push({
+                id: data.track_id,
+                // Track data has no slug; derive it the way Beatport builds track URLs.
+                slug: name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+                    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''),
+                title: plain ? name : `${name} (${mix})`,
+                isrc: isrcOf(data.isrc),
+                length: Number(data.track_length_ms) || 0,
+                artists: data.artists || [],
+            });
+        }
+        if (!tracks.length) throw new Error('No Beatport tracks were found');
+        return { release, tracks };
+    }
+
+    // ISRC first, then an unambiguous title (and length) match.
+    function matchTracks(mbTracks, bpTracks) {
+        const used = new Set();
+        const matches = [];
+        const take = (mbTrack, candidates) => {
+            const free = candidates.filter(track => !used.has(track));
+            if (free.length !== 1 || matches.some(match => match.mb === mbTrack)) return;
+            used.add(free[0]);
+            matches.push({ mb: mbTrack, bp: free[0] });
+        };
+        for (const track of mbTracks) {
+            take(track, bpTracks.filter(bp => bp.isrc && (track.recording.isrcs || []).includes(bp.isrc)));
+        }
+        for (const track of mbTracks) {
+            take(track, bpTracks.filter(bp =>
+                normalize(bp.title) === normalize(track.title) &&
+                (!bp.length || !track.length || Math.abs(bp.length - track.length) <= 7000)
+            ));
+        }
+        return matches;
+    }
+
+    function editUrl(type, mbid, url) {
+        const target = new URL(`https://musicbrainz.org/${type}/${mbid}/edit`);
+        const prefix = `edit-${type}.`;
+        target.searchParams.set(prefix + 'url.0.text', url);
+        target.searchParams.set(prefix + 'url.0.link_type_id', String(LINK_TYPE[type]));
+        target.searchParams.set(
+            prefix + 'edit_note',
+            `Matched ${type} from Beatport release ${source} (release ${releaseMbid})\nScript: ${SCRIPT_URL}`
+        );
+        return target.href;
+    }
+
+    async function collect() {
+        const { release: bp, tracks: bpTracks } = await loadBeatport();
+        const release = await mb(`release/${releaseMbid}?inc=recordings+artist-credits+labels+isrcs+url-rels`);
+        const mbTracks = (release.media || []).flatMap(medium =>
+            (medium.tracks || []).map(track => ({ ...track, medium: medium.position }))
+        );
+        const matches = matchTracks(mbTracks, bpTracks);
+
+        const artists = new Map();
+        const addArtists = (credits, bpArtists) => {
+            for (const credit of credits || []) {
+                const names = [normalize(credit.name), normalize(credit.artist?.name)];
+                const found = bpArtists.filter(artist => names.includes(normalize(artist.name)));
+                const url = found.length === 1 ? beatportUrl('artist', found[0]) : '';
+                if (url && credit.artist.id !== '89ad4ac3-39f7-470e-963a-56509c546377') {
+                    artists.set(`${credit.artist.id} ${url}`, { mbid: credit.artist.id, name: credit.artist.name, url });
+                }
+            }
+        };
+        addArtists(release['artist-credit'], bp.artists || []);
+        for (const match of matches) addArtists(match.mb['artist-credit'], match.bp.artists);
+
+        const labels = (release['label-info'] || [])
+            .map(info => info.label)
+            .filter(label => label && normalize(label.name) === normalize(bp.label?.name))
+            .map(label => ({ mbid: label.id, name: label.name, url: beatportUrl('label', bp.label) }));
+
+        const recordings = matches.map(match => ({
+            mbid: match.mb.recording.id,
+            name: match.mb.title,
+            url: beatportUrl('track', match.bp),
+        }));
+
+        const existing = new Map();
+        for (const [type, list] of [['artist', artists.size], ['label', labels.length], ['recording', recordings.length]]) {
+            if (!list) continue;
+            for (let offset = 0, count = 1; offset < count; offset += 100) {
+                const data = await mb(`${type}?release=${releaseMbid}&inc=url-rels&limit=100&offset=${offset}`);
+                count = data[`${type}-count`] || 0;
+                for (const entity of data[`${type}s`] || []) existing.set(entity.id, entity);
+            }
+        }
+        const missing = list => [...new Map(list.map(item => [`${item.mbid} ${item.url}`, item])).values()]
+            .filter(item => item.url && !hasBeatportLink(existing.get(item.mbid), item.url));
+
+        const isrcs = matches.filter(match =>
+            match.bp.isrc && !(match.mb.recording.isrcs || []).includes(match.bp.isrc)
+        );
+
+        return {
+            releaseLinked: hasBeatportLink(release, source),
+            groups: [
+                ['artist', 'Artists', missing([...artists.values()])],
+                ['label', 'Labels', missing(labels)],
+                ['recording', 'Recordings', missing(recordings)],
+            ],
+            isrcs,
+            unmatched: mbTracks.length - matches.length,
+        };
+    }
+
+    function element(tag, text, parent) {
+        const node = document.createElement(tag);
+        if (text) node.textContent = text;
+        parent?.appendChild(node);
+        return node;
+    }
+
+    function anchor(text, href, parent) {
+        const link = element('a', text, parent);
+        link.href = href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        return link;
+    }
+
+    function releaseLinkForm(parent) {
+        const form = element('form', '', parent);
+        form.method = 'post';
+        form.action = `https://musicbrainz.org/release/${releaseMbid}/edit`;
+        form.target = '_blank';
+        for (const [name, value] of [
+            ['urls.0.url', source],
+            ['urls.0.link_type', String(LINK_TYPE.release)],
+            ['edit_note', `Add Beatport link\nScript: ${SCRIPT_URL}`],
+        ]) {
+            const input = element('input', '', form);
+            input.type = 'hidden';
+            input.name = name;
+            input.value = value;
+        }
+        element('button', 'Add Beatport link to this release', form).type = 'submit';
+    }
+
+    async function show() {
+        const panel = element('section');
+        panel.style.cssText = 'margin: 1em 0; padding: 0 1em 1em; border: 2px solid #01ff95;';
+        element('h2', 'Beatport release actions', panel);
+        const status = element('p', 'Loading Beatport and MusicBrainz data...', panel);
+        status.setAttribute('role', 'status');
+        (document.getElementById('content') || document.body).prepend(panel);
+
+        try {
+            const result = await collect();
+            const total = result.groups.reduce((sum, group) => sum + group[2].length, 0);
+            status.textContent = total
+                ? `${total} missing link(s). Each opens a prefilled edit for you to review and submit.`
+                : 'No missing artist, label or recording links found.';
+            if (!result.releaseLinked) releaseLinkForm(panel);
+            for (const [type, heading, items] of result.groups) {
+                if (!items.length) continue;
+                element('h3', heading, panel);
+                const list = element('ul', '', panel);
+                for (const item of items) {
+                    const row = element('li', '', list);
+                    anchor(`Link ${item.name}`, editUrl(type, item.mbid, item.url), row);
+                    row.append(' to ');
+                    anchor('Beatport', item.url, row);
+                }
+            }
+            if (result.isrcs.length) {
+                const target = new URL('https://magicisrc.kepstin.ca/');
+                target.searchParams.set('mbid', releaseMbid);
+                for (const match of result.isrcs) {
+                    target.searchParams.set(`isrc${match.mb.medium}-${match.mb.position}`, match.bp.isrc);
+                }
+                target.searchParams.set('edit-note', `ISRCs from Beatport: ${source}`);
+                anchor(`Submit ${result.isrcs.length} missing ISRC(s)`, target.href, element('p', '', panel));
+            }
+            if (result.unmatched) {
+                element('p', `${result.unmatched} track(s) could not be matched safely and were skipped.`, panel);
+            }
+        } catch (error) {
+            console.error('[Beatport MB Importer] Release actions failed', error);
+            status.textContent = `Release actions failed: ${error.message}. Reload the page to retry.`;
+        }
+    }
+
+    void show();
 })();
