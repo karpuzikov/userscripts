@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.93
+// @version      1.0.94
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21662,7 +21662,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
 // Wrong recordings scanner: finds tracks whose title differs from their linked
 // recording, or whose length is 8 s or more off, looks for a fitting recording
 // by the same artist and prefills the relinking in the release editor.
-// Nothing is submitted.
+// Only the recording page's "Open edits" button submits.
 (() => {
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
     const SCRIPT = 'https://github.com/karpuzikov/musicbrainz-toolbox';
@@ -21670,11 +21670,21 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const release = location.pathname.match(/^\/release\/([0-9a-f-]{36})(\/edit)?\/?$/);
 
+    // A submitted editor lands on the release page: tell the opener.
+    if (release && !release[2] && sessionStorage.getItem('mbtb-wrong-submitting') === release[1]) {
+        sessionStorage.removeItem('mbtb-wrong-submitting');
+        GM_setValue('wrong-rec-done:' + release[1], Date.now());
+    }
+
     if (release?.[2]) {
-        if (new URLSearchParams(location.search).get('fix_recordings') !== '1') return;
+        const params = new URLSearchParams(location.search);
+        if (params.get('fix_recordings') !== '1') return;
+        const submit = params.get('submit') === '1';
         const key = 'wrong-rec-fix:' + release[1];
         const fixes = JSON.parse(GM_getValue(key, '[]'));
         if (!fixes.length) return;
+        // One use only, so a reload can never submit the same fixes again.
+        if (submit) GM_setValue(key, '[]');
         const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
         const note = document.createElement('small');
         note.style.marginLeft = '10px';
@@ -21708,25 +21718,85 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                     skipped.push(`${fix.label}: changed since the scan`);
                     continue;
                 }
-                const response = await fetch(`/ws/js/entity/${fix.to}`, { credentials: 'same-origin' });
-                if (!response.ok) {
-                    skipped.push(`${fix.label}: could not load the recording`);
-                    continue;
+                const from = `${location.origin}/recording/${fix.from}`;
+                let entity = null;
+                if (fix.to) {
+                    const response = await fetch(`/ws/js/entity/${fix.to}`, { credentials: 'same-origin' });
+                    if (!response.ok) {
+                        skipped.push(`${fix.label}: could not load the recording`);
+                        continue;
+                    }
+                    entity = page.MB.entity(await response.json(), 'recording');
                 }
-                track.recording(page.MB.entity(await response.json(), 'recording'));
-                track.hasNewRecording(false);
-                done.push(`${fix.label}: ${location.origin}/recording/${fix.from} -> ${location.origin}/recording/${fix.to}`);
+                // Release ToolBox's own recording locks before replacing.
+                track.__mbToolBoxRecordingLock?.dispose?.();
+                track.__mbToolBoxExactIsrcGuard?.dispose?.();
+                if (entity) {
+                    track.recording(entity);
+                    track.hasNewRecording(false);
+                    done.push(`${fix.label}: ${from} -> ${location.origin}/recording/${fix.to}`);
+                } else {
+                    track.hasNewRecording(true);
+                    done.push(`${fix.label}: ${from} -> a new recording (no fitting one was found)`);
+                }
             }
             if (done.length) {
                 editor.rootField.editNote(mbtbNote(editor.rootField.editNote(),
                     `Relinked tracks whose title or length did not match their recording:\n${done.join('\n')}`, SCRIPT));
             }
-            note.textContent = `${done.length} track(s) relinked. Check the Recordings tab, then submit.` +
-                (skipped.length ? ` Skipped: ${skipped.join('; ')}.` : '');
+            const problems = skipped.length ? ` Skipped: ${skipped.join('; ')}.` : '';
+            if (!submit || skipped.length || !done.length) {
+                note.textContent = `${done.length} track(s) relinked. Check the Recordings tab, then submit.${problems}`;
+                return;
+            }
+            note.textContent = `${done.length} track(s) relinked. Submitting...`;
+            // The real button, so ToolBox's duplicate-edit check still runs.
+            const enter = await until(() => {
+                const element = document.getElementById('enter-edit');
+                return element && !element.disabled && element;
+            });
+            await sleep(1000);
+            sessionStorage.setItem('mbtb-wrong-submitting', release[1]);
+            enter.click();
         })().catch(error => {
             note.textContent = `Relinking failed: ${error.message}`;
         });
         return;
+    }
+
+    // Release page: mark wrong links at once. Red: by name. Orange: by length.
+    if (release) {
+        fetch(`/ws/2/release/${release[1]}?inc=recordings&fmt=json`, { credentials: 'same-origin' })
+            .then(response => response.ok ? response.json() : null)
+            .then(data => {
+                const tracks = new Map((data?.media || []).flatMap(medium => medium.tracks || [])
+                    .filter(track => track.recording).map(track => [track.id, track]));
+                const mark = () => {
+                    for (const anchor of document.querySelectorAll('table.tbl a[href*="/track/"]')) {
+                        const track = tracks.get(anchor.getAttribute('href').match(/[0-9a-f-]{36}/)?.[0]);
+                        const row = anchor.closest('tr');
+                        if (!track || row.dataset.mbtbLinkChecked) continue;
+                        row.dataset.mbtbLinkChecked = '1';
+                        const marked = [];
+                        if (norm(track.title) !== norm(track.recording.title)) {
+                            marked.push([row.cells[1], 'rgba(255, 90, 90, 0.35)']);
+                        }
+                        if (gap(track.length, track.recording.length) >= 8000) {
+                            marked.push([row.cells[row.cells.length - 1], 'rgba(255, 170, 0, 0.4)']);
+                        }
+                        for (const [cell, color] of marked) {
+                            cell.style.backgroundColor = color;
+                            cell.title = `Possibly wrong recording link: “${track.recording.title}” ` +
+                                `(${Math.round((track.recording.length || 0) / 1000)} s)`;
+                        }
+                    }
+                };
+                mark();
+                // Collapsed mediums load their rows later.
+                new MutationObserver(mark).observe(document.querySelector('#content') || document.body,
+                    { childList: true, subtree: true });
+            })
+            .catch(error => console.warn('[MusicBrainz ToolBox] wrong-link highlight failed', error));
     }
 
     const artistPage = /^\/artist\/[0-9a-f-]{36}\/recordings\/?$/.test(location.pathname);
@@ -21756,7 +21826,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             .replace(/[([](?:feat|ft)\b[^)\]]*[)\]]/g, '');
         return plain.replace(/[^\p{L}\p{N}]/gu, '') || plain.trim();
     };
-    const gap = (a, b) => a && b ? Math.abs(a - b) : 0;
+    // Whole seconds, as the pages show them.
+    const gap = (a, b) => a && b ? Math.abs(Math.round(a / 1000) - Math.round(b / 1000)) * 1000 : 0;
     const wrong = track => norm(track.title) !== norm(track.recording.title) ||
         gap(track.length, track.recording.length) >= 8000;
 
@@ -21783,30 +21854,18 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         }
     }
 
-    const catalogs = new Map();
-    async function catalog(artist) {
-        if (!catalogs.has(artist)) {
-            const titles = new Map();
-            for (let offset = 0, total = 1; offset < total;) {
-                const data = await json(`/ws/2/recording?artist=${artist}&limit=100&offset=${offset}&fmt=json`);
-                if (!data?.recordings.length) break;
-                total = data['recording-count'];
-                offset += data.recordings.length;
-                for (const recording of data.recordings) {
-                    const key = norm(recording.title);
-                    titles.set(key, [...(titles.get(key) || []), recording]);
-                }
-                status.textContent = `Loading artist recordings ${offset}/${total}...`;
-            }
-            catalogs.set(artist, titles);
-        }
-        return catalogs.get(artist);
-    }
-
+    // One search per artist and title.
+    const searches = new Map();
     async function suggest(track) {
         const artist = track['artist-credit']?.[0]?.artist.id;
         if (!artist || artist === VARIOUS) return null;
-        return ((await catalog(artist)).get(norm(track.title)) || [])
+        const key = `${artist} ${norm(track.title)}`;
+        if (!searches.has(key)) {
+            const query = `arid:${artist} AND recording:"${track.title.replace(/["\\]/g, '\\$&')}"`;
+            const data = await json(`/ws/2/recording?query=${encodeURIComponent(query)}&limit=100&fmt=json`);
+            searches.set(key, (data?.recordings || []).filter(item => norm(item.title) === norm(track.title)));
+        }
+        return searches.get(key)
             .filter(item => item.id !== track.recording.id && !item.video === !track.recording.video &&
                 gap(track.length, item.length) < 8000)
             .sort((a, b) => (!a.length - !b.length) || gap(track.length, a.length) - gap(track.length, b.length))[0];
@@ -21861,23 +21920,6 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         if (releases.size) box.append(fixButton(releases));
         cell.append(box);
         return releases;
-    }
-
-    async function scanRecording() {
-        const items = await wrongOn(single);
-        const all = new Map();
-        for (const item of items) {
-            if (stop) break;
-            const row = document.querySelector(`a[href$="/track/${item.track.id}"]`)?.closest('tr');
-            // Releases on other pages of the list are reported next to the heading.
-            const cell = row ? row.querySelector('td:nth-child(2)') : status.parentNode;
-            for (const [gid, fixes] of await report(cell, [item], Boolean(row))) {
-                all.set(gid, [...(all.get(gid) || []), ...fixes]);
-            }
-        }
-        if (!stop) openFixes(all);
-        status.textContent = stop ? 'Stopped.'
-            : `${items.length} wrong link(s), opened ${all.size} release editor(s) to review.`;
     }
 
     async function scanRelease() {
@@ -21956,23 +21998,140 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         status.textContent = `${stop ? 'Stopped' : 'Done'}: ${seen.size} recording(s) checked, ${found} with wrong links.`;
     }
 
-    const label = single ? '🔧 Fix wrong recordings' : '🔍 Scan wrong recordings';
-    const button = document.createElement(single ? 'a' : 'button');
     if (single) {
+        recordingQueue();
+        return;
+    }
+    function recordingQueue() {
+        const length = text => /^\d+(:\d\d)+$/.test(text.trim())
+            ? text.trim().split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000
+            : 0;
+        const recordingTitle = document.querySelector('h1 bdi')?.textContent;
+        // Everything needed is already in the highlighted rows.
+        const items = [...document.querySelectorAll('table.tbl tbody tr')].flatMap(row => {
+            if (!row.querySelector('td[title^="Possibly wrong"]')) return [];
+            const [position, name, time, credit] = row.cells;
+            const gid = (cell, type) => cell?.querySelector(`a[href*="/${type}/"]`)
+                ?.getAttribute('href').match(/[0-9a-f-]{36}/)?.[0];
+            const item = {
+                release: gid(row, 'release'),
+                medium: Number(position.textContent.trim().split('.')[0]),
+                cell: name,
+                number: position.textContent.trim(),
+                track: {
+                    id: gid(position, 'track'),
+                    title: name.textContent.trim(),
+                    length: length(time.textContent),
+                    recording: { id: single, title: recordingTitle },
+                    'artist-credit': [{ artist: { id: gid(credit, 'artist') } }],
+                },
+            };
+            return item.release && item.track.id ? [item] : [];
+        });
+        if (!items.length || !heading) return;
+
+        const style = document.createElement('style');
+        style.textContent = '@keyframes mbtb-flash { 50% { background: #ffd24d; } }' +
+            '.mbtb-flash { animation: mbtb-flash 1s infinite; }';
+        document.head.append(style);
+        const button = document.createElement('a');
         button.className = 'styled-button listenbrainz-button';
         button.href = '#';
-    } else {
-        button.type = 'button';
-        button.style.marginLeft = '10px';
+        button.textContent = '🔧 Fix wrong recordings';
+        const status = document.createElement('small');
+        status.setAttribute('role', 'status');
+        const listen = heading.querySelector('a.listenbrainz-button');
+        if (listen) listen.after(button, status);
+        else heading.prepend(button, status);
+
+        const queue = new Map(); // item -> new recording gid, or null for a new one
+        let state = 'idle';
+        const ready = () => {
+            const releases = new Set([...queue.keys()].map(item => item.release)).size;
+            button.textContent = queue.size ? '📝 Open edits' : 'Nothing queued';
+            button.classList.toggle('mbtb-flash', queue.size > 0);
+            button.title = queue.size ? `Submits ${queue.size} change(s) in ${releases} release edit(s)` : '';
+            status.textContent = `${queue.size} queued, in ${releases} release(s).`;
+        };
+
+        async function search() {
+            for (const [index, item] of items.entries()) {
+                status.textContent = `Searching ${index + 1}/${items.length}...`;
+                const match = await suggest(item.track);
+                const box = document.createElement('small');
+                box.className = 'mbtb-wrong-recording';
+                if (match) {
+                    queue.set(item, match.id);
+                    box.append(' → ', link(`/recording/${match.id}`, `${match.title} ${clock(match.length)}`));
+                } else {
+                    const create = document.createElement('button');
+                    create.type = 'button';
+                    create.textContent = 'New recording';
+                    create.addEventListener('click', () => {
+                        if (state !== 'ready') return;
+                        if (queue.delete(item)) create.textContent = 'New recording';
+                        else {
+                            queue.set(item, null);
+                            create.textContent = '✔ New recording queued';
+                        }
+                        ready();
+                    });
+                    box.append(' ⚠ manual review ', create);
+                }
+                item.cell.append(box);
+            }
+        }
+
+        function submit() {
+            const releases = new Map();
+            for (const [item, to] of queue) {
+                releases.set(item.release, [...(releases.get(item.release) || []), {
+                    medium: item.medium, track: item.track.id, from: single, to,
+                    label: `${item.number} “${item.track.title}”`,
+                }]);
+            }
+            const done = new Set();
+            const show = () => { status.textContent = `Submitted ${done.size}/${releases.size} release edit(s).`; };
+            for (const [gid, fixes] of releases) {
+                GM_addValueChangeListener('wrong-rec-done:' + gid, () => {
+                    done.add(gid);
+                    show();
+                });
+                GM_setValue('wrong-rec-fix:' + gid, JSON.stringify(fixes));
+                GM_openInTab(`${location.origin}/release/${gid}/edit?fix_recordings=1&submit=1`,
+                    { active: false, insert: true });
+            }
+            show();
+        }
+
+        button.addEventListener('click', event => {
+            event.preventDefault();
+            if (state === 'idle') {
+                state = 'searching';
+                button.textContent = 'Searching...';
+                search().then(() => {
+                    state = 'ready';
+                    ready();
+                }).catch(error => {
+                    status.textContent = `Search failed: ${error.message}`;
+                });
+            } else if (state === 'ready' && queue.size) {
+                state = 'submitted';
+                button.classList.remove('mbtb-flash');
+                button.textContent = 'Submitting...';
+                submit();
+            }
+        });
     }
+    const label = '🔍 Scan wrong recordings';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.style.marginLeft = '10px';
     button.textContent = label;
     const status = document.createElement('small');
     status.setAttribute('role', 'status');
     status.style.marginLeft = '6px';
-    const listen = single && heading.querySelector('a.listenbrainz-button');
-    if (listen) listen.after(button, status);
-    else if (single) heading.prepend(button, status);
-    else heading.append(button, status);
+    heading.append(button, status);
     let running = false;
     let stop = false;
     button.addEventListener('click', event => {
@@ -21986,7 +22145,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         document.querySelectorAll('.mbtb-wrong-recording').forEach(element => element.remove());
         button.textContent = '⏹ Stop';
         status.textContent = 'Scanning...';
-        (artistPage ? scanArtist() : single ? scanRecording() : scanRelease())
+        (artistPage ? scanArtist() : scanRelease())
             .catch(error => { status.textContent = `Scan failed: ${error.message}`; })
             .finally(() => {
                 running = false;

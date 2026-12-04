@@ -189,3 +189,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.92: recording pages have a sidebar "Fix wrong recordings" button instead of the scan button.
 
 - 1.0.93: title (red) and length (orange) mismatches coloured differently; label disambiguations hidden on recording pages.
+
+- 1.0.94: recording page queues fixes from highlighted rows (one search per title), manual-review rows can queue a new recording, "Open edits" submits; release pages highlight wrong links.
