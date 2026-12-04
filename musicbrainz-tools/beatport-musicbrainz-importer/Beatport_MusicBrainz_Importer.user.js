@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.3.0
+// @version      1.3.1
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -2896,23 +2896,31 @@ function __bpMbGmXmlhttpRequest(details) {
 
     let lastUrl = '';
     let lastUiRepairAt = 0;
+    // Large releases load for longer than the repair interval. Restarting a
+    // running load supersedes it, so the panel would never appear.
+    let loading = 0;
+    const run = () => {
+        loading++;
+        void processBeatportRelease().finally(() => loading--);
+    };
     const refresh = () => {
         if (location.href !== lastUrl) {
             lastUrl = location.href;
             lastUiRepairAt = Date.now();
-            void processBeatportRelease();
+            run();
             return;
         }
         // Beatport's SPA can remount the release details without changing URL.
         // Only repair a missing panel, and throttle retries during transitions.
         if (
+            !loading &&
             releasePathParts() &&
             !document.getElementById(UI_ID) &&
             findBeatportReleaseHeading() &&
             Date.now() - lastUiRepairAt >= 8000
         ) {
             lastUiRepairAt = Date.now();
-            void processBeatportRelease();
+            run();
         }
     };
 

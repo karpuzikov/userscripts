@@ -3,7 +3,7 @@
 ## Product / version / status
 - Product: `Beatport - MusicBrainz Importer` Tampermonkey userscript.
 - Repository: `karpuzikov/userscripts`, default branch `main`.
-- Current development target: `1.3.0 - Under construction ⚠️` (requires live Beatport UI verification).
+- Current development target: `1.3.1 - Under construction ⚠️` (requires live Beatport UI verification).
 - Canonical source and Tampermonkey update endpoint: `musicbrainz-tools/beatport-musicbrainz-importer/Beatport_MusicBrainz_Importer.user.js`.
 - Global rules: repository-root `SOFTWARE_RULES.md`. No separate project `RULES.md` exists.
 
@@ -53,3 +53,5 @@
 - Panel lists missing Beatport links (artist, label, recording) as seeded edit pages, a release-link form and MagicISRC. Nothing is submitted automatically. Beatport is the only source.
 - Live Tampermonkey and signed-in tests: NOT RUN.
 
+## 1.3.1 - Panel missing on large releases
+- Release 1670880 (33 tracks, about 13 s to load) never showed the panel: the 8 s UI repair restarted and superseded the running load. Repair now waits for the load to finish.
