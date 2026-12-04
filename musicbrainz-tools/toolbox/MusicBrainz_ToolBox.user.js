@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.98
+// @version      1.0.99
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21769,7 +21769,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         return;
     }
 
-    // Release page: mark wrong links at once. Red: by name. Orange: by length.
+    // Release page: mark wrong links at once. Red: by name. Yellow: by words
+    // in parentheses. Orange: by length.
     if (release) {
         fetch(`/ws/2/release/${release[1]}?inc=recordings&fmt=json`, { credentials: 'same-origin' })
             .then(response => response.ok ? response.json() : null)
@@ -21784,7 +21785,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                         row.dataset.mbtbLinkChecked = '1';
                         const marked = [];
                         if (!sameTitle(track.title, track.recording.title)) {
-                            marked.push([row.cells[1], 'rgba(255, 90, 90, 0.35)']);
+                            marked.push([row.cells[1], titleColor(track.title, track.recording.title)]);
                         }
                         if (gap(track.length, track.recording.length) >= 8000) {
                             marked.push([row.cells[row.cells.length - 1], 'rgba(255, 170, 0, 0.4)']);
@@ -21838,11 +21839,22 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const a = norm(first);
         const b = norm(second);
         if (a === b) return true;
+        // Two letters swapping places ("Ana di far" / "Ana fi dar").
+        if (a.length === b.length && a.length >= 6) {
+            const at = [...a].flatMap((letter, index) => letter === b[index] ? [] : [index]);
+            if (at.length === 2 && a[at[0]] === b[at[1]] && a[at[1]] === b[at[0]] &&
+                    !/\d/.test(a[at[0]] + a[at[1]])) return true;
+        }
         if (Math.min(a.length, b.length) < 6 || Math.abs(a.length - b.length) > 1 ||
                 a.replace(/\D/g, '') !== b.replace(/\D/g, '')) return false;
         let start = 0;
         while (a[start] === b[start]) start++;
         return a.slice(start + (a.length >= b.length)) === b.slice(start + (b.length >= a.length));
+    };
+    // Yellow when only the words in parentheses differ, red otherwise.
+    const titleColor = (first, second) => {
+        const bare = title => norm(String(title).replace(/[([][^)\]]*[)\]]/g, ''));
+        return bare(first) === bare(second) ? 'rgba(255, 235, 0, 0.45)' : 'rgba(255, 90, 90, 0.35)';
     };
     // Whole seconds, as the pages show them.
     const gap = (a, b) => a && b ? Math.abs(Math.round(a / 1000) - Math.round(b / 1000)) * 1000 : 0;
@@ -21860,11 +21872,11 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             if (!title || !row.cells[0]?.querySelector('a[href*="/track/"]')) continue;
             const [, name, time] = row.cells;
             const marked = [];
-            if (!sameTitle(name.textContent, title)) marked.push([name, 'Track title differs from the recording', 'rgba(255, 90, 90, 0.35)']);
+            if (!sameTitle(name.textContent, title)) marked.push([name, 'Track title differs from the recording', titleColor(name.textContent, title)]);
             if (gap(ms(time.textContent), length) >= 8000) {
                 marked.push([time, 'Length differs from the recording by 8 s or more', 'rgba(255, 170, 0, 0.4)']);
             }
-            // Red: wrong by name. Orange: wrong by length.
+            // Red: wrong by name. Yellow: words in parentheses. Orange: by length.
             for (const [cell, reason, color] of marked) {
                 cell.style.backgroundColor = color;
                 cell.title = `Possibly wrong recording link: ${reason}`;

@@ -199,3 +199,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.97: clearer search progress text.
 
 - 1.0.98: one-letter spelling variants and "(original)" are no longer flagged as wrong links.
+
+- 1.0.99: swapped letters ignored; parenthesis-only title differences are yellow.
