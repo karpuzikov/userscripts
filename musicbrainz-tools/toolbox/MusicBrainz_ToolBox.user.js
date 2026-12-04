@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.86
+// @version      1.0.87
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21708,22 +21708,29 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const current = JSON.parse(await read(`/ws/js/entity/${data.entity.gid || data.entity.id}`) || 'null');
         if (current?.entityType !== 'recording') return false;
         const wanted = data.new;
-        // The edit added or removed artists and the recording already has
-        // exactly those (maybe ordered or joined differently), so it is not offered.
-        const ids = names => (names || []).map(name => name.artist?.id).sort().join();
-        const artistsDone = names => ids(names) !== ids(data.old.artist_credit?.names) &&
-            ids(names) === ids(current.artistCredit?.names);
-        return ('name' in wanted && wanted.name !== current.name) ||
-            ('comment' in wanted && (wanted.comment || '') !== (current.comment || '')) ||
-            ('length' in wanted && seconds(wanted.length) !== seconds(current.length)) ||
-            ('video' in wanted && Boolean(wanted.video) !== Boolean(current.video)) ||
-            ('artist_credit' in wanted && !artistsDone(wanted.artist_credit.names) &&
-                credit(wanted.artist_credit.names) !== credit(current.artistCredit?.names));
+        // A field is offered only if it still holds the value from before the
+        // edit. If anything else changed it since, the edit was applied or
+        // replaced by another one. Credits are compared by their text here, so
+        // an artist merge alone does not count as a change.
+        const text = names => JSON.stringify((names || []).map(name =>
+            [name.name, name.join_phrase ?? name.joinPhrase ?? '']));
+        const fields = {
+            name: [value => value, current.name],
+            comment: [value => value || '', current.comment],
+            length: [seconds, current.length],
+            video: [Boolean, current.video],
+        };
+        const old = data.old;
+        return Object.entries(fields).some(([key, [read, now]]) =>
+            key in wanted && read(wanted[key]) !== read(now) && read(old[key]) === read(now)) ||
+            ('artist_credit' in wanted &&
+                credit(wanted.artist_credit.names) !== credit(current.artistCredit?.names) &&
+                text(old.artist_credit?.names) === text(current.artistCredit?.names));
     }
 
     (async () => {
         // Edits found to change nothing are remembered, so reruns are quick.
-        const done = new Set(JSON.parse(GM_getValue('repeat-finder-done:2', '[]')));
+        const done = new Set(JSON.parse(GM_getValue('repeat-finder-done:3', '[]')));
         let checked = 0;
         let found = 0;
         let failed = 0;
@@ -21744,7 +21751,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                         anchor.before(document.importNode(row, true));
                     } else {
                         done.add(id);
-                        GM_setValue('repeat-finder-done:2', JSON.stringify([...done]));
+                        GM_setValue('repeat-finder-done:3', JSON.stringify([...done]));
                     }
                 } catch (error) {
                     failed++;

@@ -171,3 +171,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 
 - Repeat edit and the finder compare "video" changes.
 - The finder never lists edits with a "no" vote, and no longer searches the "Failed vote" status.
+
+## 1.0.87
+
+- Finder rule (user requirement): an edit applied or replaced by ANY other edit is never listed. A field counts only while it still holds the pre-edit value (credits compared by text, so merges alone do not count).
