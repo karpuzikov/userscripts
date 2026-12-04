@@ -145,3 +145,8 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 1.0.80
 
 - Dedicated page: `README.md` in this folder. Edit notes and `@homepageURL` point to it; keep its feature list current.
+
+## 1.0.81
+
+- Moved to its own repo, `karpuzikov/musicbrainz-toolbox`. Develop here. On each release also copy the `.user.js` and `.meta.js` to `karpuzikov/userscripts/musicbrainz-tools/toolbox/` while old installs still update from there.
+- The recording matcher ISRC cache stays in `karpuzikov/userscripts`.
