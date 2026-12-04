@@ -150,3 +150,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 
 - Moved to its own repo, `karpuzikov/musicbrainz-toolbox`. Develop here. On each release also copy the `.user.js` and `.meta.js` to `karpuzikov/userscripts/musicbrainz-tools/toolbox/` while old installs still update from there.
 - The recording matcher ISRC cache stays in `karpuzikov/userscripts`.
+
+## 1.0.82
+
+- "Repeatable edits" finder: marked edit search (`&repeatable=1`) filtered client-side from `/edit/<id>/data`; about 1 request/s, misses cached in `repeat-finder-done`. Recording artist changes whose artists are already present (any order or join phrase) are not offered.
