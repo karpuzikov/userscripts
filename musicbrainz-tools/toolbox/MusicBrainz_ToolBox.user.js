@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.101
+// @version      1.0.102
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21784,7 +21784,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                         if (!track || row.dataset.mbtbLinkChecked) continue;
                         row.dataset.mbtbLinkChecked = '1';
                         const marked = [];
-                        if (!sameTitle(track.title, track.recording.title)) {
+                        if (!titleFits(track.recording.id, track.title, track.recording.title)) {
                             marked.push([row.cells[1], titleColor(track.title, track.recording.title)]);
                         }
                         if (gap(track.length, track.recording.length) >= 8000) {
@@ -21853,6 +21853,10 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         while (a[start] === b[start]) start++;
         return a.slice(start + (a.length >= b.length)) === b.slice(start + (b.length >= a.length));
     };
+    // Recordings whose differing track titles were checked and are fine.
+    // Lengths are still compared.
+    const TITLE_OK = new Set(['6073dca1-21d4-4f6b-90fa-9f137fb8dfaa']); // Corazón (remix)
+    const titleFits = (recording, first, second) => TITLE_OK.has(recording) || sameTitle(first, second);
     // Yellow when only the words in parentheses differ, red otherwise.
     const titleColor = (first, second) => {
         const bare = title => norm(String(title).replace(/[([][^)\]]*[)\]]/g, ''));
@@ -21860,7 +21864,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     };
     // Whole seconds, as the pages show them.
     const gap = (a, b) => a && b ? Math.abs(Math.round(a / 1000) - Math.round(b / 1000)) * 1000 : 0;
-    const wrong = track => !sameTitle(track.title, track.recording.title) ||
+    const wrong = track => !titleFits(track.recording.id, track.title, track.recording.title) ||
         gap(track.length, track.recording.length) >= 8000;
 
     // Recording page: mark mismatching tracks at once, from the page itself.
@@ -21874,7 +21878,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             if (!title || !row.cells[0]?.querySelector('a[href*="/track/"]')) continue;
             const [, name, time] = row.cells;
             const marked = [];
-            if (!sameTitle(name.textContent, title)) marked.push([name, 'Track title differs from the recording', titleColor(name.textContent, title)]);
+            if (!titleFits(single, name.textContent, title)) marked.push([name, 'Track title differs from the recording', titleColor(name.textContent, title)]);
             if (gap(ms(time.textContent), length) >= 8000) {
                 marked.push([time, 'Length differs from the recording by 8 s or more', 'rgba(255, 170, 0, 0.4)']);
             }

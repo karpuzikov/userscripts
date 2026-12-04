@@ -205,3 +205,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.100: rmx/remix, radio edit and "(Pilule bleue)" ignored; "Set recording" lets you pick the fix recording by link or MBID.
 
 - 1.0.101: "(Pilule Violette)" ignored too.
+
+- 1.0.102: titles on the Corazón (remix) recording are not flagged (TITLE_OK list).
