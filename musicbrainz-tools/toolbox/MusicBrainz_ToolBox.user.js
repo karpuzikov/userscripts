@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.96
+// @version      1.0.97
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22069,7 +22069,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
 
         async function search() {
             for (const [index, item] of items.entries()) {
-                status.textContent = `Searching ${index + 1}/${items.length}...`;
+                status.textContent = `Looking for the correct recording for “${item.track.title}” ` +
+                    `(track ${index + 1} of ${items.length})...`;
                 const match = await suggest(item.track);
                 const box = document.createElement('small');
                 box.className = 'mbtb-wrong-recording';
@@ -22120,7 +22121,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             event.preventDefault();
             if (state === 'idle') {
                 state = 'searching';
-                button.textContent = 'Searching...';
+                button.textContent = 'Looking for recordings...';
                 search().then(() => {
                     state = 'ready';
                     ready();
