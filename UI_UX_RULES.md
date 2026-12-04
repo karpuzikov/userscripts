@@ -25,6 +25,12 @@ The following ordered checks are mandatory for every affected UI workflow, inclu
 
 **Automation engineering requirements:** Add reusable fixture-driven visual regression checks (prefer Playwright for embedded web interfaces), scriptable screenshot capture and geometry assertions to UI projects. Trigger them on UI changes before publishing, without introducing new end-user controls or unnecessarily inflating the application's runtime footprint. Never replace the native final acceptance with static source-string tests. Keep screenshots/test dependencies isolated from source music and app settings. If the test runner or target runtime is unavailable, report **NOT RUN** and preserve the release blocker; never fabricate a PASS.
 
+## Native look on websites - mandatory
+
+Every userscript, userstyle, browser extension or other website add-on must look as native to the host site as possible. Reuse the site's own classes, components, fonts, colors, spacing and icon style, including its active theme (light, dark or user-restyled). A new control should be indistinguishable from the site's built-in ones.
+
+For injected website UI this overrides `DESIGN.md` and any custom palette. Compare against neighboring native controls on the live page before release.
+
 ## Radical simplicity - mandatory acceptance criterion
 
 **The preferred UI is the smallest intuitive interface that completes every required task with the fewest possible user actions.** Optimize what the user must do, not how many features or explanations can be displayed.
