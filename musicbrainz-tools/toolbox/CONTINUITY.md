@@ -211,3 +211,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.103: "One recording for all" sidebar button applies one hand-picked recording to every highlighted track.
 
 - 1.0.104: one hand-pick button per song (title and length range) instead of one for all.
+
+- 1.0.105: artist scan lists songs with wrong links in the sidebar as it finds them.

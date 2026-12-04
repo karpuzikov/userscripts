@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.104
+// @version      1.0.105
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22014,6 +22014,10 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const seen = new Set();
         let found = 0;
         let doc = document;
+        // Filled while scanning, so results are usable before it finishes.
+        const list = document.createElement('ul');
+        list.className = 'mbtb-wrong-recording';
+        status.after(list);
         for (let page = first; !stop; page++) {
             if (page !== first) {
                 url.searchParams.set('page', page);
@@ -22032,6 +22036,12 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 const items = await wrongOn(gid);
                 if (!items.length) continue;
                 found++;
+                const titles = new Map();
+                for (const { track } of items) titles.set(track.title, (titles.get(track.title) || 0) + 1);
+                const entry = document.createElement('li');
+                entry.append(link(`/recording/${gid}`, items[0].track.recording.title), ': ',
+                    [...titles].map(([title, count]) => `${title}${count > 1 ? ` ×${count}` : ''}`).join(', '));
+                list.append(entry);
                 const target = page === first ? row : body.appendChild(document.importNode(row, true));
                 await report(target.querySelector('a[href^="/recording/"]').closest('td'), items);
             }
