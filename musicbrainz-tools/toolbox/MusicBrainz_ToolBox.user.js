@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.85
+// @version      1.0.86
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21321,6 +21321,18 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 if (!same) changes++;
                 continue;
             }
+            if (label === 'Video:') {
+                // The value is translated; the edit data holds the boolean.
+                const raw = await fetch(`/edit/${editId}/data`, { credentials: 'same-origin' });
+                const data = raw.ok && JSON.parse(new DOMParser().parseFromString(await raw.text(), 'text/html')
+                    .querySelector('#edit-raw-data')?.textContent || 'null');
+                if (typeof data?.new?.video === 'boolean') {
+                    set('video', data.new.video ? '1' : '0');
+                    repeatable++;
+                    if (data.new.video !== Boolean(current.video)) changes++;
+                    continue;
+                }
+            }
             if (label !== 'Artist:') {
                 skipped.push(label);
                 continue;
@@ -21620,7 +21632,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         ['conditions.1.field', 'type'], ['conditions.1.operator', '='],
         ['conditions.1.args', '52'], ['conditions.1.args', '72,204,245'],
         ['conditions.2.field', 'status'], ['conditions.2.operator', '='],
-        ...['3', '4', '5', '6', '7', '9'].map(status => ['conditions.2.args', status]),
+        ...['4', '5', '6', '7', '9'].map(status => ['conditions.2.args', status]),
         ['repeatable', '1'],
     ]);
 
@@ -21704,13 +21716,14 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         return ('name' in wanted && wanted.name !== current.name) ||
             ('comment' in wanted && (wanted.comment || '') !== (current.comment || '')) ||
             ('length' in wanted && seconds(wanted.length) !== seconds(current.length)) ||
+            ('video' in wanted && Boolean(wanted.video) !== Boolean(current.video)) ||
             ('artist_credit' in wanted && !artistsDone(wanted.artist_credit.names) &&
                 credit(wanted.artist_credit.names) !== credit(current.artistCredit?.names));
     }
 
     (async () => {
         // Edits found to change nothing are remembered, so reruns are quick.
-        const done = new Set(JSON.parse(GM_getValue('repeat-finder-done', '[]')));
+        const done = new Set(JSON.parse(GM_getValue('repeat-finder-done:2', '[]')));
         let checked = 0;
         let found = 0;
         let failed = 0;
@@ -21722,6 +21735,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 if (!id) continue;
                 checked++;
                 status.textContent = `Checking edit ${checked}... ${found} repeatable so far.`;
+                // Never offer an edit that anyone voted against.
+                if (/[1-9]\d*\s*no/.test(row.querySelector('.vote-count')?.textContent || '')) continue;
                 if (done.has(id) || GM_getValue('repeat-edit-applied:' + id, false)) continue;
                 try {
                     if (await isEligible(id)) {
@@ -21729,7 +21744,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                         anchor.before(document.importNode(row, true));
                     } else {
                         done.add(id);
-                        GM_setValue('repeat-finder-done', JSON.stringify([...done]));
+                        GM_setValue('repeat-finder-done:2', JSON.stringify([...done]));
                     }
                 } catch (error) {
                     failed++;
