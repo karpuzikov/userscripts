@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.94
+// @version      1.0.95
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21887,9 +21887,17 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         }
     }
 
-    function fixButton(releases) {
+    // MusicBrainz's "Play on ListenBrainz" look, kept inline inside rows.
+    function rowButton() {
         const button = document.createElement('button');
         button.type = 'button';
+        button.className = 'styled-button';
+        button.style.display = 'inline-block';
+        return button;
+    }
+
+    function fixButton(releases) {
+        const button = rowButton();
         button.textContent = releases.size === 1 ? '🔧 Fix' : `🔧 Fix in ${releases.size} releases`;
         button.style.marginLeft = '6px';
         button.addEventListener('click', () => openFixes(releases));
@@ -22064,8 +22072,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                     queue.set(item, match.id);
                     box.append(' → ', link(`/recording/${match.id}`, `${match.title} ${clock(match.length)}`));
                 } else {
-                    const create = document.createElement('button');
-                    create.type = 'button';
+                    const create = rowButton();
                     create.textContent = 'New recording';
                     create.addEventListener('click', () => {
                         if (state !== 'ready') return;
@@ -22124,14 +22131,17 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         });
     }
     const label = '🔍 Scan wrong recordings';
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.style.marginLeft = '10px';
+    // Sidebar, below "Play on ListenBrainz", like on recording pages.
+    const sidebar = document.querySelector('#sidebar');
+    const button = document.createElement('a');
+    button.className = 'styled-button listenbrainz-button';
+    button.href = '#';
     button.textContent = label;
     const status = document.createElement('small');
     status.setAttribute('role', 'status');
-    status.style.marginLeft = '6px';
-    heading.append(button, status);
+    const listen = sidebar?.querySelector('a.listenbrainz-button');
+    if (listen) listen.after(button, status);
+    else (sidebar || heading).prepend(button, status);
     let running = false;
     let stop = false;
     button.addEventListener('click', event => {
