@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.83
+// @version      1.0.84
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21509,7 +21509,13 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const editor = await until(() => page.MB?.releaseEditor?.rootField?.release?.() && page.MB.releaseEditor);
         const medium = await until(() => editor.rootField.release().mediums()
             .find(item => item.id === pending.mediumId));
-        if (!medium.loaded()) medium.loadTracks();
+        // Loading a medium twice detaches the editor's rows from its tracks
+        // (Guess case and "copy all" then change nothing on screen). Give the
+        // editor time to load it itself before asking.
+        for (let attempt = 0; attempt < 20 && !medium.loaded() && !medium.loading(); attempt++) {
+            await sleep(250);
+        }
+        if (!medium.loaded() && !medium.loading()) medium.loadTracks();
         await until(() => medium.loaded() && medium.tracks().length);
 
         const tracks = new Map(medium.tracks().map(track => [track.id, track]));
