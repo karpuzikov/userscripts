@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.103
+// @version      1.0.104
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22163,18 +22163,33 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             ready();
         }
 
-        const forAll = document.createElement('a');
-        forAll.className = 'styled-button listenbrainz-button';
-        forAll.href = '#';
-        forAll.textContent = `🔗 One recording for all ${items.length}`;
-        forAll.addEventListener('click', event => {
-            event.preventDefault();
-            if (state === 'idle' || state === 'ready') {
-                choose(items, `all ${items.length} highlighted track(s)`)
-                    .catch(error => { status.textContent = `Could not load it: ${error.message}`; });
-            }
-        });
-        button.after(forAll);
+        // One button per song: same title, lengths less than 8 s apart.
+        const groups = [];
+        for (const item of [...items].sort((x, y) => x.track.length - y.track.length)) {
+            const group = groups.find(members => norm(members[0].track.title) === norm(item.track.title) &&
+                gap(members[0].track.length, item.track.length) < 8000);
+            if (group) group.push(item);
+            else groups.push([item]);
+        }
+        let last = button;
+        for (const group of groups.sort((x, y) => y.length - x.length)) {
+            const [shortest, longest] = [clock(group[0].track.length), clock(group[group.length - 1].track.length)];
+            const name = `${group[0].track.title} ${shortest === longest ? shortest : `${shortest}–${longest}`}`;
+            const choice = document.createElement('a');
+            choice.className = 'styled-button listenbrainz-button';
+            choice.href = '#';
+            choice.textContent = `🔗 ${name} (${group.length})`;
+            choice.title = `Set one recording for these ${group.length} track(s)`;
+            choice.addEventListener('click', event => {
+                event.preventDefault();
+                if (state === 'idle' || state === 'ready') {
+                    choose(group, `${name}, ${group.length} track(s)`)
+                        .catch(error => { status.textContent = `Could not load it: ${error.message}`; });
+                }
+            });
+            last.after(choice);
+            last = choice;
+        }
 
         function submit() {
             const releases = new Map();
