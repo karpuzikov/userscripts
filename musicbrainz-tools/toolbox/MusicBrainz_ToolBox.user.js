@@ -21451,10 +21451,11 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
 
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-    const note = document.createElement('p');
+    const note = document.createElement('small');
+    note.style.marginLeft = '10px';
     note.setAttribute('role', 'status');
     note.textContent = `Repeating edit #${editId}...`;
-    (document.querySelector('#content h1')?.parentElement || document.querySelector('#content')).append(note);
+    (document.querySelector('h1') || document.body).append(note);
 
     async function until(read) {
         for (let attempt = 0; attempt < 120; attempt++) {
