@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.102
+// @version      1.0.103
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22103,11 +22103,11 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 status.textContent = `Looking for the correct recording for “${item.track.title}” ` +
                     `(track ${index + 1} of ${items.length})...`;
                 const match = await suggest(item.track);
-                const box = document.createElement('small');
-                box.className = 'mbtb-wrong-recording';
+                const { box, pick } = boxFor(item);
                 if (match) {
                     queue.set(item, match.id);
-                    box.append(' → ', link(`/recording/${match.id}`, `${match.title} ${clock(match.length)}`));
+                    box.replaceChildren(' → ', link(`/recording/${match.id}`, `${match.title} ${clock(match.length)}`),
+                        ' ', pick);
                 } else {
                     const create = rowButton();
                     create.textContent = 'New recording';
@@ -22120,20 +22120,29 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                         }
                         ready();
                     });
-                    box.append(' ⚠ manual review ', create);
+                    box.replaceChildren(' ⚠ manual review ', create, ' ', pick);
                 }
-                // Any row can be pointed at a recording picked by hand.
-                const pick = rowButton();
-                pick.textContent = 'Set recording';
-                pick.addEventListener('click', () => choose(item, box, pick));
-                box.append(' ', pick);
-                item.cell.append(box);
             }
         }
 
-        async function choose(item, box, pick) {
-            if (state !== 'ready') return;
-            const input = prompt(`Recording link or MBID for ${item.number} “${item.track.title}”:`);
+        // The row's result area, with the button to pick its recording by hand.
+        function boxFor(item) {
+            if (!item.box) {
+                item.box = document.createElement('small');
+                item.box.className = 'mbtb-wrong-recording';
+                item.pick = rowButton();
+                item.pick.textContent = 'Set recording';
+                item.pick.addEventListener('click', () => {
+                    if (state === 'ready') choose([item], `${item.number} “${item.track.title}”`);
+                });
+                item.cell.append(item.box);
+            }
+            return item;
+        }
+
+        // Points every given row at one recording, entered as a link or MBID.
+        async function choose(targets, what) {
+            const input = prompt(`Recording link or MBID for ${what}:`);
             if (!input) return;
             const gid = input.match(/(?:^\s*|\/recording\/)([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/i)?.[1]
                 .toLowerCase();
@@ -22142,13 +22151,30 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 status.textContent = 'That is not a link or MBID of another recording.';
                 return;
             }
-            if (state !== 'ready') return;
-            queue.set(item, entity.gid);
-            item.byHand = true;
-            box.replaceChildren(' → ', link(`/recording/${entity.gid}`,
-                `${entity.name} ${clock(entity.length)}`), ' (set by hand) ', pick);
+            if (state !== 'ready' && state !== 'idle') return;
+            state = 'ready';
+            for (const target of targets) {
+                const { box, pick } = boxFor(target);
+                queue.set(target, entity.gid);
+                target.byHand = true;
+                box.replaceChildren(' → ', link(`/recording/${entity.gid}`,
+                    `${entity.name} ${clock(entity.length)}`), ' (set by hand) ', pick);
+            }
             ready();
         }
+
+        const forAll = document.createElement('a');
+        forAll.className = 'styled-button listenbrainz-button';
+        forAll.href = '#';
+        forAll.textContent = `🔗 One recording for all ${items.length}`;
+        forAll.addEventListener('click', event => {
+            event.preventDefault();
+            if (state === 'idle' || state === 'ready') {
+                choose(items, `all ${items.length} highlighted track(s)`)
+                    .catch(error => { status.textContent = `Could not load it: ${error.message}`; });
+            }
+        });
+        button.after(forAll);
 
         function submit() {
             const releases = new Map();
