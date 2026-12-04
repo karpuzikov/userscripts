@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.81
+// @version      1.0.82
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21638,4 +21638,139 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     });
 })();
 
+
+// Repeat Edit finder: lists your failed or cancelled edits that repeating
+// would still change. Opened from the "Repeatable edits" menu item.
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+
+    const query = new URLSearchParams([
+        ['order', 'desc'], ['negation', '0'], ['combinator', 'and'],
+        ['conditions.0.field', 'editor'], ['conditions.0.operator', 'me'],
+        ['conditions.1.field', 'type'], ['conditions.1.operator', '='],
+        ['conditions.1.args', '52'], ['conditions.1.args', '72,204,245'],
+        ['conditions.2.field', 'status'], ['conditions.2.operator', '='],
+        ...['3', '4', '5', '6', '7', '9'].map(status => ['conditions.2.args', status]),
+        ['repeatable', '1'],
+    ]);
+
+    const mine = [...document.querySelectorAll('a[href^="/user/"]')]
+        .find(link => /^\/user\/[^/]+\/edits$/.test(link.getAttribute('href')))?.closest('li');
+    if (mine) {
+        const item = document.createElement('li');
+        item.className = mine.className;
+        const link = document.createElement('a');
+        link.className = mine.querySelector('a').className;
+        link.href = '/search/edits?' + query;
+        link.textContent = 'Repeatable edits';
+        item.append(link);
+        mine.after(item);
+    }
+
+    if (location.pathname !== '/search/edits' ||
+            new URLSearchParams(location.search).get('repeatable') !== '1') return;
+    const first = document.querySelector('.edit-list');
+    const heading = document.querySelector('#page h1, h1');
+    if (!first || !heading) return;
+
+    const status = document.createElement('small');
+    status.setAttribute('role', 'status');
+    status.style.marginLeft = '10px';
+    heading.append(status);
+
+    const form = first.parentNode;
+    const anchor = document.createComment('repeatable edits');
+    first.before(anchor);
+    // Server results are replaced by the eligible ones; voting does not apply.
+    form.querySelectorAll(':scope > .edit-list').forEach(row => row.remove());
+    document.querySelectorAll('.pagination, #page .row.no-label, #page .submit-button')
+        .forEach(element => { element.style.display = 'none'; });
+
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    async function read(url) {
+        for (let attempt = 0; attempt < 4; attempt++) {
+            await sleep(1000 + attempt * 4000);
+            const response = await fetch(url, { credentials: 'same-origin' });
+            if (response.ok) return response.text();
+            if (response.status === 404) return null;
+        }
+        throw new Error('MusicBrainz is not responding');
+    }
+    const parse = text => new DOMParser().parseFromString(text, 'text/html');
+    const credit = (names = []) => JSON.stringify(names.map(name =>
+        [name.artist?.id, name.name, name.join_phrase ?? name.joinPhrase ?? '']));
+    const seconds = ms => ms ? Math.round(ms / 1000) : 0;
+
+    async function isEligible(id) {
+        const page = await read(`/edit/${id}/data`);
+        const data = JSON.parse((page && parse(page).querySelector('#edit-raw-data')?.textContent) || 'null');
+        if (!data?.new || !data.old) return false;
+
+        if (data.old.tracklist && data.new.tracklist) {
+            const medium = JSON.parse(await read(`/ws/js/medium/${data.entity_id}?inc=recordings`) || 'null');
+            const tracks = new Map((medium?.tracks || []).map(track => [track.id, track]));
+            return data.new.tracklist.some(wanted => {
+                const before = data.old.tracklist.find(track => track.id === wanted.id);
+                const current = tracks.get(wanted.id);
+                if (!before || !current) return false;
+                const restorable = (was, will, now) => was !== will && now === was;
+                return restorable(before.name, wanted.name, current.name) ||
+                    restorable(String(before.number), String(wanted.number), String(current.number)) ||
+                    restorable(before.length, wanted.length, current.length) ||
+                    restorable(credit(before.artist_credit?.names), credit(wanted.artist_credit?.names),
+                        credit(current.artistCredit?.names));
+            });
+        }
+
+        if (!data.entity) return false;
+        const current = JSON.parse(await read(`/ws/js/entity/${data.entity.gid || data.entity.id}`) || 'null');
+        if (current?.entityType !== 'recording') return false;
+        const wanted = data.new;
+        // The edit added or removed artists and the recording already has
+        // exactly those (maybe ordered or joined differently), so it is not offered.
+        const ids = names => (names || []).map(name => name.artist?.id).sort().join();
+        const artistsDone = names => ids(names) !== ids(data.old.artist_credit?.names) &&
+            ids(names) === ids(current.artistCredit?.names);
+        return ('name' in wanted && wanted.name !== current.name) ||
+            ('comment' in wanted && (wanted.comment || '') !== (current.comment || '')) ||
+            ('length' in wanted && seconds(wanted.length) !== seconds(current.length)) ||
+            ('artist_credit' in wanted && !artistsDone(wanted.artist_credit.names) &&
+                credit(wanted.artist_credit.names) !== credit(current.artistCredit?.names));
+    }
+
+    (async () => {
+        // Edits found to change nothing are remembered, so reruns are quick.
+        const done = new Set(JSON.parse(GM_getValue('repeat-finder-done', '[]')));
+        let checked = 0;
+        let found = 0;
+        let failed = 0;
+        let page = parse(await read(location.pathname + location.search) || '');
+        while (page) {
+            for (const row of page.querySelectorAll('.edit-list')) {
+                const id = row.querySelector('.edit-header a[href^="/edit/"]')
+                    ?.getAttribute('href').match(/\/edit\/(\d+)/)?.[1];
+                if (!id) continue;
+                checked++;
+                status.textContent = `Checking edit ${checked}... ${found} repeatable so far.`;
+                if (done.has(id) || GM_getValue('repeat-edit-applied:' + id, false)) continue;
+                try {
+                    if (await isEligible(id)) {
+                        found++;
+                        anchor.before(document.importNode(row, true));
+                    } else {
+                        done.add(id);
+                        GM_setValue('repeat-finder-done', JSON.stringify([...done]));
+                    }
+                } catch (error) {
+                    failed++;
+                }
+            }
+            const next = [...page.querySelectorAll('.pagination a')]
+                .find(link => link.textContent.trim() === 'Next')?.getAttribute('href');
+            page = next ? parse(await read(new URL(next, location.href).href) || '') : null;
+        }
+        status.textContent = `${found} repeatable of ${checked} checked.` +
+            (failed ? ` ${failed} could not be checked; reload to retry.` : '');
+    })().catch(error => { status.textContent = 'Repeatable edits: ' + error.message; });
+})();
 })();
