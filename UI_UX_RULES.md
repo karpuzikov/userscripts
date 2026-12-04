@@ -29,6 +29,8 @@ The following ordered checks are mandatory for every affected UI workflow, inclu
 
 Every userscript, userstyle, browser extension or other website add-on must look as native to the host site as possible. Reuse the site's own classes, components, fonts, colors, spacing and icon style, including its active theme (light, dark or user-restyled). A new control should be indistinguishable from the site's built-in ones.
 
+Never let an added element take a full line of its own. Place it inline, beside related existing content such as a heading or a row of controls.
+
 For injected website UI this overrides `DESIGN.md` and any custom palette. Compare against neighboring native controls on the live page before release.
 
 ## Radical simplicity - mandatory acceptance criterion

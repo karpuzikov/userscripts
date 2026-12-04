@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.4.1
+// @version      1.4.2
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -4779,12 +4779,13 @@ Script: ${SCRIPT_URL}`,
     function buttonRow(parent) {
         const row = element('span', '', parent);
         row.className = 'buttons';
-        row.style.cssText = 'display:block;overflow:hidden';
+        row.style.cssText = 'display:inline-block;margin-left:10px;vertical-align:middle';
         return row;
     }
 
     function linkAllButton(items, parent, status) {
         const button = element('button', `Link all ${items.length}`, buttonRow(parent));
+        button.style.margin = '0';
         button.type = 'button';
         button.addEventListener('click', async () => {
             button.disabled = true;
@@ -4805,6 +4806,7 @@ Script: ${SCRIPT_URL}`,
 
     function releaseLinkForm(parent) {
         const form = element('form', '', parent);
+        form.style.display = 'inline';
         form.method = 'post';
         form.action = `https://musicbrainz.org/release/${releaseMbid}/edit`;
         form.target = '_blank';
@@ -4818,12 +4820,14 @@ Script: ${SCRIPT_URL}`,
             input.name = name;
             input.value = value;
         }
-        element('button', 'Add Beatport link to this release', buttonRow(form)).type = 'submit';
+        const submit = element('button', 'Add Beatport link to this release', buttonRow(form));
+        submit.type = 'submit';
+        submit.style.margin = '0';
     }
 
     async function show() {
         const panel = element('section');
-        element('h2', 'Beatport release actions', panel);
+        const title = element('h2', 'Beatport release actions', panel);
         const status = element('p', 'Loading Beatport and MusicBrainz data...', panel);
         status.setAttribute('role', 'status');
         // Below the release tabs, like the page's own sections.
@@ -4838,10 +4842,10 @@ Script: ${SCRIPT_URL}`,
                 ? `${total} missing link(s).`
                 : 'No missing artist, label or recording links found.';
             const all = result.groups.flatMap(([type, , items]) => items.map(item => ({ ...item, type })));
-            if (all.length) linkAllButton(all, panel, status);
+            if (all.length) linkAllButton(all, title, status);
             const review = element('details', '', panel);
             if (total) element('summary', 'Review or link one by one', review);
-            if (!result.releaseLinked) releaseLinkForm(panel);
+            if (!result.releaseLinked) releaseLinkForm(title);
             for (const [type, heading, items] of result.groups) {
                 if (!items.length) continue;
                 element('h3', heading, review);
