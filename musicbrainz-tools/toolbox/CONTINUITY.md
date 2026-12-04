@@ -136,3 +136,8 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - Restores track titles, numbers, lengths and artist credits in the release editor where they still match the edit's old values. Skips added/removed/moved tracks, recording changes and removed or merged artists. Never submits. Other edit types show 'not supported yet'.
 - Signed-in test on edit 147045594 (script injected, not Tampermonkey): 32 changes restored, tracks 8 and 18 skipped. Nothing submitted.
 - Next: artist, label, release and other entity edits, then relationships and links.
+
+## 1.0.79
+
+- Repeat edit (medium): recordings stay linked when titles, lengths or artists are restored (the editor unlinks them unless `name.saved`/`length.saved` are moved along).
+- Merged artists are followed through their "Merge artists" edit (`/search/edits` + `/edit/<id>/data`).
