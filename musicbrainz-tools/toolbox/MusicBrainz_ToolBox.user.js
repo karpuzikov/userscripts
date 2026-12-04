@@ -21313,6 +21313,9 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             mediumId: data.entity_id,
             old: data.old.tracklist,
             new: data.new.tracklist,
+            artistGids: [...new Set([...table.querySelectorAll('a[href^="/artist/"]')]
+                .map(link => link.getAttribute('href').match(/\/artist\/([0-9a-f-]{36})/)?.[1])
+                .filter(Boolean))],
         }));
         location.assign(`/release/${release}/edit?repeat_edit=${editId}`);
     }
@@ -21472,19 +21475,24 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             name.name === wanted[index].name &&
             (name.joinPhrase || '') === (wanted[index].join_phrase || ''));
 
-    const artists = new Map();
-    // Edit data has numeric artist IDs; the editor needs the full artist.
+    // Edit data has numeric artist IDs; load the artists linked on the edit
+    // page and match them by ID. The name search covers any not linked there.
+    const unread = [...(pending.artistGids || [])];
     async function findArtist(wanted, known) {
         const id = String(wanted.id);
-        if (known.has(id)) return known.get(id);
-        if (!artists.has(id)) {
-            const response = await fetch(`/ws/js/artist?q=${encodeURIComponent(wanted.name)}&direct=false&limit=50`,
-                { credentials: 'same-origin' });
-            const found = response.ok ? await response.json() : [];
-            artists.set(id, found.find(artist => String(artist.id) === id) || null);
+        async function load(url) {
+            const response = await fetch(url, { credentials: 'same-origin' });
             await sleep(1000);
+            if (!response.ok) return;
+            for (const artist of [await response.json()].flat()) {
+                if (artist?.entityType === 'artist' || artist?.gid) known.set(String(artist.id), artist);
+            }
         }
-        return artists.get(id);
+        while (!known.has(id) && unread.length) await load(`/ws/js/entity/${unread.shift()}`);
+        if (!known.has(id)) {
+            await load(`/ws/js/artist?q=${encodeURIComponent(wanted.name)}&direct=false&limit=50`);
+        }
+        return known.get(id) || null;
     }
 
     async function apply() {
