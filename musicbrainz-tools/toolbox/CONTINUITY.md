@@ -162,3 +162,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 1.0.84
 
 - Fixed: Repeat edit called `medium.loadTracks()` while the editor was already loading. A second load detaches the visible rows from the tracks (medium Guess case and "Copy all ..." change nothing on screen). Never load a medium that is loaded or loading.
+
+## 1.0.85
+
+- Copying track titles from recordings adds nothing to the edit note (user request): titles are often changed by hand afterwards.
