@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.89
+// @version      1.0.90
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21722,7 +21722,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     }
 
     const artistPage = /^\/artist\/[0-9a-f-]{36}\/recordings\/?$/.test(location.pathname);
-    if (!artistPage && !release) return;
+    const single = location.pathname.match(/^\/recording\/([0-9a-f-]{36})\/?$/)?.[1];
+    if (!artistPage && !release && !single) return;
     const heading = artistPage
         ? document.querySelector('#content h2, #page h2')
         : document.querySelector('#content h2.tracklist, #content h2, #page h2');
@@ -21787,8 +21788,22 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     };
     const clock = ms => ms ? `${Math.floor(Math.round(ms / 1000) / 60)}:${String(Math.round(ms / 1000) % 60).padStart(2, '0')}` : '?:??';
 
+    function fixButton(releases) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = releases.size === 1 ? '🔧 Fix' : `🔧 Fix in ${releases.size} releases`;
+        button.style.marginLeft = '6px';
+        button.addEventListener('click', () => {
+            for (const [gid, fixes] of releases) {
+                GM_setValue('wrong-rec-fix:' + gid, JSON.stringify(fixes));
+                GM_openInTab(`${location.origin}/release/${gid}/edit?fix_recordings=1`, { active: false, insert: true });
+            }
+        });
+        return button;
+    }
+
     // wrongTracks: [{release, medium, track}] sharing one cell.
-    async function report(cell, wrongTracks) {
+    async function report(cell, wrongTracks, brief) {
         const box = document.createElement('small');
         box.className = 'mbtb-wrong-recording';
         const releases = new Map();
@@ -21796,7 +21811,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             const { track } = item;
             const match = await suggest(track);
             const label = `${item.medium}.${track.position}`;
-            box.append(' ⚠ ', link(`/track/${track.id}`, `${item.release.title} ${label}`),
+            if (brief) box.append(' ⚠');
+            else box.append(' ⚠ ', link(`/track/${track.id}`, `${item.release.title} ${label}`),
                 `: “${track.title}” (${clock(track.length)}) is not “${track.recording.title}” (${clock(track.recording.length)})`);
             if (!match) {
                 box.append(', no fitting recording found;');
@@ -21807,20 +21823,29 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             releases.set(item.release.id, [...(releases.get(item.release.id) || []),
                 { medium: item.medium, track: track.id, from: track.recording.id, to: match.id, label: `${label} “${track.title}”` }]);
         }
-        if (releases.size) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = releases.size === 1 ? '🔧 Fix' : `🔧 Fix in ${releases.size} releases`;
-            button.style.marginLeft = '6px';
-            button.addEventListener('click', () => {
-                for (const [gid, fixes] of releases) {
-                    GM_setValue('wrong-rec-fix:' + gid, JSON.stringify(fixes));
-                    GM_openInTab(`${location.origin}/release/${gid}/edit?fix_recordings=1`, { active: false, insert: true });
-                }
-            });
-            box.append(button);
-        }
+        if (releases.size) box.append(fixButton(releases));
         cell.append(box);
+        return releases;
+    }
+
+    async function scanRecording() {
+        const items = await wrongOn(single);
+        const all = new Map();
+        for (const item of items) {
+            if (stop) break;
+            const row = document.querySelector(`a[href$="/track/${item.track.id}"]`)?.closest('tr');
+            // Releases on other pages of the list are reported next to the heading.
+            const cell = row ? row.querySelector('td:nth-child(2)') : status.parentNode;
+            for (const [gid, fixes] of await report(cell, [item], Boolean(row))) {
+                all.set(gid, [...(all.get(gid) || []), ...fixes]);
+            }
+        }
+        status.textContent = `${stop ? 'Stopped: ' : ''}${items.length} wrong link(s).`;
+        if (all.size > 1) {
+            const button = fixButton(all);
+            button.classList.add('mbtb-wrong-recording');
+            status.after(button);
+        }
     }
 
     async function scanRelease() {
@@ -21919,7 +21944,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         document.querySelectorAll('.mbtb-wrong-recording').forEach(element => element.remove());
         button.textContent = '⏹ Stop';
         status.textContent = 'Scanning...';
-        (artistPage ? scanArtist() : scanRelease())
+        (artistPage ? scanArtist() : single ? scanRecording() : scanRelease())
             .catch(error => { status.textContent = `Scan failed: ${error.message}`; })
             .finally(() => {
                 running = false;
