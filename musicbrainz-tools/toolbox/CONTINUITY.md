@@ -193,3 +193,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.94: recording page queues fixes from highlighted rows (one search per title), manual-review rows can queue a new recording, "Open edits" submits; release pages highlight wrong links.
 
 - 1.0.95: all wrong-recording buttons use the ListenBrainz button style; scan button moved to the sidebar.
+
+- 1.0.96: generated edit notes are added once; deleting them no longer brings them back.
