@@ -141,3 +141,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 
 - Repeat edit (medium): recordings stay linked when titles, lengths or artists are restored (the editor unlinks them unless `name.saved`/`length.saved` are moved along).
 - Merged artists are followed through their "Merge artists" edit (`/search/edits` + `/edit/<id>/data`).
+
+## 1.0.80
+
+- Dedicated page: `README.md` in this folder. Edit notes and `@homepageURL` point to it; keep its feature list current.

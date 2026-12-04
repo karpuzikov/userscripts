@@ -1,7 +1,8 @@
 // ==UserScript==
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.79
+// @homepageURL  https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox
+// @version      1.0.80
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -15,7 +16,7 @@
 // @match        https://www.setlist.fm/setlist/*
 // @downloadURL  https://raw.githubusercontent.com/karpuzikov/userscripts/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.meta.js
-// @supportURL   https://github.com/karpuzikov/userscripts
+// @supportURL   https://github.com/karpuzikov/userscripts/issues
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
@@ -733,7 +734,7 @@
     (function () {
         'use strict';
     
-        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js';
+        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox';
         const EDIT_NOTE = `better one is uploaded\n\nScript: ${SCRIPT_URL}`;
         const STORAGE_KEY = 'mb_boiu_remove';
     
@@ -848,7 +849,7 @@
     
         const EDITOR_ID = 'external-links-editor';
         const BUTTON_ID = 'mb-remove-all-external-links';
-        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js';
+        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox';
     
         function wait(ms) {
             return new Promise(resolve => setTimeout(resolve, ms));
@@ -976,7 +977,7 @@
         'use strict';
     
         const BUTTON_ID = 'mb-fill-dates-button';
-        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js';
+        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox';
     
         function fire(element, type) {
             element.dispatchEvent(new Event(type, { bubbles: true }));
@@ -1116,7 +1117,7 @@
     
         const WORLDWIDE_ID = '240';
         const BUTTON_ID = 'mb-replace-release-events-worldwide';
-        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js';
+        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox';
     
         function wait(ms) {
             return new Promise(resolve => setTimeout(resolve, ms));
@@ -1607,7 +1608,7 @@
         'use strict';
 
         const SCRIPT_URL =
-            'https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js';
+            'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox';
 
         let activeSession = null;
         let reconcileQueued = false;
@@ -2006,7 +2007,7 @@
         'use strict';
 
         const SCRIPT_URL =
-            'https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js';
+            'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox';
         const STYLE_ID = 'mb-toolbox-remixer-credit-style';
         const PANEL_ID = 'mb-toolbox-remixer-credit-panel';
         const BUTTON_ID = 'mb-toolbox-remove-remixers';
@@ -2522,7 +2523,7 @@
         'use strict';
     
         const SCRIPT_NAME = 'MusicBrainz - Tracklist vs Recording';
-        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js';
+        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox';
         const STYLE_ID = 'mb-tracklist-vs-recording-style';
         const DIFF_ROW_CLASS = 'mb-tracklist-vs-recording-diff-row';
         const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -3059,7 +3060,7 @@
         'use strict';
     
         const SCRIPT_NAME = 'MusicBrainz - Recording Data to Tracks';
-        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js';
+        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox';
         const WRAPPER_ID = 'mb-recording-data-to-tracks';
         const TITLE_BUTTON_ID = 'mb-recording-title-to-tracks-button';
         const ARTIST_BUTTON_ID = 'mb-recording-ac-to-tracks-button';
@@ -3723,7 +3724,7 @@
     (() => {
         'use strict';
     
-        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js';
+        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox';
         const STATUS_ID = 'mb-duplicate-edit-checker-status';
         const MODAL_ID = 'mb-duplicate-edit-checker-modal';
         const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -4526,7 +4527,7 @@
         'use strict';
     
         const SCRIPT_NAME = 'MusicBrainz - Barcode vs Linked Releases Checker';
-        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js';
+        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox';
         const HARMONY_URL = 'https://harmony.pulsewidth.org.uk/';
         const APPLE_API_BASE = 'https://amp-api.music.apple.com/v1';
         const TASK_PREFIX = 'mb-barcode-link-checker:';
@@ -6289,7 +6290,7 @@
     (function () {
         'use strict';
     
-        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/toolbox/MusicBrainz_ToolBox.user.js';
+        const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox';
         const PAGE_WINDOW = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
         const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         const MAX_DIFFERENCE_MS = 7000;
@@ -21409,7 +21410,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         }
         if (skipped.length && !confirm('These changes will be skipped: ' + skipped.join(', ') + ' Continue?')) return;
         set('edit_note', `Repeating edit ${location.origin}/edit/${editId} (${status.trim()}).\n` +
-            'Script: https://github.com/karpuzikov/userscripts');
+            'Script: https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox');
         location.assign(target.href);
     }
 
@@ -21628,7 +21629,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             return;
         }
         editor.rootField.editNote?.(`Repeating edit ${location.origin}/edit/${editId} (${pending.status}).\n` +
-            'Script: https://github.com/karpuzikov/userscripts');
+            'Script: https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/toolbox');
         note.textContent = `Repeat edit #${editId}: ${applied} change(s) restored. Review them, then submit.${skippedText}`;
     }
 
