@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SimpCity - Original Media Link Parser
 // @namespace    https://simpcity.cr/
-// @version      1.6.0
+// @version      1.6.1
 // @description  Copy media host links in post order from one SimpCity page or an entire thread.
 // @author       karpuzikov
 // @match        https://simpcity.cr/threads/*
@@ -60,6 +60,9 @@
         postedLinks: new Set(),
         missing: new Map(),
         unmappedFrames: new Map(),
+        diagnosticOccurrences: 0,
+        diagnosticIgnored: 0,
+        resolutionStatus: 'Not run',
         wholeThread: false,
         scanStatus: 'Ready',
         resolved: false,
@@ -287,35 +290,73 @@
         return /^(?:www\.)?gofile\.io$/i.test(url.hostname) && /^\/d\/[\w-]+\/?$/.test(url.pathname);
     }
 
-    // Diagnostic exports retain URL structure, not share IDs or query/fragment values.
-    function diagnosticShape(url) {
-        const u = new URL(url);
+    // Only allowlisted route words and file extensions enter shared diagnostics.
+    // Never export actual path identifiers, query values, fragments, or post IDs.
+    function diagnosticShape(u) {
         const route = /^(?:threads|attachments|album|albums|image|images|img|embed|file|files|folder|user|users|api|a|d|e|f|l|u|v)$/i;
         const path = u.pathname.split('/').map(part => {
-            if (!part || route.test(part)) return part;
-            const extension = part.match(/\.(?:avif|gif|jpe?g|png|webp|mp4|mkv|webm|m3u8|zip|rar|7z)$/i)?.[0] || '';
-            return '[redacted]' + extension;
+            if (!part) return '';
+            if (route.test(part)) return part.toLowerCase();
+            const extension = part.match(/\.(?:avif|bmp|gif|jpe?g|jxl|png|webp|m4v|mkv|mov|mp4|mpeg|mpg|ogv|webm|m3u8|zip|rar|7z|pdf|txt)$/i)?.[0] || '';
+            return '[redacted]' + extension.toLowerCase();
         }).join('/');
-        return u.origin + path + (u.search ? '?[redacted]' : '') + (u.hash ? '#[redacted]' : '');
+        return path + (u.search ? '?[redacted]' : '') + (u.hash ? '#[redacted]' : '');
+    }
+
+    function diagnosticCategory(u) {
+        const host = u.hostname.toLowerCase().replace(/^www\./, '');
+        if (/^(?:youtube(?:-nocookie)?\.com|youtu\.be|reddit\.com|x\.com|twitter\.com|kick\.com|twitch\.tv|patreon\.com|onlyfans\.com|loyalfans\.com|beacons\.ai)$/.test(host)
+            && !/^\/embed\//.test(u.pathname)) return 'profile-or-social';
+        if (/^(?:youtube(?:-nocookie)?\.com|youtu\.be)$/.test(host)) return 'external-player';
+        if (BUNKR_HOST.test(host) || /^(?:goonbox\.cr|turbo\.cr|pixeldrain\.com|cyberdrop\.cr|saint2\.cr|gofile\.io)$/.test(host)) return 'known-host-unclassified';
+        return 'unclassified';
+    }
+
+    function recordDiagnostic(u, kind) {
+        state.diagnosticOccurrences++;
+        const category = diagnosticCategory(u);
+        if (category === 'profile-or-social') {
+            state.diagnosticIgnored++;
+            return;
+        }
+        let group = state.missing.get(u.hostname);
+        if (!group) state.missing.set(u.hostname, group = new Map());
+        let entry = group.get(u.href);
+        if (!entry) group.set(u.href, entry = { shape: diagnosticShape(u), category, kinds: new Set(), occurrences: 0 });
+        entry.kinds.add(kind);
+        entry.occurrences++;
+    }
+
+    function summarizeDiagnostics(groups) {
+        return [...groups].sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0])).map(([host, entries]) => {
+            const patterns = new Map();
+            let occurrences = 0;
+            for (const entry of entries.values()) {
+                const key = entry.category + '|' + entry.shape;
+                let p = patterns.get(key);
+                if (!p) patterns.set(key, p = { pattern: entry.shape, category: entry.category, unique_urls: 0, occurrences: 0, attributes: new Set() });
+                p.unique_urls++;
+                p.occurrences += entry.occurrences;
+                occurrences += entry.occurrences;
+                entry.kinds.forEach(k => p.attributes.add(k));
+            }
+            return {
+                host, unique_urls: entries.size, occurrences,
+                patterns: [...patterns.values()].map(p => ({ ...p, attributes: [...p.attributes].sort() }))
+                    .sort((a, b) => b.unique_urls - a.unique_urls || a.pattern.localeCompare(b.pattern)),
+            };
+        });
     }
 
     function inspectPost(root, pageUrl, posted, handledImages) {
-        const article = root.closest('article.message');
-        const post = article?.getAttribute('data-content')?.match(/^post-(\d+)$/);
         const origin = new URL(pageUrl).origin;
-        const pageNumber = new URL(pageUrl).pathname.match(/\/page-(\d+)\/?$/)?.[1] || '1';
-        const source = 'page ' + pageNumber + (post ? ', post ' + post[1] : '');
+        const source = new URL(pageUrl).pathname.match(/\/page-(\d+)\/?$/)?.[1] || '1';
         const recognized = new Set(posted.values());
         function record(url, kind) {
             if (!url || recognized.has(url)) return;
             const u = new URL(url);
             if (u.origin === origin && /^\/(?:threads|members|goto|posts|styles|data\/avatars)\//.test(u.pathname)) return;
-            let group = state.missing.get(u.hostname);
-            if (!group) state.missing.set(u.hostname, group = new Map());
-            let entry = group.get(u.href);
-            if (!entry) group.set(u.href, entry = { display: diagnosticShape(u.href), kinds: new Set(), posts: new Set() });
-            entry.kinds.add(kind);
-            entry.posts.add(source);
+            recordDiagnostic(u, kind);
         }
         for (const node of root.querySelectorAll('a[href], iframe, video, source, img, object[data], embed[src], [data-src], [data-url]')) {
             const tag = node.tagName.toLowerCase();
@@ -345,19 +386,60 @@
         }
     }
 
+    function diagnosticData() {
+        const hosts = summarizeDiagnostics(state.missing);
+        const failures = new Map();
+        for (const item of state.unresolved) {
+            // Aggregate only broad failure classes; never include raw remote error text.
+            const reason = String(item.reason || '');
+            const category = /timeout|timed out/i.test(reason) ? 'timeout' :
+                /HTTP|network/i.test(reason) ? 'network-or-http' :
+                /JSON/i.test(reason) ? 'response-format' :
+                /YouTube player/i.test(reason) ? 'external-player' : 'other-unresolved';
+            failures.set(category, (failures.get(category) || 0) + 1);
+        }
+        return {
+            schema_version: 1,
+            script_version: GM_info.script.version,
+            scope: state.wholeThread ? 'whole-thread' : 'current-page',
+            scan_status: state.scanStatus === 'Scan complete' ? 'complete' :
+                state.scanStatus.startsWith('Cancelled') ? 'cancelled' :
+                state.scanStatus.startsWith('Incomplete') ? 'incomplete' :
+                state.running ? 'running' : 'not-run',
+            pages: state.pages,
+            posts: state.posts,
+            recognized_source_links: state.postedLinks.size,
+            unclassified_occurrences: state.diagnosticOccurrences,
+            ignored_profile_or_social_occurrences: state.diagnosticIgnored,
+            unique_unclassified_urls: hosts.reduce((sum, h) => sum + h.unique_urls, 0),
+            hosts,
+            frames_without_url: [...state.unmappedFrames.values()].reduce((sum, n) => sum + n, 0),
+            resolution_status: state.resolutionStatus,
+            unresolved_categories: Object.fromEntries(failures),
+        };
+    }
+
     function debugReport() {
-        const lines = ['SimpCity media parser ' + GM_info.script.version, diagnosticShape(threadBaseUrl()),
-            state.scanStatus, state.pages + ' pages, ' + state.posts + ' posts, ' + state.postedLinks.size + ' source links',
-            state.missing.size + ' hosts with unclassified URLs (including non-media links)'];
-        for (const [host, entries] of [...state.missing].sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0]))) {
-            lines.push('', host + ' (' + entries.size + ' unique URLs)');
-            for (const entry of entries.values()) {
-                lines.push(entry.display, '  ' + [...entry.kinds].join(', '), ...[...entry.posts].map(post => '  ' + post));
+        const d = diagnosticData();
+        const lines = [
+            'SimpCity media parser ' + d.script_version + ' | diagnostic schema ' + d.schema_version,
+            'Scan: ' + d.scan_status + ' (' + d.scope + ')',
+            d.pages + ' pages, ' + d.posts + ' posts, ' + d.recognized_source_links + ' recognized source links',
+            d.hosts.length + ' hosts / ' + d.unique_unclassified_urls + ' unique unclassified URLs',
+            d.unclassified_occurrences + ' unclassified observations (including ' + d.ignored_profile_or_social_occurrences + ' ignored profile/social observations)',
+            'Frames without URL: ' + d.frames_without_url,
+            'Resolution: ' + d.resolution_status,
+        ];
+        for (const h of d.hosts) {
+            lines.push('', h.host + ' (' + h.unique_urls + ' unique; ' + h.occurrences + ' observations)');
+            for (const p of h.patterns) {
+                lines.push('  ' + p.pattern + ' | ' + p.category + ' | ' + p.unique_urls + ' unique / ' + p.occurrences + ' observations',
+                    '    ' + p.attributes.join(', '));
             }
         }
-        if (state.unmappedFrames.size) {
-            lines.push('', 'Frames without a recoverable URL');
-            for (const [source, count] of state.unmappedFrames) lines.push(`${count} at ${source}`);
+        if (Object.keys(d.unresolved_categories).length) {
+            lines.push('', 'Observed unresolved categories:');
+            for (const [category, count] of Object.entries(d.unresolved_categories)) lines.push('  ' + category + ': ' + count);
         }
         return lines.join('\n');
     }
@@ -1058,6 +1140,9 @@
         state.postedLinks.clear();
         state.missing.clear();
         state.unmappedFrames.clear();
+        state.diagnosticOccurrences = 0;
+        state.diagnosticIgnored = 0;
+        state.resolutionStatus = 'Not run';
         state.resolved = false;
         state.videos = [];
         state.unresolved = [];
@@ -1133,6 +1218,7 @@
         state.running = true;
         state.controller = new AbortController();
         const signal = state.controller.signal;
+        state.resolutionStatus = 'Running';
         setButtonBusy(true);
         try {
             let completed = 0;
@@ -1142,9 +1228,11 @@
             });
             checkActive(signal);
             state.resolved = true;
+            state.resolutionStatus = 'Finished (see unresolved count)';
             renderResults(document.getElementById('sc-omlp-panel').dataset.mode);
             setStatus(`${state.pages} page(s), ${state.posts} post(s)`);
         } catch (error) {
+            state.resolutionStatus = signal.aborted ? 'Cancelled' : 'Failed';
             renderResults(mode);
             setStatus(signal.aborted ? 'Resolution cancelled; results may be incomplete' : `Error: ${error.message}`);
         } finally {
@@ -1169,11 +1257,12 @@
         if (!panel || !textarea || !meta) return;
 
         panel.dataset.mode = mode;
-        panel.querySelector('#sc-omlp-aria2').disabled = state.running || mode === 'debug' || mode === 'unresolved' || mode === 'posted';
+        panel.querySelector('#sc-omlp-aria2').disabled = state.running || mode === 'unresolved' || mode === 'posted';
+        panel.querySelector('#sc-omlp-aria2').textContent = mode === 'debug' ? 'Save JSON' : 'Save for aria2';
         const urls = mode === 'debug' ? [] : getView(mode);
         textarea.value = mode === 'debug' ? debugReport() : urls.join('\n');
-        panel.querySelector('#sc-omlp-save').textContent = mode === 'debug' ? 'Save Report' : 'Save TXT';
-        meta.textContent = mode === 'debug' ? `${state.missing.size} hosts to review` : mode === 'posted' ? `${urls.length} URL(s)` : `${urls.length} URL(s) | Images: ${state.images.length} | Videos: ${state.videos.length} | Other files: ${state.files.size} | Unresolved: ${state.unresolved.length}`;
+        panel.querySelector('#sc-omlp-save').textContent = 'Save TXT';
+        meta.textContent = mode === 'debug' ? `${state.missing.size} hosts | ${state.scanStatus === 'Scan complete' ? 'Complete' : 'Incomplete / not scanned'}` : mode === 'posted' ? `${urls.length} URL(s)` : `${urls.length} URL(s) | Images: ${state.images.length} | Videos: ${state.videos.length} | Other files: ${state.files.size} | Unresolved: ${state.unresolved.length}`;
 
         for (const b of panel.querySelectorAll('[data-view]')) {
             b.classList.toggle('sc-omlp-active', b.dataset.view === mode);
@@ -1223,12 +1312,13 @@
         if (!textarea) return;
         const mode = document.getElementById('sc-omlp-panel')?.dataset.mode || 'all';
         const title = document.querySelector('h1')?.textContent?.trim().replace(/[\\/:*?"<>|]+/g, '_') || 'SimpCity';
-        if (aria2 && (mode === 'debug' || mode === 'unresolved' || mode === 'posted')) return;
-        const body = aria2 ? aria2Input(getView(mode)) : textarea.value;
-        const blob = new Blob([body + (body ? '\n' : '')], { type: 'text/plain;charset=utf-8' });
+        if (aria2 && (mode === 'unresolved' || mode === 'posted')) return;
+        const json = aria2 && mode === 'debug';
+        const body = json ? JSON.stringify(diagnosticData(), null, 2) : aria2 ? aria2Input(getView(mode)) : textarea.value;
+        const blob = new Blob([body + (body ? '\n' : '')], { type: json ? 'application/json;charset=utf-8' : 'text/plain;charset=utf-8' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = mode === 'debug' ? 'SimpCity-host-report.txt' : aria2 ? `SimpCity-${mode}.aria2.txt` : `${title} - ${mode} media URLs.txt`;
+        a.download = mode === 'debug' ? (json ? 'SimpCity-host-report.json' : 'SimpCity-host-report.txt') : aria2 ? `SimpCity-${mode}.aria2.txt` : `${title} - ${mode} media URLs.txt`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -1239,7 +1329,7 @@
         const panel = document.getElementById('sc-omlp-panel');
         if (!panel) return;
         for (const button of panel.querySelectorAll('button:not(#sc-omlp-close)')) {
-            button.disabled = busy || (button.id === 'sc-omlp-aria2' && ['debug', 'unresolved', 'posted'].includes(panel.dataset.mode));
+            button.disabled = busy || (button.id === 'sc-omlp-aria2' && ['unresolved', 'posted'].includes(panel.dataset.mode));
         }
         panel.querySelector('#sc-omlp-close').textContent = busy ? 'Cancel & close' : 'Close';
         panel.setAttribute('aria-busy', String(busy));
