@@ -131,3 +131,8 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 1.0.76 - Already-applied edits
 - Clicking Repeat edit compares with the current recording. If nothing would change, it says so, and the button is not shown for that edit again (GM key repeat-edit-applied:<id>).
 - Open: user saw an unchanged form on edit 158694843 although its credit order differs from the current one; seeded form not verified signed in.
+
+## 1.0.77 - Repeat edit for Edit medium
+- Restores track titles, numbers, lengths and artist credits in the release editor where they still match the edit's old values. Skips added/removed/moved tracks, recording changes and removed or merged artists. Never submits. Other edit types show 'not supported yet'.
+- Signed-in test on edit 147045594 (script injected, not Tampermonkey): 32 changes restored, tracks 8 and 18 skipped. Nothing submitted.
+- Next: artist, label, release and other entity edits, then relationships and links.
