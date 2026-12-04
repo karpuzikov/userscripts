@@ -122,3 +122,8 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - User report: ISRC match gave zero matches for 37 ISRCs while MusicBrainz returned "busy" (503). User rule: when busy, retry at once until the request goes through.
 - Global 503 layer delay is now max(Retry-After, 1 s) (was 5 s floor). Recording matcher `searchByIsrc` and `verifyRecordingHasIsrc` now retry 12 s timeouts forever instead of marking the track Review.
 - Root cause of the user's zero matches NOT confirmed (no results text/release link yet). **NOT RUN**: live Tampermonkey test.
+
+## 1.0.73 - Repeat edit (MBS-14363)
+- Button on failed/cancelled single `Edit recording` pages. Opens a seeded recording edit (artist credit, name, length, disambiguation); never submits. Other edit types are not supported yet.
+- The .meta.js manifest was empty since 1.0.72 (blocked updates); regenerated from the userscript header.
+- Signed-in browser test: NOT RUN.
