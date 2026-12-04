@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.88
+// @version      1.0.89
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21647,6 +21647,284 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
 
     apply().catch(error => {
         note.textContent = `Repeat edit failed: ${error.message}`;
+    });
+})();
+
+
+// Wrong recordings scanner: finds tracks whose title differs from their linked
+// recording, or whose length is 8 s or more off, looks for a fitting recording
+// by the same artist and prefills the relinking in the release editor.
+// Nothing is submitted.
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    const SCRIPT = 'https://github.com/karpuzikov/musicbrainz-toolbox';
+    const VARIOUS = '89ad4ac3-39f7-470e-963a-56509c546377';
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const release = location.pathname.match(/^\/release\/([0-9a-f-]{36})(\/edit)?\/?$/);
+
+    if (release?.[2]) {
+        if (new URLSearchParams(location.search).get('fix_recordings') !== '1') return;
+        const key = 'wrong-rec-fix:' + release[1];
+        const fixes = JSON.parse(GM_getValue(key, '[]'));
+        if (!fixes.length) return;
+        const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+        const note = document.createElement('small');
+        note.style.marginLeft = '10px';
+        note.setAttribute('role', 'status');
+        note.textContent = 'Relinking recordings...';
+        (document.querySelector('.subheader') || document.querySelector('h1') || document.body).append(note);
+        const until = async read => {
+            for (let attempt = 0; attempt < 120; attempt++) {
+                const value = read();
+                if (value) return value;
+                await sleep(250);
+            }
+            throw new Error('The release editor did not finish loading.');
+        };
+        (async () => {
+            const editor = await until(() => page.MB?.releaseEditor?.rootField?.release?.() && page.MB.releaseEditor);
+            const done = [];
+            const skipped = [];
+            for (const fix of fixes) {
+                const medium = await until(() => editor.rootField.release().mediums()
+                    .find(item => Number(item.position()) === fix.medium));
+                // Let the editor load the medium itself first; a double load
+                // detaches its rows from the tracks.
+                for (let attempt = 0; attempt < 20 && !medium.loaded() && !medium.loading(); attempt++) {
+                    await sleep(250);
+                }
+                if (!medium.loaded() && !medium.loading()) medium.loadTracks();
+                await until(() => medium.loaded() && medium.tracks().length);
+                const track = medium.tracks().find(item => item.gid === fix.track);
+                if (track?.recording()?.gid !== fix.from) {
+                    skipped.push(`${fix.label}: changed since the scan`);
+                    continue;
+                }
+                const response = await fetch(`/ws/js/entity/${fix.to}`, { credentials: 'same-origin' });
+                if (!response.ok) {
+                    skipped.push(`${fix.label}: could not load the recording`);
+                    continue;
+                }
+                track.recording(page.MB.entity(await response.json(), 'recording'));
+                track.hasNewRecording(false);
+                done.push(`${fix.label}: ${location.origin}/recording/${fix.from} -> ${location.origin}/recording/${fix.to}`);
+            }
+            if (done.length) {
+                editor.rootField.editNote(mbtbNote(editor.rootField.editNote(),
+                    `Relinked tracks whose title or length did not match their recording:\n${done.join('\n')}`, SCRIPT));
+            }
+            note.textContent = `${done.length} track(s) relinked. Check the Recordings tab, then submit.` +
+                (skipped.length ? ` Skipped: ${skipped.join('; ')}.` : '');
+        })().catch(error => {
+            note.textContent = `Relinking failed: ${error.message}`;
+        });
+        return;
+    }
+
+    const artistPage = /^\/artist\/[0-9a-f-]{36}\/recordings\/?$/.test(location.pathname);
+    if (!artistPage && !release) return;
+    const heading = artistPage
+        ? document.querySelector('#content h2, #page h2')
+        : document.querySelector('#content h2.tracklist, #content h2, #page h2');
+    if (!heading) return;
+
+    async function read(url) {
+        for (let attempt = 0; attempt < 5; attempt++) {
+            await sleep(1100 + attempt * 3000);
+            const response = await fetch(url, { credentials: 'same-origin' });
+            if (response.ok) return response.text();
+            if (response.status === 404) return null;
+        }
+        throw new Error('MusicBrainz is not responding');
+    }
+    const json = async url => JSON.parse(await read(url) || 'null');
+
+    const norm = title => {
+        const plain = String(title).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')
+            .replace(/œ/g, 'oe').replace(/æ/g, 'ae').replace(/&/g, 'and')
+            .replace(/[([](?:feat|ft)\b[^)\]]*[)\]]/g, '');
+        return plain.replace(/[^\p{L}\p{N}]/gu, '') || plain.trim();
+    };
+    const gap = (a, b) => a && b ? Math.abs(a - b) : 0;
+    const wrong = track => norm(track.title) !== norm(track.recording.title) ||
+        gap(track.length, track.recording.length) >= 8000;
+
+    const catalogs = new Map();
+    async function catalog(artist) {
+        if (!catalogs.has(artist)) {
+            const titles = new Map();
+            for (let offset = 0, total = 1; offset < total;) {
+                const data = await json(`/ws/2/recording?artist=${artist}&limit=100&offset=${offset}&fmt=json`);
+                if (!data?.recordings.length) break;
+                total = data['recording-count'];
+                offset += data.recordings.length;
+                for (const recording of data.recordings) {
+                    const key = norm(recording.title);
+                    titles.set(key, [...(titles.get(key) || []), recording]);
+                }
+                status.textContent = `Loading artist recordings ${offset}/${total}...`;
+            }
+            catalogs.set(artist, titles);
+        }
+        return catalogs.get(artist);
+    }
+
+    async function suggest(track) {
+        const artist = track['artist-credit']?.[0]?.artist.id;
+        if (!artist || artist === VARIOUS) return null;
+        return ((await catalog(artist)).get(norm(track.title)) || [])
+            .filter(item => item.id !== track.recording.id && !item.video === !track.recording.video &&
+                gap(track.length, item.length) < 8000)
+            .sort((a, b) => (!a.length - !b.length) || gap(track.length, a.length) - gap(track.length, b.length))[0];
+    }
+
+    const link = (href, text) => {
+        const a = document.createElement('a');
+        a.href = href;
+        a.textContent = text;
+        a.target = '_blank';
+        return a;
+    };
+    const clock = ms => ms ? `${Math.floor(Math.round(ms / 1000) / 60)}:${String(Math.round(ms / 1000) % 60).padStart(2, '0')}` : '?:??';
+
+    // wrongTracks: [{release, medium, track}] sharing one cell.
+    async function report(cell, wrongTracks) {
+        const box = document.createElement('small');
+        box.className = 'mbtb-wrong-recording';
+        const releases = new Map();
+        for (const item of wrongTracks) {
+            const { track } = item;
+            const match = await suggest(track);
+            const label = `${item.medium}.${track.position}`;
+            box.append(' ⚠ ', link(`/track/${track.id}`, `${item.release.title} ${label}`),
+                `: “${track.title}” (${clock(track.length)}) is not “${track.recording.title}” (${clock(track.recording.length)})`);
+            if (!match) {
+                box.append(', no fitting recording found;');
+                continue;
+            }
+            box.append(' → ', link(`/recording/${match.id}`,
+                `${match.title}${match.disambiguation ? ` (${match.disambiguation})` : ''} ${clock(match.length)}`), ';');
+            releases.set(item.release.id, [...(releases.get(item.release.id) || []),
+                { medium: item.medium, track: track.id, from: track.recording.id, to: match.id, label: `${label} “${track.title}”` }]);
+        }
+        if (releases.size) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = releases.size === 1 ? '🔧 Fix' : `🔧 Fix in ${releases.size} releases`;
+            button.style.marginLeft = '6px';
+            button.addEventListener('click', () => {
+                for (const [gid, fixes] of releases) {
+                    GM_setValue('wrong-rec-fix:' + gid, JSON.stringify(fixes));
+                    GM_openInTab(`${location.origin}/release/${gid}/edit?fix_recordings=1`, { active: false, insert: true });
+                }
+            });
+            box.append(button);
+        }
+        cell.append(box);
+    }
+
+    async function scanRelease() {
+        const data = await json(`/ws/2/release/${release[1]}?inc=recordings+artist-credits&fmt=json`);
+        let found = 0;
+        const hidden = [];
+        for (const medium of data.media) {
+            for (const track of medium.tracks || []) {
+                if (stop || !track.recording || !wrong(track)) continue;
+                const cell = document.querySelector(`a[href$="/track/${track.id}"]`)?.closest('tr')?.querySelector('td.title, td:nth-child(2)');
+                if (!cell) {
+                    hidden.push(`${medium.position}.${track.position}`);
+                    continue;
+                }
+                await report(cell, [{ release: data, medium: medium.position, track }]);
+                found++;
+            }
+        }
+        status.textContent = `${found} wrong link(s).` +
+            (hidden.length ? ` Expand the medium and rescan for: ${hidden.join(', ')}.` : '');
+    }
+
+    async function wrongOn(recording) {
+        const items = [];
+        for (let offset = 0, total = 1; offset < total;) {
+            const data = await json(`/ws/2/release?recording=${recording}&inc=recordings+artist-credits&limit=100&offset=${offset}&fmt=json`);
+            if (!data?.releases.length) break;
+            total = data['release-count'];
+            offset += data.releases.length;
+            for (const item of data.releases) {
+                for (const medium of item.media) {
+                    for (const track of medium.tracks || []) {
+                        if (track.recording?.id === recording && wrong(track)) {
+                            items.push({ release: item, medium: medium.position, track });
+                        }
+                    }
+                }
+            }
+        }
+        return items;
+    }
+
+    async function scanArtist() {
+        const body = document.querySelector('table.tbl tbody');
+        if (!body) return;
+        const url = new URL(location.href);
+        const first = Number(url.searchParams.get('page')) || 1;
+        const seen = new Set();
+        let found = 0;
+        let doc = document;
+        for (let page = first; !stop; page++) {
+            if (page !== first) {
+                url.searchParams.set('page', page);
+                doc = new DOMParser().parseFromString(await read(url.href) || '', 'text/html');
+            }
+            const rows = [...doc.querySelectorAll('table.tbl tbody tr')];
+            let fresh = 0;
+            for (const row of rows) {
+                const anchor = row.querySelector('a[href^="/recording/"]');
+                const gid = anchor?.getAttribute('href').match(/[0-9a-f-]{36}/)?.[0];
+                if (!gid || seen.has(gid)) continue;
+                seen.add(gid);
+                fresh++;
+                if (stop) break;
+                status.textContent = `Page ${page}: checked ${seen.size} recording(s), ${found} wrong so far...`;
+                const items = await wrongOn(gid);
+                if (!items.length) continue;
+                found++;
+                const target = page === first ? row : body.appendChild(document.importNode(row, true));
+                await report(target.querySelector('a[href^="/recording/"]').closest('td'), items);
+            }
+            const more = [...doc.querySelectorAll('.pagination a[href*="page="]')]
+                .some(a => Number(new URL(a.getAttribute('href'), location.origin).searchParams.get('page')) > page);
+            if (!fresh || !more) break;
+        }
+        status.textContent = `${stop ? 'Stopped' : 'Done'}: ${seen.size} recording(s) checked, ${found} with wrong links.`;
+    }
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = '🔍 Scan wrong recordings';
+    button.style.marginLeft = '10px';
+    const status = document.createElement('small');
+    status.setAttribute('role', 'status');
+    status.style.marginLeft = '6px';
+    heading.append(button, status);
+    let running = false;
+    let stop = false;
+    button.addEventListener('click', () => {
+        if (running) {
+            stop = true;
+            return;
+        }
+        running = true;
+        stop = false;
+        document.querySelectorAll('.mbtb-wrong-recording').forEach(element => element.remove());
+        button.textContent = '⏹ Stop';
+        status.textContent = 'Scanning...';
+        (artistPage ? scanArtist() : scanRelease())
+            .catch(error => { status.textContent = `Scan failed: ${error.message}`; })
+            .finally(() => {
+                running = false;
+                button.textContent = '🔍 Scan wrong recordings';
+            });
     });
 })();
 

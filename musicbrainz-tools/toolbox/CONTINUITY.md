@@ -179,3 +179,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 1.0.88
 
 - Repeat edit on a medium edit checks the medium first and says "Already applied or replaced" (or that only recording links remain, unsupported) without opening the editor.
+
+- 1.0.89: "Scan wrong recordings" on artist recordings and release pages (title differs or length off by 8 s+), suggests a same-artist recording and prefills relinking in the release editor.
