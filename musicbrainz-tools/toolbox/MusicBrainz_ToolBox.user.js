@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.91
+// @version      1.0.92
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21724,7 +21724,9 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     const artistPage = /^\/artist\/[0-9a-f-]{36}\/recordings\/?$/.test(location.pathname);
     const single = location.pathname.match(/^\/recording\/([0-9a-f-]{36})\/?$/)?.[1];
     if (!artistPage && !release && !single) return;
-    const heading = artistPage
+    // On a recording page the button lives in the sidebar, styled like (and
+    // below) "Play on ListenBrainz".
+    const heading = single ? document.querySelector('#sidebar') : artistPage
         ? document.querySelector('#content h2, #page h2')
         : document.querySelector('#content h2.tracklist, #content h2, #page h2');
     if (!heading) return;
@@ -21810,17 +21812,19 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     };
     const clock = ms => ms ? `${Math.floor(Math.round(ms / 1000) / 60)}:${String(Math.round(ms / 1000) % 60).padStart(2, '0')}` : '?:??';
 
+    function openFixes(releases) {
+        for (const [gid, fixes] of releases) {
+            GM_setValue('wrong-rec-fix:' + gid, JSON.stringify(fixes));
+            GM_openInTab(`${location.origin}/release/${gid}/edit?fix_recordings=1`, { active: false, insert: true });
+        }
+    }
+
     function fixButton(releases) {
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = releases.size === 1 ? '🔧 Fix' : `🔧 Fix in ${releases.size} releases`;
         button.style.marginLeft = '6px';
-        button.addEventListener('click', () => {
-            for (const [gid, fixes] of releases) {
-                GM_setValue('wrong-rec-fix:' + gid, JSON.stringify(fixes));
-                GM_openInTab(`${location.origin}/release/${gid}/edit?fix_recordings=1`, { active: false, insert: true });
-            }
-        });
+        button.addEventListener('click', () => openFixes(releases));
         return button;
     }
 
@@ -21862,12 +21866,9 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 all.set(gid, [...(all.get(gid) || []), ...fixes]);
             }
         }
-        status.textContent = `${stop ? 'Stopped: ' : ''}${items.length} wrong link(s).`;
-        if (all.size > 1) {
-            const button = fixButton(all);
-            button.classList.add('mbtb-wrong-recording');
-            status.after(button);
-        }
+        if (!stop) openFixes(all);
+        status.textContent = stop ? 'Stopped.'
+            : `${items.length} wrong link(s), opened ${all.size} release editor(s) to review.`;
     }
 
     async function scanRelease() {
@@ -21946,17 +21947,27 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         status.textContent = `${stop ? 'Stopped' : 'Done'}: ${seen.size} recording(s) checked, ${found} with wrong links.`;
     }
 
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = '🔍 Scan wrong recordings';
-    button.style.marginLeft = '10px';
+    const label = single ? '🔧 Fix wrong recordings' : '🔍 Scan wrong recordings';
+    const button = document.createElement(single ? 'a' : 'button');
+    if (single) {
+        button.className = 'styled-button listenbrainz-button';
+        button.href = '#';
+    } else {
+        button.type = 'button';
+        button.style.marginLeft = '10px';
+    }
+    button.textContent = label;
     const status = document.createElement('small');
     status.setAttribute('role', 'status');
     status.style.marginLeft = '6px';
-    heading.append(button, status);
+    const listen = single && heading.querySelector('a.listenbrainz-button');
+    if (listen) listen.after(button, status);
+    else if (single) heading.prepend(button, status);
+    else heading.append(button, status);
     let running = false;
     let stop = false;
-    button.addEventListener('click', () => {
+    button.addEventListener('click', event => {
+        event.preventDefault();
         if (running) {
             stop = true;
             return;
@@ -21970,7 +21981,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             .catch(error => { status.textContent = `Scan failed: ${error.message}`; })
             .finally(() => {
                 running = false;
-                button.textContent = '🔍 Scan wrong recordings';
+                button.textContent = label;
             });
     });
 })();
