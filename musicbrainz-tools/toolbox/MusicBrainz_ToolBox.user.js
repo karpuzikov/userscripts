@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.84
+// @version      1.0.85
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -2832,7 +2832,6 @@ function mbtbNote(current, what, url) {
                 'Replace tracklist title with recording title',
                 () => {
                     if (writeTrackTitle(track, sourceTitle, recording)) {
-                        appendScriptLinkToEditNote('Copied track titles from their linked recordings.');
                         renderTrack(track);
                     }
                 }
@@ -3542,7 +3541,6 @@ function mbtbNote(current, what, url) {
                     }
                 }
     
-                if (changed) appendEditNote(ed, 'Copied track titles from their linked recordings.');
     
                 const parts = [];
                 if (changed) parts.push(`${changed} title(s) copied`);
