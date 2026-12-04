@@ -3,7 +3,7 @@
 ## Product / version / status
 - Product: `Beatport - MusicBrainz Importer` Tampermonkey userscript.
 - Repository: `karpuzikov/userscripts`, default branch `main`.
-- Current development target: `1.4.0 - Under construction ⚠️` (requires live Beatport UI verification).
+- Current development target: `1.4.1 - Under construction ⚠️` (requires live Beatport UI verification).
 - Canonical source and Tampermonkey update endpoint: `musicbrainz-tools/beatport-musicbrainz-importer/Beatport_MusicBrainz_Importer.user.js`.
 - Global rules: repository-root `SOFTWARE_RULES.md`. No separate project `RULES.md` exists.
 
@@ -59,3 +59,6 @@
 ## 1.4.0 - Link all
 - User rejected clicking dozens of links. One button submits all missing links in batches of 25 via /ws/js/edit/create (edit_type 90). The list is collapsed for review. Only submits on click.
 - Signed-in live submission: NOT RUN.
+
+## 1.4.1 - Native look
+- Release actions panel uses MusicBrainz headings and button styles, without a custom border, below the release tabs.
