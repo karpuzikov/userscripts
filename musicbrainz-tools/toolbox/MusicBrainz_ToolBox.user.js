@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.74
+// @version      1.0.75
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21371,9 +21371,10 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     });
     const wrapper = document.createElement('span');
     wrapper.className = 'buttons';
-    wrapper.style.cssText = 'display:block;margin:6px 0;overflow:hidden';
+    wrapper.style.cssText = 'display:inline-block;margin-left:10px;vertical-align:middle';
+    button.style.margin = '0';
     wrapper.append(button);
-    header.after(wrapper);
+    (header.querySelector('h1') || header).append(wrapper);
 })();
 
 })();
