@@ -166,3 +166,8 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 ## 1.0.85
 
 - Copying track titles from recordings adds nothing to the edit note (user request): titles are often changed by hand afterwards.
+
+## 1.0.86
+
+- Repeat edit and the finder compare "video" changes.
+- The finder never lists edits with a "no" vote, and no longer searches the "Failed vote" status.
