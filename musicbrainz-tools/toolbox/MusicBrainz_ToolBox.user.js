@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.90
+// @version      1.0.91
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21749,6 +21749,28 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     const gap = (a, b) => a && b ? Math.abs(a - b) : 0;
     const wrong = track => norm(track.title) !== norm(track.recording.title) ||
         gap(track.length, track.recording.length) >= 8000;
+
+    // Recording page: mark mismatching tracks at once, from the page itself.
+    if (single) {
+        const title = document.querySelector('h1 bdi')?.textContent;
+        const ms = text => /^\d+(:\d\d)+$/.test(text.trim())
+            ? text.trim().split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000
+            : 0;
+        const length = ms(document.querySelector('dd.length')?.textContent || '');
+        for (const row of document.querySelectorAll('table.tbl tbody tr')) {
+            if (!title || !row.cells[0]?.querySelector('a[href*="/track/"]')) continue;
+            const [, name, time] = row.cells;
+            const marked = [];
+            if (norm(name.textContent) !== norm(title)) marked.push([name, 'Track title differs from the recording']);
+            if (gap(ms(time.textContent), length) >= 8000) {
+                marked.push([time, 'Length differs from the recording by 8 s or more']);
+            }
+            for (const [cell, reason] of marked) {
+                cell.style.backgroundColor = 'rgba(255, 90, 90, 0.3)';
+                cell.title = `Possibly wrong recording link: ${reason}`;
+            }
+        }
+    }
 
     const catalogs = new Map();
     async function catalog(artist) {
