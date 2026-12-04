@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.3.1
+// @version      1.4.0
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -4743,6 +4743,58 @@ function __bpMbGmXmlhttpRequest(details) {
         return link;
     }
 
+    // Same endpoint the MusicBrainz relationship editor submits to.
+    async function submitLinks(items, onProgress) {
+        for (let offset = 0; offset < items.length; offset += 25) {
+            const batch = items.slice(offset, offset + 25);
+            await __bpMbSleep(1100);
+            const response = await __bpMbFetch('/ws/js/edit/create', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    edits: batch.map(item => ({
+                        edit_type: 90, // add relationship
+                        linkTypeID: LINK_TYPE[item.type],
+                        entities: [
+                            { entityType: item.type, gid: item.mbid },
+                            { entityType: 'url', name: item.url },
+                        ],
+                    })),
+                    editNote: `Matched from Beatport release ${source} (release ${releaseMbid})
+Script: ${SCRIPT_URL}`,
+                    makeVotable: false,
+                }),
+            });
+            const data = await response.json().catch(() => null);
+            if (!response.ok || data?.error) {
+                const reason = data?.error?.message || data?.error || `HTTP ${response.status}`;
+                throw new Error(`${offset} of ${items.length} submitted, then: ${reason}`);
+            }
+            onProgress(offset + batch.length);
+        }
+    }
+
+    function linkAllButton(items, parent, status) {
+        const button = element('button', `Link all ${items.length}`, parent);
+        button.type = 'button';
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            status.textContent = `Submitting 0/${items.length}...`;
+            try {
+                await submitLinks(items, done => {
+                    status.textContent = `Submitting ${done}/${items.length}...`;
+                });
+                status.textContent = `Done: ${items.length} link(s) submitted.`;
+                button.remove();
+            } catch (error) {
+                console.error('[Beatport MB Importer] Link submission failed', error);
+                // Reloading recomputes what is still missing, so nothing is sent twice.
+                status.textContent = `Submission failed (${error.message}). Reload the page to retry the rest.`;
+            }
+        });
+    }
+
     function releaseLinkForm(parent) {
         const form = element('form', '', parent);
         form.method = 'post';
@@ -4773,13 +4825,17 @@ function __bpMbGmXmlhttpRequest(details) {
             const result = await collect();
             const total = result.groups.reduce((sum, group) => sum + group[2].length, 0);
             status.textContent = total
-                ? `${total} missing link(s). Each opens a prefilled edit for you to review and submit.`
+                ? `${total} missing link(s).`
                 : 'No missing artist, label or recording links found.';
+            const all = result.groups.flatMap(([type, , items]) => items.map(item => ({ ...item, type })));
+            if (all.length) linkAllButton(all, panel, status);
+            const review = element('details', '', panel);
+            if (total) element('summary', 'Review or link one by one', review);
             if (!result.releaseLinked) releaseLinkForm(panel);
             for (const [type, heading, items] of result.groups) {
                 if (!items.length) continue;
-                element('h3', heading, panel);
-                const list = element('ul', '', panel);
+                element('h3', heading, review);
+                const list = element('ul', '', review);
                 for (const item of items) {
                     const row = element('li', '', list);
                     anchor(`Link ${item.name}`, editUrl(type, item.mbid, item.url), row);
