@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.75
+// @version      1.0.76
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21284,6 +21284,8 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     const recording = row('Recording:')?.querySelector('a[href*="/recording/"]')
         ?.getAttribute('href').match(/\/recording\/([0-9a-f-]{36})/)?.[1];
     if (!recording) return;
+    const appliedKey = 'repeat-edit-applied:' + editId;
+    if (GM_getValue(appliedKey, false)) return;
 
     // Credited names are the links; join phrases are the text between them.
     function readCredit(cell) {
@@ -21305,6 +21307,13 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const set = (field, value) => target.searchParams.set('edit-recording.' + field, value);
         const skipped = [];
         let changes = 0;
+        let repeatable = 0;
+        const response = await fetch(`/ws/js/entity/${recording}`, { credentials: 'same-origin' });
+        if (!response.ok) throw new Error(`Could not load the recording (HTTP ${response.status}).`);
+        const current = await response.json();
+        const seconds = text => /^[\d:]+$/.test(text)
+            ? text.split(':').reduce((total, part) => total * 60 + Number(part), 0)
+            : null;
 
         for (const tr of table.querySelectorAll('tr')) {
             const label = tr.querySelector('th')?.textContent.trim();
@@ -21312,8 +21321,13 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             if (!cell) continue;
             const field = { 'Name:': 'name', 'Length:': 'length', 'Disambiguation:': 'comment' }[label];
             if (field) {
-                set(field, cell.textContent.trim());
-                changes++;
+                const value = cell.textContent.trim();
+                set(field, value);
+                repeatable++;
+                const same = field === 'length'
+                    ? current.length && seconds(value) === Math.round(current.length / 1000)
+                    : value === (current[field] || '');
+                if (!same) changes++;
                 continue;
             }
             if (label !== 'Artist:') {
@@ -21337,16 +21351,29 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 set(prefix + 'artist.id', artists[index].id);
             });
             // Blank leftover slots so a shorter credit does not keep old artists.
-            const current = await (await fetch(`/ws/js/entity/${recording}`, { credentials: 'same-origin' })).json();
-            for (let index = names.length; index < (current.artistCredit?.names.length || 0); index++) {
+            const currentNames = current.artistCredit?.names || [];
+            for (let index = names.length; index < currentNames.length; index++) {
                 for (const key of ['name', 'join_phrase', 'artist.name', 'artist.id']) {
                     set(`artist_credit.names.${index}.${key}`, '');
                 }
             }
-            changes++;
+            repeatable++;
+            const sameCredit = names.length === currentNames.length && names.every((credit, index) =>
+                artists[index].id === currentNames[index].artist?.id &&
+                credit.name === currentNames[index].name &&
+                credit.join === (currentNames[index].joinPhrase || ''));
+            if (!sameCredit) changes++;
         }
 
-        if (!changes) throw new Error('Nothing in this edit can be repeated.');
+        if (!repeatable) throw new Error('Nothing in this edit can be repeated.');
+        if (!changes && !skipped.length) {
+            GM_setValue(appliedKey, true);
+            const note = document.createElement('small');
+            note.setAttribute('role', 'status');
+            note.textContent = 'Already applied: repeating it would change nothing.';
+            wrapper.replaceChildren(note);
+            return;
+        }
         if (skipped.length && !confirm('These changes will be skipped: ' + skipped.join(', ') + ' Continue?')) return;
         set('edit_note', `Repeating edit ${location.origin}/edit/${editId} (${status.trim()}).\n` +
             'Script: https://github.com/karpuzikov/userscripts');

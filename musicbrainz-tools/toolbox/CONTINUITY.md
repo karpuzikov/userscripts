@@ -127,3 +127,7 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - Button on failed/cancelled single `Edit recording` pages. Opens a seeded recording edit (artist credit, name, length, disambiguation); never submits. Other edit types are not supported yet.
 - The .meta.js manifest was empty since 1.0.72 (blocked updates); regenerated from the userscript header.
 - Signed-in browser test: NOT RUN.
+
+## 1.0.76 - Already-applied edits
+- Clicking Repeat edit compares with the current recording. If nothing would change, it says so, and the button is not shown for that edit again (GM key repeat-edit-applied:<id>).
+- Open: user saw an unchanged form on edit 158694843 although its credit order differs from the current one; seeded form not verified signed in.
