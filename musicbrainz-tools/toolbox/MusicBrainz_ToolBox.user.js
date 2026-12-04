@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.95
+// @version      1.0.96
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -3753,7 +3753,10 @@ function mbtbNote(current, what, url) {
             return edits.map((edit, index) => String(edit?.hash || `no-hash-${index}`)).join('\u0000');
         }
     
+        let duplicateNoteAdded = false;
         function appendEditNote(ed) {
+            if (duplicateNoteAdded) return;
+            duplicateNoteAdded = true;
             const editNote = ed?.rootField?.editNote;
             if (typeof editNote !== 'function') return;
             editNote(mbtbNote(editNote(), 'Checked for duplicate pending edits before submitting.', SCRIPT_URL));
@@ -7784,6 +7787,8 @@ function mbtbNote(current, what, url) {
             if (!needsAttribution) return;
             const textarea = document.querySelector('#edit-note-text, #edit-note textarea.edit-note');
             if (!textarea) return;
+            // Once per matching action: a note the user deletes stays deleted.
+            needsAttribution = false;
             const value = mbtbNote(textarea.value,
                 'Linked tracks to existing recordings chosen by Recording Matcher.', SCRIPT_URL);
             if (value === textarea.value) return;
