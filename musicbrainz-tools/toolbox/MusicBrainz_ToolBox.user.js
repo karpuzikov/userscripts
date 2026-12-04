@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.76
+// @version      1.0.77
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21274,7 +21274,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
 (() => {
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
     const editId = location.pathname.match(/^\/edit\/(\d+)\/?$/)?.[1];
-    const header = document.querySelector('.edit-header.edit-recording');
+    const header = document.querySelector('.edit-header');
     const status = document.querySelector('.edit-status dd')?.textContent || '';
     const table = document.querySelector('table.details');
     if (!editId || !header || !table || !/fail|cancel|error/i.test(status)) return;
@@ -21283,9 +21283,40 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         .find(tr => tr.querySelector('th')?.textContent.trim() === label);
     const recording = row('Recording:')?.querySelector('a[href*="/recording/"]')
         ?.getAttribute('href').match(/\/recording\/([0-9a-f-]{36})/)?.[1];
-    if (!recording) return;
+    const isMedium = header.classList.contains('edit-medium');
+    const isRecording = header.classList.contains('edit-recording') && Boolean(recording);
     const appliedKey = 'repeat-edit-applied:' + editId;
     if (GM_getValue(appliedKey, false)) return;
+    if (!isMedium && !isRecording) {
+        const note = document.createElement('small');
+        note.style.marginLeft = '10px';
+        note.textContent = 'Repeat edit: this edit type is not supported yet.';
+        (header.querySelector('h1') || header).append(note);
+        return;
+    }
+
+    // Tracklist edits are replayed inside the release editor (next module).
+    async function repeatMedium() {
+        const release = row('Medium:')?.querySelector('a[href*="/release/"]')
+            ?.getAttribute('href').match(/\/release\/([0-9a-f-]{36})/)?.[1];
+        const response = await fetch(`/edit/${editId}/data`, { credentials: 'same-origin' });
+        if (!response.ok) throw new Error(`Could not load the edit data (HTTP ${response.status}).`);
+        const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+        const text = page.querySelector('#content')?.textContent || '';
+        const data = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+        if (!release || !data.old?.tracklist || !data.new?.tracklist) {
+            throw new Error('Only tracklist changes of a medium edit can be repeated.');
+        }
+        GM_setValue('repeat-edit-pending', JSON.stringify({
+            editId,
+            status: status.trim(),
+            release,
+            mediumId: data.entity_id,
+            old: data.old.tracklist,
+            new: data.new.tracklist,
+        }));
+        location.assign(`/release/${release}/edit?repeat_edit=${editId}`);
+    }
 
     // Credited names are the links; join phrases are the text between them.
     function readCredit(cell) {
@@ -21390,7 +21421,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     button.addEventListener('click', async () => {
         button.disabled = true;
         try {
-            await repeat();
+            await (isMedium ? repeatMedium() : repeat());
         } catch (error) {
             alert('Repeat edit: ' + error.message);
         }
@@ -21402,6 +21433,141 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     button.style.margin = '0';
     wrapper.append(button);
     (header.querySelector('h1') || header).append(wrapper);
+})();
+
+// Repeat Edit for "Edit medium": restore track titles, numbers, lengths and
+// artist credits in the release editor. Only values still matching the edit's
+// old state are changed. Nothing is submitted.
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    const editId = new URLSearchParams(location.search).get('repeat_edit');
+    if (!editId || !/^\/release\/[0-9a-f-]{36}\/edit\/?$/.test(location.pathname)) return;
+    let pending;
+    try {
+        pending = JSON.parse(GM_getValue('repeat-edit-pending', 'null'));
+    } catch {
+        return;
+    }
+    if (pending?.editId !== editId || !location.pathname.includes(pending.release)) return;
+
+    const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const note = document.createElement('p');
+    note.setAttribute('role', 'status');
+    note.textContent = `Repeating edit #${editId}...`;
+    (document.querySelector('#content h1')?.parentElement || document.querySelector('#content')).append(note);
+
+    async function until(read) {
+        for (let attempt = 0; attempt < 120; attempt++) {
+            const value = read();
+            if (value) return value;
+            await sleep(250);
+        }
+        throw new Error('The release editor did not finish loading.');
+    }
+
+    const sameCredit = (current, wanted) => current.length === wanted.length &&
+        current.every((name, index) =>
+            String(name.artist?.id) === String(wanted[index].artist.id) &&
+            name.name === wanted[index].name &&
+            (name.joinPhrase || '') === (wanted[index].join_phrase || ''));
+
+    const artists = new Map();
+    // Edit data has numeric artist IDs; the editor needs the full artist.
+    async function findArtist(wanted, known) {
+        const id = String(wanted.id);
+        if (known.has(id)) return known.get(id);
+        if (!artists.has(id)) {
+            const response = await fetch(`/ws/js/artist?q=${encodeURIComponent(wanted.name)}&direct=false&limit=50`,
+                { credentials: 'same-origin' });
+            const found = response.ok ? await response.json() : [];
+            artists.set(id, found.find(artist => String(artist.id) === id) || null);
+            await sleep(1000);
+        }
+        return artists.get(id);
+    }
+
+    async function apply() {
+        const editor = await until(() => page.MB?.releaseEditor?.rootField?.release?.() && page.MB.releaseEditor);
+        const medium = await until(() => editor.rootField.release().mediums()
+            .find(item => item.id === pending.mediumId));
+        if (!medium.loaded()) medium.loadTracks();
+        await until(() => medium.loaded() && medium.tracks().length);
+
+        const tracks = new Map(medium.tracks().map(track => [track.id, track]));
+        const known = new Map();
+        for (const track of medium.tracks()) {
+            for (const name of track.artistCredit().names) {
+                if (name.artist?.id) known.set(String(name.artist.id), name.artist);
+            }
+        }
+
+        let applied = 0;
+        const skipped = [];
+        const fields = [
+            ['name', 'name', 'title'],
+            ['number', 'number', 'number'],
+            ['length', 'length', 'length'],
+        ];
+        for (const wanted of pending.new) {
+            const before = pending.old.find(track => track.id === wanted.id);
+            const track = tracks.get(wanted.id);
+            if (!before || !track) {
+                skipped.push(`track ${wanted.number}: added or removed`);
+                continue;
+            }
+            for (const [key, observable, label] of fields) {
+                if (before[key] === wanted[key] || track[observable]() === wanted[key]) continue;
+                if (track[observable]() !== before[key]) {
+                    skipped.push(`track ${wanted.number}: ${label} changed since`);
+                    continue;
+                }
+                if (key === 'length') track.formattedLength?.(
+                    `${Math.floor(Math.round(wanted.length / 1000) / 60)}:` +
+                    String(Math.round(wanted.length / 1000) % 60).padStart(2, '0'));
+                track[observable](wanted[key]);
+                applied++;
+            }
+            if (before.position !== wanted.position) skipped.push(`track ${wanted.number}: moved`);
+            if (before.recording_id !== wanted.recording_id) skipped.push(`track ${wanted.number}: recording`);
+
+            const oldNames = before.artist_credit.names;
+            const newNames = wanted.artist_credit.names;
+            if (JSON.stringify(oldNames) === JSON.stringify(newNames)) continue;
+            const current = track.artistCredit().names;
+            if (sameCredit(current, newNames)) continue;
+            if (!sameCredit(current, oldNames)) {
+                skipped.push(`track ${wanted.number}: artist changed since`);
+                continue;
+            }
+            const names = [];
+            for (const name of newNames) {
+                const artist = await findArtist(name.artist, known);
+                if (!artist) break;
+                names.push({ artist, name: name.name, joinPhrase: name.join_phrase || '' });
+            }
+            if (names.length !== newNames.length) {
+                skipped.push(`track ${wanted.number}: artist not found`);
+                continue;
+            }
+            track.artistCredit({ names });
+            applied++;
+        }
+
+        const skippedText = skipped.length ? ` Skipped: ${skipped.join('; ')}.` : '';
+        if (!applied) {
+            if (!skipped.length) GM_setValue('repeat-edit-applied:' + editId, true);
+            note.textContent = `Repeat edit #${editId}: nothing to change.${skippedText}`;
+            return;
+        }
+        editor.rootField.editNote?.(`Repeating edit ${location.origin}/edit/${editId} (${pending.status}).\n` +
+            'Script: https://github.com/karpuzikov/userscripts');
+        note.textContent = `Repeat edit #${editId}: ${applied} change(s) restored. Review them, then submit.${skippedText}`;
+    }
+
+    apply().catch(error => {
+        note.textContent = `Repeat edit failed: ${error.message}`;
+    });
 })();
 
 })();
