@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.77
+// @version      1.0.78
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21458,7 +21458,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     note.style.marginLeft = '10px';
     note.setAttribute('role', 'status');
     note.textContent = `Repeating edit #${editId}...`;
-    (document.querySelector('h1') || document.body).append(note);
+    (document.querySelector('.subheader') || document.querySelector('h1') || document.body).append(note);
 
     async function until(read) {
         for (let attempt = 0; attempt < 120; attempt++) {
