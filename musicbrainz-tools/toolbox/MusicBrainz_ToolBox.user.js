@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.99
+// @version      1.0.100
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21830,7 +21830,9 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const plain = String(title).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')
             .replace(/œ/g, 'oe').replace(/æ/g, 'ae').replace(/&/g, 'and')
             .replace(/[([](?:feat|ft)\b[^)\]]*[)\]]/g, '');
-        const bare = plain.replace(/[([]original(?: (?:mix|version))?[)\]]/g, '');
+        // Tags that name the same recording.
+        const bare = plain.replace(/\brmx\b/g, 'remix')
+            .replace(/[([](?:original(?: (?:mix|version))?|radio edit|pilule bleue)[)\]]/g, '');
         return bare.replace(/[^\p{L}\p{N}]/gu, '') || plain.trim();
     };
     // One letter added, dropped or changed ("Imposible" / "Impossible") is a
@@ -22116,8 +22118,32 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                     });
                     box.append(' ⚠ manual review ', create);
                 }
+                // Any row can be pointed at a recording picked by hand.
+                const pick = rowButton();
+                pick.textContent = 'Set recording';
+                pick.addEventListener('click', () => choose(item, box, pick));
+                box.append(' ', pick);
                 item.cell.append(box);
             }
+        }
+
+        async function choose(item, box, pick) {
+            if (state !== 'ready') return;
+            const input = prompt(`Recording link or MBID for ${item.number} “${item.track.title}”:`);
+            if (!input) return;
+            const gid = input.match(/(?:^\s*|\/recording\/)([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/i)?.[1]
+                .toLowerCase();
+            const entity = gid && gid !== single ? await json(`/ws/js/entity/${gid}`) : null;
+            if (entity?.entityType !== 'recording') {
+                status.textContent = 'That is not a link or MBID of another recording.';
+                return;
+            }
+            if (state !== 'ready') return;
+            queue.set(item, entity.gid);
+            item.byHand = true;
+            box.replaceChildren(' → ', link(`/recording/${entity.gid}`,
+                `${entity.name} ${clock(entity.length)}`), ' (set by hand) ', pick);
+            ready();
         }
 
         function submit() {
@@ -22125,7 +22151,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             for (const [item, to] of queue) {
                 releases.set(item.release, [...(releases.get(item.release) || []), {
                     medium: item.medium, track: item.track.id, from: single, to,
-                    label: `${item.number} “${item.track.title}”`,
+                    label: `${item.number} “${item.track.title}”${item.byHand ? ' (recording chosen by hand)' : ''}`,
                 }]);
             }
             const done = new Set();
