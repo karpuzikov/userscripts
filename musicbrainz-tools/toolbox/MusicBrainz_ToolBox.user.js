@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.78
+// @version      1.0.79
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21478,6 +21478,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     // Edit data has numeric artist IDs; load the artists linked on the edit
     // page and match them by ID. The name search covers any not linked there.
     const unread = [...(pending.artistGids || [])];
+    const merged = [];
     async function findArtist(wanted, known) {
         const id = String(wanted.id);
         async function load(url) {
@@ -21488,11 +21489,56 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 if (artist?.entityType === 'artist' || artist?.gid) known.set(String(artist.id), artist);
             }
         }
+        if (known.has(id)) return known.get(id);
         while (!known.has(id) && unread.length) await load(`/ws/js/entity/${unread.shift()}`);
         if (!known.has(id)) {
             await load(`/ws/js/artist?q=${encodeURIComponent(wanted.name)}&direct=false&limit=50`);
         }
-        return known.get(id) || null;
+        return known.get(id) || findMergeTarget(wanted, known);
+    }
+
+    // A merged artist's old ID only survives in the merge edit's data. Search
+    // artists matching its name, then read their "Merge artists" edits.
+    async function findMergeTarget(wanted, known) {
+        const id = String(wanted.id);
+        async function read(url) {
+            await sleep(1000);
+            const response = await fetch(url, { credentials: 'same-origin' });
+            return response.ok ? response.text() : '';
+        }
+        const parse = text => new DOMParser().parseFromString(text, 'text/html');
+        const found = JSON.parse(await read(
+            `/ws/js/artist?q=${encodeURIComponent(wanted.name)}&direct=false&limit=5`) || '[]');
+        for (const candidate of found.filter(artist => artist.gid)) {
+            const query = new URLSearchParams({
+                order: 'desc',
+                negation: '0',
+                combinator: 'and',
+                'conditions.0.field': 'type',
+                'conditions.0.operator': '=',
+                'conditions.0.args': '4', // merge artists
+                'conditions.1.field': 'artist',
+                'conditions.1.operator': '=',
+                'conditions.1.name': candidate.name,
+                'conditions.1.args.0': candidate.id,
+            });
+            const edits = new Set([...parse(await read(`/search/edits?${query}`))
+                .querySelectorAll('.edit-header a[href^="/edit/"]')]
+                .map(link => link.getAttribute('href').match(/\/edit\/(\d+)$/)?.[1])
+                .filter(Boolean));
+            for (const edit of [...edits].slice(0, 10)) {
+                const raw = parse(await read(`/edit/${edit}/data`)).querySelector('#edit-raw-data');
+                const data = JSON.parse(raw?.textContent || 'null');
+                if (String(data?.new_entity?.id) === String(candidate.id) &&
+                        data.old_entities?.some(old => String(old.id) === id)) {
+                    known.set(id, candidate);
+                    merged.push(`${wanted.name} is now ${candidate.name} (edit #${edit})`);
+                    return candidate;
+                }
+            }
+        }
+        known.set(id, null);
+        return null;
     }
 
     async function apply() {
@@ -21524,6 +21570,16 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 skipped.push(`track ${wanted.number}: added or removed`);
                 continue;
             }
+            const recording = track.recording();
+            const keepRecording = () => {
+                if (!recording?.gid) return;
+                // The editor unlinks a recording when the track differs from
+                // these saved values, so move them to the restored values.
+                track.name.saved = track.name.peek();
+                track.length.saved = track.length.peek();
+                track.recording(recording);
+                track.hasNewRecording(false);
+            };
             for (const [key, observable, label] of fields) {
                 if (before[key] === wanted[key] || track[observable]() === wanted[key]) continue;
                 if (track[observable]() !== before[key]) {
@@ -21534,6 +21590,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                     `${Math.floor(Math.round(wanted.length / 1000) / 60)}:` +
                     String(Math.round(wanted.length / 1000) % 60).padStart(2, '0'));
                 track[observable](wanted[key]);
+                keepRecording();
                 applied++;
             }
             if (before.position !== wanted.position) skipped.push(`track ${wanted.number}: moved`);
@@ -21555,14 +21612,16 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 names.push({ artist, name: name.name, joinPhrase: name.join_phrase || '' });
             }
             if (names.length !== newNames.length) {
-                skipped.push(`track ${wanted.number}: an artist was removed or merged`);
+                skipped.push(`track ${wanted.number}: an artist was removed`);
                 continue;
             }
             track.artistCredit({ names });
+            keepRecording();
             applied++;
         }
 
-        const skippedText = skipped.length ? ` Skipped: ${skipped.join('; ')}.` : '';
+        const skippedText = (merged.length ? ` Merged since: ${merged.join('; ')}.` : '') +
+            (skipped.length ? ` Skipped: ${skipped.join('; ')}.` : '');
         if (!applied) {
             if (!skipped.length) GM_setValue('repeat-edit-applied:' + editId, true);
             note.textContent = `Repeat edit #${editId}: nothing to change.${skippedText}`;
