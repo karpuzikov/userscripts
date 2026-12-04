@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.97
+// @version      1.0.98
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21783,7 +21783,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                         if (!track || row.dataset.mbtbLinkChecked) continue;
                         row.dataset.mbtbLinkChecked = '1';
                         const marked = [];
-                        if (norm(track.title) !== norm(track.recording.title)) {
+                        if (!sameTitle(track.title, track.recording.title)) {
                             marked.push([row.cells[1], 'rgba(255, 90, 90, 0.35)']);
                         }
                         if (gap(track.length, track.recording.length) >= 8000) {
@@ -21829,11 +21829,24 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const plain = String(title).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')
             .replace(/œ/g, 'oe').replace(/æ/g, 'ae').replace(/&/g, 'and')
             .replace(/[([](?:feat|ft)\b[^)\]]*[)\]]/g, '');
-        return plain.replace(/[^\p{L}\p{N}]/gu, '') || plain.trim();
+        const bare = plain.replace(/[([]original(?: (?:mix|version))?[)\]]/g, '');
+        return bare.replace(/[^\p{L}\p{N}]/gu, '') || plain.trim();
+    };
+    // One letter added, dropped or changed ("Imposible" / "Impossible") is a
+    // spelling variant, not a wrong link. Numbers must still match exactly.
+    const sameTitle = (first, second) => {
+        const a = norm(first);
+        const b = norm(second);
+        if (a === b) return true;
+        if (Math.min(a.length, b.length) < 6 || Math.abs(a.length - b.length) > 1 ||
+                a.replace(/\D/g, '') !== b.replace(/\D/g, '')) return false;
+        let start = 0;
+        while (a[start] === b[start]) start++;
+        return a.slice(start + (a.length >= b.length)) === b.slice(start + (b.length >= a.length));
     };
     // Whole seconds, as the pages show them.
     const gap = (a, b) => a && b ? Math.abs(Math.round(a / 1000) - Math.round(b / 1000)) * 1000 : 0;
-    const wrong = track => norm(track.title) !== norm(track.recording.title) ||
+    const wrong = track => !sameTitle(track.title, track.recording.title) ||
         gap(track.length, track.recording.length) >= 8000;
 
     // Recording page: mark mismatching tracks at once, from the page itself.
@@ -21847,7 +21860,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             if (!title || !row.cells[0]?.querySelector('a[href*="/track/"]')) continue;
             const [, name, time] = row.cells;
             const marked = [];
-            if (norm(name.textContent) !== norm(title)) marked.push([name, 'Track title differs from the recording', 'rgba(255, 90, 90, 0.35)']);
+            if (!sameTitle(name.textContent, title)) marked.push([name, 'Track title differs from the recording', 'rgba(255, 90, 90, 0.35)']);
             if (gap(ms(time.textContent), length) >= 8000) {
                 marked.push([time, 'Length differs from the recording by 8 s or more', 'rgba(255, 170, 0, 0.4)']);
             }

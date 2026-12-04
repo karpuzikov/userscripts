@@ -197,3 +197,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.96: generated edit notes are added once; deleting them no longer brings them back.
 
 - 1.0.97: clearer search progress text.
+
+- 1.0.98: one-letter spelling variants and "(original)" are no longer flagged as wrong links.
