@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.72
+// @version      1.0.73
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21266,5 +21266,106 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
     });
     (setlistVenueLink?.closest('h1') || document.querySelector('h1') || document.body).after(setlistCopyButton);
 }
+
+// ============================================================================
+// Repeat Edit (MBS-14363): reopen a failed or cancelled "Edit recording" edit
+// as a prefilled recording edit form. The user reviews and submits it.
+// ============================================================================
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    const editId = location.pathname.match(/^\/edit\/(\d+)\/?$/)?.[1];
+    const header = document.querySelector('.edit-header.edit-recording');
+    const status = document.querySelector('.edit-status dd')?.textContent || '';
+    const table = document.querySelector('table.details');
+    if (!editId || !header || !table || !/fail|cancel|error/i.test(status)) return;
+
+    const row = label => [...table.querySelectorAll('tr')]
+        .find(tr => tr.querySelector('th')?.textContent.trim() === label);
+    const recording = row('Recording:')?.querySelector('a[href*="/recording/"]')
+        ?.getAttribute('href').match(/\/recording\/([0-9a-f-]{36})/)?.[1];
+    if (!recording) return;
+
+    // Credited names are the links; join phrases are the text between them.
+    function readCredit(cell) {
+        const names = [];
+        for (const node of cell?.querySelector('bdi')?.childNodes || []) {
+            const element = node.nodeType === 1;
+            if (element && node.classList.contains('comment')) continue;
+            const link = element && (node.matches('a') ? node : node.querySelector('a'));
+            const mbid = link && link.getAttribute('href').match(/\/artist\/([0-9a-f-]{36})/)?.[1];
+            if (mbid) names.push({ mbid, name: link.textContent, join: '' });
+            else if (!element && names.length) names[names.length - 1].join += node.textContent;
+            else if (node.textContent.trim()) return null; // e.g. a removed artist
+        }
+        return names.length ? names : null;
+    }
+
+    async function repeat() {
+        const target = new URL(`/recording/${recording}/edit`, location.origin);
+        const set = (field, value) => target.searchParams.set('edit-recording.' + field, value);
+        const skipped = [];
+        let changes = 0;
+
+        for (const tr of table.querySelectorAll('tr')) {
+            const label = tr.querySelector('th')?.textContent.trim();
+            const cell = tr.querySelector('td.new');
+            if (!cell) continue;
+            const field = { 'Name:': 'name', 'Length:': 'length', 'Disambiguation:': 'comment' }[label];
+            if (field) {
+                set(field, cell.textContent.trim());
+                changes++;
+                continue;
+            }
+            if (label !== 'Artist:') {
+                skipped.push(label);
+                continue;
+            }
+            const names = readCredit(cell);
+            const artists = names && await Promise.all(names.map(async credit => {
+                const response = await fetch(`/ws/js/entity/${credit.mbid}`, { credentials: 'same-origin' });
+                return response.ok ? response.json() : null;
+            }));
+            if (!artists || artists.some(artist => !artist?.id)) {
+                skipped.push('Artist: (an artist no longer exists)');
+                continue;
+            }
+            names.forEach((credit, index) => {
+                const prefix = `artist_credit.names.${index}.`;
+                set(prefix + 'name', credit.name);
+                set(prefix + 'join_phrase', credit.join);
+                set(prefix + 'artist.name', artists[index].name);
+                set(prefix + 'artist.id', artists[index].id);
+            });
+            // Blank leftover slots so a shorter credit does not keep old artists.
+            const current = await (await fetch(`/ws/js/entity/${recording}`, { credentials: 'same-origin' })).json();
+            for (let index = names.length; index < (current.artistCredit?.names.length || 0); index++) {
+                for (const key of ['name', 'join_phrase', 'artist.name', 'artist.id']) {
+                    set(`artist_credit.names.${index}.${key}`, '');
+                }
+            }
+            changes++;
+        }
+
+        if (!changes) throw new Error('Nothing in this edit can be repeated.');
+        if (skipped.length && !confirm('These changes will be skipped: ' + skipped.join(', ') + ' Continue?')) return;
+        set('edit_note', `Repeating edit ${location.origin}/edit/${editId} (${status.trim()}).\n` +
+            'Script: https://github.com/karpuzikov/userscripts');
+        location.assign(target.href);
+    }
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Repeat edit';
+    button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+            await repeat();
+        } catch (error) {
+            alert('Repeat edit: ' + error.message);
+        }
+        button.disabled = false;
+    });
+    header.after(button);
+})();
 
 })();
