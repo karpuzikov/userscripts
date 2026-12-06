@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title Corrupt Video Verifier v1.0.4 - Under construction
+title Corrupt Video Verifier v1.0.5 - Under construction
 
 rem Drop video folders (scan) or video files (single check) onto this .bat, or double-click it.
 rem No CALL/GOTO labels are used so GitHub Raw LF line endings cannot break execution.
@@ -81,7 +81,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$CorruptVideoVerifierVersion = "1.0.4"
+$CorruptVideoVerifierVersion = "1.0.5"
 
 $VideoExtensions = @(
     ".mp4", ".m4v", ".mov", ".qt", ".3gp", ".3g2", ".f4v", ".mkv", ".webm", ".avi", ".divx",
@@ -509,7 +509,7 @@ function Install-MissingTool([string]$Name, [string]$WingetId, [string[]]$Fallba
     }
     if (-not $winget) { throw "$Name was not found and WinGet is not available. Install $WingetId manually, then run this again." }
     Write-Host "[SETUP] $Name was not found. Installing $WingetId..." -ForegroundColor Yellow
-    & $winget install --id $WingetId -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+    & $winget install --id $WingetId -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Host
     $wingetExitCode = $LASTEXITCODE
     $path = Resolve-Executable $Name $FallbackPatterns
     if (-not $path) { throw "$WingetId was installed (winget exit code $wingetExitCode) but $Name was still not found. Run: winget install --id $WingetId -e" }
