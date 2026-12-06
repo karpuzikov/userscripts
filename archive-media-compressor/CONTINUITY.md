@@ -278,3 +278,8 @@
 - Removed the ANSI scroll-region status rows (they corrupted the log in a real console). Progress (spinner, done/found, saved, elapsed, files in progress, "[Esc / Q = stop]") now lives in the window title only.
 - Stop key: Esc or Q is read with GetAsyncKeyState while the console window is in front (ReadKey from a side thread gave no reaction). Prints "*** STOP pressed ***" at once, kills ffmpeg/ffprobe/magick, exits. NOT tested with a real key press.
 - Log lines: unchanged files print just "[COPY] path" (Replace mode: "[SKIP] path"). The 100 KiB rule is kept, silently.
+
+## Change - v6.0.66
+- Per-file percent in the title bar ("file.mp4 37
+## Change - v6.0.66
+- Per-file percent in the title bar ("file.mp4 37%") and an overall [###-------] bar. ffmpeg runs with -progress pipe:2 -nostats; progress lines are filtered out of the error text; duration comes from ffprobe. Parsing tested on a real ffmpeg encode (32,80,99); full script NOT run in a console.
