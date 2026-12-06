@@ -19,6 +19,7 @@
 ## Tests
 - 2026-12-06 Windows run on a fixture folder (empty, truncated MP4, no-moov MP4, JPEG named .mp4, cut MKV, 2 good files): all classified as expected. Run with FFmpeg from digiKam.
 - 2026-12-06 `DELETE` tested on a fixture copy: removed only the 2 corrupt files.
+- 2026-12-06 v1.0.3 first build failed to compile (bad C# char literal); fixed, dropped-folder scan re-run OK.
 - NOT RUN: interactive checklist (arrow keys) in a real console - syntax only checked.
 - NOT RUN: drag/drop, `[M]` move and `[U]` undo on real files, Windows Terminal links, HEIC-brand edge cases.
 

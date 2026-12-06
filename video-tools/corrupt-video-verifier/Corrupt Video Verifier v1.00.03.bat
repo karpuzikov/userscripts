@@ -163,7 +163,7 @@ public static class CorruptVideoVerifierEngine
     public static CorruptVideoVerifierFolderScan CollectVideos(string root, string[] extensions, string[] excludedFolders)
     {
         var wanted = new HashSet<string>(extensions, StringComparer.OrdinalIgnoreCase);
-        var excluded = new HashSet<string>((excludedFolders ?? new string[0]).Select(f => f.TrimEnd('\', '/')), StringComparer.OrdinalIgnoreCase);
+        var excluded = new HashSet<string>((excludedFolders ?? new string[0]).Select(f => f.TrimEnd('\\', '/')), StringComparer.OrdinalIgnoreCase);
         var scan = new CorruptVideoVerifierFolderScan();
         var pending = new Stack<string>();
         pending.Push(root);
@@ -180,7 +180,7 @@ public static class CorruptVideoVerifierEngine
                     if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                     if ((info.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == (FileAttributes.Hidden | FileAttributes.System)) continue;
                     if (info.Name.EndsWith("_CORRUPTED", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (excluded.Contains(info.FullName.TrimEnd('\', '/'))) continue;  // unticked in the folder list
+                    if (excluded.Contains(info.FullName.TrimEnd('\\', '/'))) continue;  // unticked in the folder list
                     if (info.Name.Equals("!temp", StringComparison.OrdinalIgnoreCase)) continue;  // rule: content of "!temp" folders is never scanned
                     pending.Push(child);
                 }
@@ -894,11 +894,11 @@ try {
     Write-Section "Scan (read-only)"
     $items = [Collections.Generic.List[object]]::new()
     foreach ($source in $sources) {
-        $found = [CorruptVideoVerifierEngine]::CollectVideos($source, [string[]]$VideoExtensions, [string[]]@($excludedBySource[$source]))
+        $found = [CorruptVideoVerifierEngine]::CollectVideos($source, [string[]]$VideoExtensions, [string[]]@($excludedBySource[$source] | Where-Object { $_ }))
         foreach ($folder in $found.UnreadableFolders) { Write-Finding "error" $folder "Folder could not be read - its videos were not checked" }
         foreach ($path in $found.Files) { $items.Add([pscustomobject]@{ Source = $source; Path = $path }) }
-        if (@($excludedBySource[$source]).Count) { Write-Host ("Skipped folders: {0}" -f @($excludedBySource[$source]).Count) -ForegroundColor DarkGray }
-        Write-RunLog "Folder $source : $($found.Files.Count) videos | skipped: $(@($excludedBySource[$source]) -join '; ')"
+        if (@($excludedBySource[$source] | Where-Object { $_ }).Count) { Write-Host ("Skipped folders: {0}" -f @($excludedBySource[$source] | Where-Object { $_ }).Count) -ForegroundColor DarkGray }
+        Write-RunLog "Folder $source : $($found.Files.Count) videos | skipped: $(@($excludedBySource[$source] | Where-Object { $_ }) -join '; ')"
     }
     $logicalCpu = [Math]::Max(1, [Environment]::ProcessorCount)
     $storageTypes = @($sources | ForEach-Object { Get-StorageType $_ } | Select-Object -Unique)
