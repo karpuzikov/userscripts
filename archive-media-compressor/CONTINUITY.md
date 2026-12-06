@@ -264,3 +264,6 @@
 ## Change - v6.0.61
 - Re-encodes (JPG photos, video) that save less than 100 KiB are rejected and the original is kept (format conversions to JPG/PNG still always commit). Threshold lives in the base64 precommit patch in the .bat head.
 - Unchanged copies (0 B saved) are no longer listed in the log. NOT run.
+
+## Change - v6.0.62
+- Live status: two bottom rows reserved with an ANSI scroll region (spinner, done/found, bar, saved, elapsed, files in progress), redrawn by its own thread. Rendering of the status text was tested with a mock; NOT seen in a real console. Region is reset on finish, stop and before prompts.
