@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.55.bat` (semantic version 6.0.55), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.51.bat`.
+- Current working build: `ArchiveMedia v6.00.56.bat` (semantic version 6.0.56), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.55.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -242,3 +242,8 @@
 - Time-boxed benchmark (45 s total, 12 s per encoder, 120 synthetic 1080p frames) compares GPU vs CPU; CPU wins only if >=1.5x faster than the GPU (it also runs analysis). Result cached in `Documents\Karpuzikov Tools\ArchiveMedia\benchmark.json`, keyed by CPU, GPU+driver and FFmpeg version; `ARCHIVEMEDIA_REBENCHMARK=1` or deleting the file repeats it.
 - Failure reasons are shown (verbose rerun). Driver problems (NVENC API/driver too old, NVENC unusable, AMF) print a `NOTICE:` telling the user to update the driver or install an older FFmpeg.
 - Tested on this PC only (RTX 5070 Ti + i5-13600KF: av1_nvenc 95 fps vs libx265 50 fps, cache reused on 2nd run). NOT RUN: a slow-CPU / no-GPU machine, the AMD path, and the real laptop. Images are still processed by ImageMagick on the CPU only; no image GPU/benchmark yet.
+
+## Benchmark-built cascade - ArchiveMedia v6.0.56 (2026-12-06)
+- User correction: do not use a fixed tier order. First run benchmarks every available encoder (NVENC, AMF, libx265, QSV; best codec per family, time-boxed 45 s), then the cascade is the measured ranking, fastest first. CPU and Intel iGPU speeds count 1/1.5 (they share the machine with analysis); too-slow encoders (timeout, CPU <2 fps) go last.
+- Cascade saved in `benchmark.json` (same cache key as v6.0.55). A cached encoder that no longer opens is skipped to the next one.
+- Runtime: if the first encoder fails on a file during `EncodeVideo`, the file is retried with the next encoder in the cascade. NOT RUN (code parses; only the benchmark/ranking was run, on the RTX 5070 Ti PC).
