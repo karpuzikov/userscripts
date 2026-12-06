@@ -270,3 +270,6 @@
 
 ## Change - v6.0.63
 - Stop key now shows a red STOP PRESSED banner in the status rows immediately, then kills ffmpeg/magick and closes; "[Esc / Q = stop]" hint always shown; key-watch errors are displayed instead of swallowed. NOT run in a real console; why the key got no reaction in v6.0.62 is unknown.
+
+## Change - v6.0.64
+- The saved benchmark is keyed on the script version: any new version re-runs the benchmark. When bumping the version, also change $ArchiveMediaScriptVersion in the payload ps1.
