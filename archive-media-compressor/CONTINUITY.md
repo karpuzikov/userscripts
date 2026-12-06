@@ -273,3 +273,8 @@
 
 ## Change - v6.0.64
 - The saved benchmark is keyed on the script version: any new version re-runs the benchmark. When bumping the version, also change $ArchiveMediaScriptVersion in the payload ps1.
+
+## Change - v6.0.65
+- Removed the ANSI scroll-region status rows (they corrupted the log in a real console). Progress (spinner, done/found, saved, elapsed, files in progress, "[Esc / Q = stop]") now lives in the window title only.
+- Stop key: Esc or Q is read with GetAsyncKeyState while the console window is in front (ReadKey from a side thread gave no reaction). Prints "*** STOP pressed ***" at once, kills ffmpeg/ffprobe/magick, exits. NOT tested with a real key press.
+- Log lines: unchanged files print just "[COPY] path" (Replace mode: "[SKIP] path"). The 100 KiB rule is kept, silently.
