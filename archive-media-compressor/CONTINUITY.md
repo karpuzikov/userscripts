@@ -260,3 +260,7 @@
 ## Change - v6.0.60
 - Stop key: Esc, Q or Ctrl+C during processing kills ffmpeg/ffprobe/magick and exits (watcher runs on its own thread). NOT run in a real console.
 - Saved benchmark carries a ranking-version stamp, so an old saved cascade is re-benchmarked automatically.
+
+## Change - v6.0.61
+- Re-encodes (JPG photos, video) that save less than 100 KiB are rejected and the original is kept (format conversions to JPG/PNG still always commit). Threshold lives in the base64 precommit patch in the .bat head.
+- Unchanged copies (0 B saved) are no longer listed in the log. NOT run.
