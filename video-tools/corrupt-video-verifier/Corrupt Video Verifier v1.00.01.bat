@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title Corrupt Video Verifier v1.0.0 - Under construction
+title Corrupt Video Verifier v1.0.1 - Under construction
 
 rem Drop video folders (scan) or video files (single check) onto this .bat, or double-click it.
 rem No CALL/GOTO labels are used so GitHub Raw LF line endings cannot break execution.
@@ -81,7 +81,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$CorruptVideoVerifierVersion = "1.0.0"
+$CorruptVideoVerifierVersion = "1.0.1"
 
 $VideoExtensions = @(
     ".mp4", ".m4v", ".mov", ".qt", ".3gp", ".3g2", ".f4v", ".mkv", ".webm", ".avi", ".divx",
@@ -179,6 +179,7 @@ public static class CorruptVideoVerifierEngine
                     if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                     if ((info.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == (FileAttributes.Hidden | FileAttributes.System)) continue;
                     if (info.Name.EndsWith("_CORRUPTED", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (info.Name.Equals("!temp", StringComparison.OrdinalIgnoreCase)) continue;  // rule: content of "!temp" folders is never scanned
                     pending.Push(child);
                 }
             }
