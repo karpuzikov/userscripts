@@ -2,7 +2,7 @@
 
 ## Purpose and current baseline
 - Product: Archive Media Compressor, under `karpuzikov/userscripts/archive-media-compressor/`.
-- Current working build: `ArchiveMedia v6.00.51.bat` (semantic version 6.0.51), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.50.bat`.
+- Current working build: `ArchiveMedia v6.00.55.bat` (semantic version 6.0.55), **Under construction ⚠️**, published on default `main`. Previous build: `version-history/ArchiveMedia v6.00.51.bat`.
 - Default branch: `main`. No alternate active branch is established.
 - A single versioned Windows .bat embeds a Base64 ZIP containing `ArchiveMedia.ps1`; the BAT bootstraps WinGet, PowerShell 7, FFmpeg/FFprobe, and ImageMagick; extracts payload into a temporary folder; then runs PowerShell. The BAT contains temporary source-repair/worker-tuning transformations in 6.0.13.
 - Project README: `archive-media-compressor/README.md`; repository-wide download/version table: root `README.md`.
@@ -235,3 +235,10 @@
 ## Thin transparent PNG edges - ArchiveMedia v6.0.51 (2026-12-03)
 - User: an opaque-looking PNG was kept as PNG; only its 2 leftmost columns were transparent. A transparent edge strip of up to 4 px per side with an opaque interior is now cropped and the PNG converted to JPG.
 - Not fixed: multi-page TIFF output, damaged JPEG error message.
+
+## Encoder cascade + first-run benchmark - ArchiveMedia v6.0.55 (2026-12-06)
+- Trigger: laptop (i7-12850HX + RTX A2000 + Intel UHD) fell back to Intel QSV because FFmpeg 9.1 NVENC needs NVIDIA driver 610+ and the laptop had an older one. The old `Test-Encoder` hid the reason.
+- Cascade: dedicated GPU (NVENC / AMF, best codec first AV1>HEVC>H.264) -> CPU libx265 -> Intel iGPU QSV only if nothing else works or the CPU is too slow (<2 fps on the 1080p test).
+- Time-boxed benchmark (45 s total, 12 s per encoder, 120 synthetic 1080p frames) compares GPU vs CPU; CPU wins only if >=1.5x faster than the GPU (it also runs analysis). Result cached in `Documents\Karpuzikov Tools\ArchiveMedia\benchmark.json`, keyed by CPU, GPU+driver and FFmpeg version; `ARCHIVEMEDIA_REBENCHMARK=1` or deleting the file repeats it.
+- Failure reasons are shown (verbose rerun). Driver problems (NVENC API/driver too old, NVENC unusable, AMF) print a `NOTICE:` telling the user to update the driver or install an older FFmpeg.
+- Tested on this PC only (RTX 5070 Ti + i5-13600KF: av1_nvenc 95 fps vs libx265 50 fps, cache reused on 2nd run). NOT RUN: a slow-CPU / no-GPU machine, the AMD path, and the real laptop. Images are still processed by ImageMagick on the CPU only; no image GPU/benchmark yet.
