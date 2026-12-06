@@ -1,6 +1,6 @@
 # Corrupt Video Verifier - continuity
 
-**Status:** v1.0.3 - Under construction ⚠️. Derived from Corrupt Image Verifier v2.4.5 (same console flow, quarantine, undo, rename, logs); only the engine is new.
+**Status:** v1.0.4 - Under construction ⚠️. Derived from Corrupt Image Verifier v2.4.5 (same console flow, quarantine, undo, rename, logs); only the engine is new.
 
 ## Behavior
 - Console `.bat` (PowerShell 7 + FFmpeg; FFmpeg installed with WinGet when missing). Drop folders to scan, files to check.
@@ -12,7 +12,7 @@
 
 - Rule (user, 2026-12-06): folders named `!temp` are always excluded from scans (any depth, case-insensitive).
 
-- After the move prompt: typing `DELETE` (exact case) permanently deletes the still-present confirmed-corrupt files after the same unchanged-since-scan check and fresh re-check. No undo.
+- After the move prompt: typing `delete` (any case, also accepted directly at the Move prompt) permanently deletes the still-present confirmed-corrupt files after the same unchanged-since-scan check and fresh re-check. No undo.
 
 - After picking a folder with the folder dialog: console checklist of its immediate subfolders (Up/Down, Space/Enter toggles, A all/none, `Continue` last row, all ticked). Unticked folders are skipped (quarantine paths unchanged). Dropped folders skip the checklist. Same feature as the image verifier user remembers (user, 2026-12-06).
 
