@@ -215,3 +215,5 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.105: artist scan lists songs with wrong links in the sidebar as it finds them.
 
 - 1.0.106: "mix" and "remix" (and "rmx") are treated as the same word.
+
+- 1.0.107: header search boxes stay on the account menu row and shrink instead of wrapping.

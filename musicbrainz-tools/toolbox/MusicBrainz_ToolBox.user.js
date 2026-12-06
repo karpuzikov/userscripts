@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.106
+// @version      1.0.107
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -1300,13 +1300,60 @@ function mbtbNote(current, what, url) {
     
         const style = document.createElement('style');
         style.textContent = `
-            .search-container.mb-quick-release-search-enabled {
-                display: flex;
+            /* The search boxes always share the row with the account menu and
+               shrink instead of wrapping under it. */
+            .header .right .top {
+                display: flex !important;
+                flex-wrap: nowrap !important;
                 align-items: flex-start;
-                flex-wrap: nowrap;
+            }
+
+            .header .right .top .links-container {
+                float: none !important;
+                flex: 0 0 auto;
+            }
+
+            .search-container.mb-quick-release-search-enabled {
+                display: flex !important;
+                float: none !important;
+                flex: 1 1 0;
+                flex-flow: row nowrap !important;
+                justify-content: flex-end;
+                align-items: flex-start;
                 min-width: 0;
             }
-    
+
+            .search-container.mb-quick-release-search-enabled > form[action="/search"] {
+                display: flex;
+                flex: 0 1 auto;
+                min-width: 0;
+                height: 25px;
+                margin-top: 5px !important;
+            }
+
+            /* MusicBrainz positions these absolutely; they could not shrink. */
+            .search-container.mb-quick-release-search-enabled > form[action="/search"] > :is(input:not([type="hidden"]), select, button) {
+                position: static !important;
+                float: none !important;
+                height: 25px;
+                margin: 0 0 0 -1px !important;
+            }
+
+            .search-container.mb-quick-release-search-enabled > form[action="/search"] > #headerid-query {
+                flex: 1 1 140px;
+                width: 140px;
+                min-width: 40px;
+            }
+
+            .search-container.mb-quick-release-search-enabled > form[action="/search"] > select {
+                flex: 0 1 116px;
+                min-width: 50px;
+            }
+
+            .search-container.mb-quick-release-search-enabled > form[action="/search"] > button {
+                flex: 0 0 30px;
+            }
+
             #${GROUP_ID} {
                 display: flex;
                 align-items: flex-start;
@@ -1321,7 +1368,7 @@ function mbtbNote(current, what, url) {
                 height: 25px;
                 margin-top: 5px !important;
                 flex: 0 1 180px;
-                min-width: 80px;
+                min-width: 55px;
             }
     
             #${GROUP_ID} input {
