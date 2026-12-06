@@ -1,6 +1,6 @@
 # Corrupt Video Verifier - continuity
 
-**Status:** v1.0.1 - Under construction ⚠️. Derived from Corrupt Image Verifier v2.4.5 (same console flow, quarantine, undo, rename, logs); only the engine is new.
+**Status:** v1.0.2 - Under construction ⚠️. Derived from Corrupt Image Verifier v2.4.5 (same console flow, quarantine, undo, rename, logs); only the engine is new.
 
 ## Behavior
 - Console `.bat` (PowerShell 7 + FFmpeg; FFmpeg installed with WinGet when missing). Drop folders to scan, files to check.
@@ -12,8 +12,11 @@
 
 - Rule (user, 2026-12-06): folders named `!temp` are always excluded from scans (any depth, case-insensitive).
 
+- After the move prompt: typing `DELETE` (exact case) permanently deletes the still-present confirmed-corrupt files after the same unchanged-since-scan check and fresh re-check. No undo.
+
 ## Tests
 - 2026-12-06 Windows run on a fixture folder (empty, truncated MP4, no-moov MP4, JPEG named .mp4, cut MKV, 2 good files): all classified as expected. Run with FFmpeg from digiKam.
+- 2026-12-06 `DELETE` tested on a fixture copy: removed only the 2 corrupt files.
 - NOT RUN: drag/drop, `[M]` move and `[U]` undo on real files, Windows Terminal links, HEIC-brand edge cases.
 
 ## Next

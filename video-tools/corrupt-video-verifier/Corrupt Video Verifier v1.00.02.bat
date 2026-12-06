@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title Corrupt Video Verifier v1.0.1 - Under construction
+title Corrupt Video Verifier v1.0.2 - Under construction
 
 rem Drop video folders (scan) or video files (single check) onto this .bat, or double-click it.
 rem No CALL/GOTO labels are used so GitHub Raw LF line endings cannot break execution.
@@ -81,7 +81,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$CorruptVideoVerifierVersion = "1.0.1"
+$CorruptVideoVerifierVersion = "1.0.2"
 
 $VideoExtensions = @(
     ".mp4", ".m4v", ".mov", ".qt", ".3gp", ".3g2", ".f4v", ".mkv", ".webm", ".avi", ".divx",
@@ -708,6 +708,21 @@ function Invoke-UndoLastMove($Manifest) {
     if ($remaining.Count) { Write-Host "$($remaining.Count) file(s) stay in the undo list; fix the reason above and run Undo again." -ForegroundColor Yellow }
 }
 
+# Permanent delete: same safety checks as the move (unchanged since the scan, fresh re-check still corrupt).
+function Remove-FindingPermanently($Finding) {
+    $file = [IO.FileInfo]::new($Finding.Path)
+    if (-not $file.Exists) { throw "File no longer exists" }
+    if ($file.LinkTarget) { throw "Symbolic link - left in place" }
+    if ($file.Length -ne $Finding.Size -or $file.LastWriteTimeUtc.Ticks -ne $Finding.WriteTicks) {
+        throw "Changed since the scan - left in place; scan again"
+    }
+    $recheck = [CorruptVideoVerifierEngine]::Classify($file.FullName, $FFmpeg)
+    if ($recheck.Status -ne "corrupt") {
+        throw "Re-check is $($StatusLabels[$recheck.Status]): $($recheck.Reason)"
+    }
+    [IO.File]::Delete($file.FullName)
+}
+
 function Start-RunLog([string]$Kind) {
     [void][IO.Directory]::CreateDirectory($LogsFolder)
     $name = "{0}-{1:yyyy-MM-dd-HH-mm-ss}-{2}.log" -f $Kind, (Get-Date), [guid]::NewGuid().ToString("N").Substring(0, 6)
@@ -923,6 +938,33 @@ try {
             }
             Write-Host ""
             Write-Host "Moved $moved of $($toMove.Count). To undo: run the .bat again and press U." -ForegroundColor $(if ($moved -eq $toMove.Count) { "Green" } else { "Yellow" })
+        }
+
+        # ---- Permanent delete (typed word, re-checked, NOT undoable) ----
+        $toDelete = @($toMove | Where-Object { [IO.File]::Exists($_.Path) })
+        if ($toDelete.Count) {
+            Write-Host ""
+            $answer = (Read-Host "Type DELETE to permanently delete $($toDelete.Count) corrupt file(s) (no undo) / Leave them [Enter]").Trim()
+            if ($answer -ceq "DELETE") {
+                $deleted = 0
+                foreach ($finding in $toDelete) {
+                    try {
+                        Remove-FindingPermanently $finding
+                        $deleted++
+                        Write-Host "[DELETED] " -ForegroundColor Green -NoNewline
+                        Write-Host $finding.Path
+                        Write-RunLog "[DELETED] $($finding.Path)"
+                    }
+                    catch {
+                        Write-Host "[LEFT IN PLACE] " -ForegroundColor Yellow -NoNewline
+                        Write-Host (Format-PathLink $finding.Path)
+                        Write-Host "    $($_.Exception.Message)" -ForegroundColor DarkGray
+                        Write-RunLog "[LEFT IN PLACE] $($finding.Path) | $($_.Exception.Message)"
+                    }
+                }
+                Write-Host ""
+                Write-Host "Deleted $deleted of $($toDelete.Count)." -ForegroundColor $(if ($deleted -eq $toDelete.Count) { "Green" } else { "Yellow" })
+            }
         }
     }
     elseif ($counts.warning -or $counts.unsupported -or $counts.error) {
