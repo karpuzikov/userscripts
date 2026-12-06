@@ -253,3 +253,6 @@
 
 ## Fix - v6.0.58
 - Cascade ranking crashed (strict mode: missing TooSlow property on a measured family). Now checked with ContainsKey.
+
+## Change - v6.0.59
+- Removed the 1.5x handicap on CPU and Intel iGPU. The cascade is now ranked purely by measured fps (timeouts and CPU under 2 fps still go last).
