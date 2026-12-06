@@ -1,0 +1,18 @@
+# Corrupt Video Verifier - continuity
+
+**Status:** v1.0.0 - Under construction ⚠️. Derived from Corrupt Image Verifier v2.4.5 (same console flow, quarantine, undo, rename, logs); only the engine is new.
+
+## Behavior
+- Console `.bat` (PowerShell 7 + FFmpeg; FFmpeg installed with WinGet when missing). Drop folders to scan, files to check.
+- CORRUPT (provable only): 0 bytes; MP4/MOV with a box running past EOF or no `moov` atom; unknown bytes FFmpeg cannot open.
+- WARNING: FFmpeg decode errors in a complete file (e.g. cut-off MKV), wrong extension, image data named as video (rename offered).
+- Full scan decodes every frame (default); `Q` = structure + first frame only.
+- Confirmed-corrupt files move on `[M]` to sibling `<folder>_CORRUPTED`, undo via `[U]` on next run.
+- Data: `Documents\Karpuzikov Tools\Corrupt Video Verifier` (settings, undo, logs).
+
+## Tests
+- 2026-12-06 Windows run on a fixture folder (empty, truncated MP4, no-moov MP4, JPEG named .mp4, cut MKV, 2 good files): all classified as expected. Run with FFmpeg from digiKam.
+- NOT RUN: drag/drop, `[M]` move and `[U]` undo on real files, Windows Terminal links, HEIC-brand edge cases.
+
+## Next
+- Test move/undo on real files, then drop "Under construction".
