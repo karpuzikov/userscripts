@@ -256,3 +256,7 @@
 
 ## Change - v6.0.59
 - Removed the 1.5x handicap on CPU and Intel iGPU. The cascade is now ranked purely by measured fps (timeouts and CPU under 2 fps still go last).
+
+## Change - v6.0.60
+- Stop key: Esc, Q or Ctrl+C during processing kills ffmpeg/ffprobe/magick and exits (watcher runs on its own thread). NOT run in a real console.
+- Saved benchmark carries a ranking-version stamp, so an old saved cascade is re-benchmarked automatically.
