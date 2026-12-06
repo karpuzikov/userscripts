@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title Corrupt Video Verifier v1.0.3 - Under construction
+title Corrupt Video Verifier v1.0.4 - Under construction
 
 rem Drop video folders (scan) or video files (single check) onto this .bat, or double-click it.
 rem No CALL/GOTO labels are used so GitHub Raw LF line endings cannot break execution.
@@ -81,7 +81,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$CorruptVideoVerifierVersion = "1.0.3"
+$CorruptVideoVerifierVersion = "1.0.4"
 
 $VideoExtensions = @(
     ".mp4", ".m4v", ".mov", ".qt", ".3gp", ".3g2", ".f4v", ".mkv", ".webm", ".avi", ".divx",
@@ -986,7 +986,7 @@ try {
         foreach ($source in $sources) {
             if (@($toMove | Where-Object Source -eq $source).Count) { Write-Host "  -> $(Get-QuarantineRoot $source)" -ForegroundColor DarkGray }
         }
-        $answer = (Read-Host "Move $($toMove.Count) corrupt file(s) to the _CORRUPTED folder(s) above [M] / Leave them [Enter]").Trim().ToUpperInvariant()
+        $answer = (Read-Host "Move $($toMove.Count) corrupt file(s) to the _CORRUPTED folder(s) above [M] / Delete permanently [type delete] / Leave them [Enter]").Trim().ToUpperInvariant()
         if ($answer -eq "M") {
             $moved = 0
             foreach ($finding in $toMove) {
@@ -1012,8 +1012,8 @@ try {
         $toDelete = @($toMove | Where-Object { [IO.File]::Exists($_.Path) })
         if ($toDelete.Count) {
             Write-Host ""
-            $answer = (Read-Host "Type DELETE to permanently delete $($toDelete.Count) corrupt file(s) (no undo) / Leave them [Enter]").Trim()
-            if ($answer -ceq "DELETE") {
+            if ($answer -ne "DELETE") { $answer = (Read-Host "Type delete to permanently delete $($toDelete.Count) corrupt file(s) (no undo) / Leave them [Enter]").Trim().ToUpperInvariant() }
+            if ($answer -eq "DELETE") {
                 $deleted = 0
                 foreach ($finding in $toDelete) {
                     try {
