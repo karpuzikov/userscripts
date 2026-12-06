@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.4.5
+// @version      1.5.1
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -44,8 +44,79 @@ function __bpMbActionLink(candidate, source) {
     const label = [candidate.title || candidate.id, candidate.disambiguation].filter(Boolean).join(' - ');
     link.title = 'Link Beatport relationships: ' + label;
     link.setAttribute('aria-label', link.title);
-    link.style.cssText = 'font: 600 13px/1.3 sans-serif; text-decoration: underline;';
+    link.style.cssText = 'display:inline-flex;align-items:center;font-weight:600;font-size:12px;line-height:1;font-family:inherit;color:#fff;text-decoration:none;padding:5px 11px;margin-left:6px;border:1px solid rgba(255,255,255,.28);border-radius:6px;background:rgba(255,255,255,.06);cursor:pointer;transition:background .12s ease,border-color .12s ease;';
+    link.addEventListener('mouseenter', () => { link.style.background = 'rgba(255,255,255,.14)'; link.style.borderColor = 'rgba(255,255,255,.5)'; });
+    link.addEventListener('mouseleave', () => { link.style.background = 'rgba(255,255,255,.06)'; link.style.borderColor = 'rgba(255,255,255,.28)'; });
     return link;
+}
+
+// Broken-chain logo: open the release's MusicBrainz edit page seeded with the Beatport link
+// (and the catalog number, when the release has none yet).
+function __bpMbExistingCatalogInfo(mbid) {
+    return new Promise(resolve => {
+        __bpMbGmXmlhttpRequest({
+            method: 'GET',
+            url: 'https://musicbrainz.org/ws/2/release/' + mbid + '?inc=labels&fmt=json',
+            timeout: 30000,
+            onload: response => {
+                try {
+                    resolve(JSON.parse(response.responseText)['label-info'] || []);
+                } catch {
+                    resolve(null);
+                }
+            },
+            onerror: () => resolve(null),
+            ontimeout: () => resolve(null),
+        });
+    });
+}
+
+function __bpMbAttachEditSeed(link, mbid, beatportUrl, getCatalogNumber) {
+    link.addEventListener('click', async event => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        const targetName = 'bpmb-edit-' + mbid;
+        const popup = window.open('', targetName);
+        if (!popup) {
+            window.open(link.href, '_blank', 'noopener');
+            return;
+        }
+        const fields = [
+            ['urls.0.url', beatportUrl],
+            ['urls.0.link_type', '74'],
+        ];
+        let catalogNumber = '';
+        try { catalogNumber = String(await getCatalogNumber() || '').trim(); } catch { /* optional */ }
+        if (catalogNumber) {
+            const info = await __bpMbExistingCatalogInfo(mbid);
+            const hasCatalog = (info || []).some(item => item['catalog-number']);
+            if (info && !hasCatalog) {
+                const label = info.find(item => item.label)?.label;
+                if (label) {
+                    fields.push(['labels.0.mbid', label.id], ['labels.0.name', label.name || '']);
+                }
+                fields.push(['labels.0.catalog_number', catalogNumber]);
+            }
+        }
+        fields.push(['edit_note', 'Added the Beatport release link' + (fields.length > 2 ? ' and catalog number' : '') +
+            '.\nSource: ' + beatportUrl +
+            '\nImporter: https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/beatport-musicbrainz-importer/Beatport_MusicBrainz_Importer.user.js']);
+        const form = document.createElement('form');
+        form.method = 'post';
+        form.action = 'https://musicbrainz.org/release/' + mbid + '/edit';
+        form.target = targetName;
+        form.style.display = 'none';
+        for (const [name, value] of fields) {
+            const input = document.createElement('input');
+            input.type = 'hidden';
+            input.name = name;
+            input.value = value;
+            form.appendChild(input);
+        }
+        document.body.appendChild(form);
+        form.submit();
+        form.remove();
+    });
 }
 
 function __bpMbSleep(ms) {
@@ -2306,14 +2377,17 @@ function __bpMbGmXmlhttpRequest(details) {
             }
             #${MB_RELEASE_INDICATOR_ID} .beatport-mb-broken-chain-badge {
                 position: absolute !important;
-                right: -2px !important;
-                bottom: -2px !important;
+                right: -6px !important;
+                bottom: -5px !important;
                 z-index: 2 !important;
-                width: 10px !important;
-                height: 10px !important;
-                overflow: visible !important;
-                font-size: 9px !important;
-                line-height: 10px !important;
+                width: 15px !important;
+                height: 15px !important;
+                overflow: hidden !important;
+                border-radius: 50% !important;
+                background: #1a1a1a !important;
+                box-shadow: 0 0 0 1px rgba(255,255,255,.35) !important;
+                font-size: 10px !important;
+                line-height: 15px !important;
                 text-align: center !important;
                 pointer-events: none !important;
                 filter: drop-shadow(0 1px 1px rgba(0,0,0,.9)) !important;
@@ -2391,6 +2465,7 @@ function __bpMbGmXmlhttpRequest(details) {
                 const unlinked = candidate.linkState === 'unlinked';
                 const link = document.createElement('a');
                 link.href = 'https://musicbrainz.org/release/' + candidate.id;
+                if (unlinked) __bpMbAttachEditSeed(link, candidate.id, resource, () => release?.catalog_number);
                 link.target = '_blank';
                 link.rel = 'noopener noreferrer';
                 if (unlinked) {
@@ -3784,11 +3859,11 @@ function __bpMbGmXmlhttpRequest(details) {
             'right: -2px !important;',
             'bottom: -2px !important;',
             'z-index: 2 !important;',
-            'width: 8px !important;',
-            'height: 8px !important;',
+            'width: 14px !important;',
+            'height: 14px !important;','border-radius: 50% !important;','background: #1a1a1a !important;','box-shadow: 0 0 0 1px rgba(255,255,255,.35) !important;',
             'overflow: visible !important;',
-            'font-size: 7px !important;',
-            'line-height: 8px !important;',
+            'font-size: 9px !important;',
+            'line-height: 14px !important;',
             'text-align: center !important;',
             'pointer-events: none !important;',
             'filter: drop-shadow(0 1px 1px rgba(0,0,0,.9)) !important;',
@@ -3843,6 +3918,7 @@ function __bpMbGmXmlhttpRequest(details) {
                 link.target = '_blank';
                 link.rel = 'noopener noreferrer';
                 link.href = 'https://musicbrainz.org/release/' + release.id;
+                if (unlinked) __bpMbAttachEditSeed(link, release.id, info.resource, () => catalogNumberForInfo(info));
 
                 const releaseLabel = release.disambiguation
                     ? (release.title || release.id) +
