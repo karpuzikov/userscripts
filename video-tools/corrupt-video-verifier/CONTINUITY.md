@@ -1,6 +1,6 @@
 # Corrupt Video Verifier - continuity
 
-**Status:** v1.0.0 - Under construction ⚠️. Derived from Corrupt Image Verifier v2.4.5 (same console flow, quarantine, undo, rename, logs); only the engine is new.
+**Status:** v1.0.1 - Under construction ⚠️. Derived from Corrupt Image Verifier v2.4.5 (same console flow, quarantine, undo, rename, logs); only the engine is new.
 
 ## Behavior
 - Console `.bat` (PowerShell 7 + FFmpeg; FFmpeg installed with WinGet when missing). Drop folders to scan, files to check.
@@ -9,6 +9,8 @@
 - Full scan decodes every frame (default); `Q` = structure + first frame only.
 - Confirmed-corrupt files move on `[M]` to sibling `<folder>_CORRUPTED`, undo via `[U]` on next run.
 - Data: `Documents\Karpuzikov Tools\Corrupt Video Verifier` (settings, undo, logs).
+
+- Rule (user, 2026-12-06): folders named `!temp` are always excluded from scans (any depth, case-insensitive).
 
 ## Tests
 - 2026-12-06 Windows run on a fixture folder (empty, truncated MP4, no-moov MP4, JPEG named .mp4, cut MKV, 2 good files): all classified as expected. Run with FFmpeg from digiKam.
