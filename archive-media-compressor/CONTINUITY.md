@@ -250,3 +250,6 @@
 
 ## Fix - v6.0.57
 - Benchmark crashed ("$settingsDir not set") when the script was started with a preset source: `$settingsDir` only existed in the interactive branch. Benchmark now computes its own `$benchDir`.
+
+## Fix - v6.0.58
+- Cascade ranking crashed (strict mode: missing TooSlow property on a measured family). Now checked with ContainsKey.
