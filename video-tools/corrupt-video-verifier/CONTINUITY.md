@@ -1,6 +1,6 @@
 # Corrupt Video Verifier - continuity
 
-**Status:** v1.0.4 - Under construction ⚠️. Derived from Corrupt Image Verifier v2.4.5 (same console flow, quarantine, undo, rename, logs); only the engine is new.
+**Status:** v1.0.5 - Under construction ⚠️. Derived from Corrupt Image Verifier v2.4.5 (same console flow, quarantine, undo, rename, logs); only the engine is new.
 
 ## Behavior
 - Console `.bat` (PowerShell 7 + FFmpeg; FFmpeg installed with WinGet when missing). Drop folders to scan, files to check.
@@ -25,3 +25,6 @@
 
 ## Next
 - Test move/undo on real files, then drop "Under construction".
+
+## Version history
+- 1.0.5: fixed first-run FFmpeg install - WinGet output leaked into the FFmpeg path and the scan crashed (output now goes to the console only). Not re-tested with a real fresh install.
