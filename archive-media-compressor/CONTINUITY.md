@@ -267,3 +267,6 @@
 
 ## Change - v6.0.62
 - Live status: two bottom rows reserved with an ANSI scroll region (spinner, done/found, bar, saved, elapsed, files in progress), redrawn by its own thread. Rendering of the status text was tested with a mock; NOT seen in a real console. Region is reset on finish, stop and before prompts.
+
+## Change - v6.0.63
+- Stop key now shows a red STOP PRESSED banner in the status rows immediately, then kills ffmpeg/magick and closes; "[Esc / Q = stop]" hint always shown; key-watch errors are displayed instead of swallowed. NOT run in a real console; why the key got no reaction in v6.0.62 is unknown.
