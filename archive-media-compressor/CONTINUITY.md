@@ -247,3 +247,6 @@
 - User correction: do not use a fixed tier order. First run benchmarks every available encoder (NVENC, AMF, libx265, QSV; best codec per family, time-boxed 45 s), then the cascade is the measured ranking, fastest first. CPU and Intel iGPU speeds count 1/1.5 (they share the machine with analysis); too-slow encoders (timeout, CPU <2 fps) go last.
 - Cascade saved in `benchmark.json` (same cache key as v6.0.55). A cached encoder that no longer opens is skipped to the next one.
 - Runtime: if the first encoder fails on a file during `EncodeVideo`, the file is retried with the next encoder in the cascade. NOT RUN (code parses; only the benchmark/ranking was run, on the RTX 5070 Ti PC).
+
+## Fix - v6.0.57
+- Benchmark crashed ("$settingsDir not set") when the script was started with a preset source: `$settingsDir` only existed in the interactive branch. Benchmark now computes its own `$benchDir`.
