@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.4.4
+// @version      1.4.5
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -2390,9 +2390,7 @@ function __bpMbGmXmlhttpRequest(details) {
             for (const candidate of releases) {
                 const unlinked = candidate.linkState === 'unlinked';
                 const link = document.createElement('a');
-                link.href = unlinked
-                    ? __bpMbActionsUrl(resource, candidate.id)
-                    : 'https://musicbrainz.org/release/' + candidate.id;
+                link.href = 'https://musicbrainz.org/release/' + candidate.id;
                 link.target = '_blank';
                 link.rel = 'noopener noreferrer';
                 if (unlinked) {
@@ -3844,9 +3842,7 @@ function __bpMbGmXmlhttpRequest(details) {
                 if (unlinked) link.className = 'beatport-mb-provider-link-missing';
                 link.target = '_blank';
                 link.rel = 'noopener noreferrer';
-                link.href = unlinked
-                    ? __bpMbActionsUrl(info.resource, release.id)
-                    : 'https://musicbrainz.org/release/' + release.id;
+                link.href = 'https://musicbrainz.org/release/' + release.id;
 
                 const releaseLabel = release.disambiguation
                     ? (release.title || release.id) +
