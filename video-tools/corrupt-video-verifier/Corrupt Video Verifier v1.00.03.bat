@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title Corrupt Video Verifier v1.0.2 - Under construction
+title Corrupt Video Verifier v1.0.3 - Under construction
 
 rem Drop video folders (scan) or video files (single check) onto this .bat, or double-click it.
 rem No CALL/GOTO labels are used so GitHub Raw LF line endings cannot break execution.
@@ -81,7 +81,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$CorruptVideoVerifierVersion = "1.0.2"
+$CorruptVideoVerifierVersion = "1.0.3"
 
 $VideoExtensions = @(
     ".mp4", ".m4v", ".mov", ".qt", ".3gp", ".3g2", ".f4v", ".mkv", ".webm", ".avi", ".divx",
@@ -160,9 +160,10 @@ public static class CorruptVideoVerifierEngine
         return new CorruptVideoVerifierResult(status, reason);
     }
 
-    public static CorruptVideoVerifierFolderScan CollectVideos(string root, string[] extensions)
+    public static CorruptVideoVerifierFolderScan CollectVideos(string root, string[] extensions, string[] excludedFolders)
     {
         var wanted = new HashSet<string>(extensions, StringComparer.OrdinalIgnoreCase);
+        var excluded = new HashSet<string>((excludedFolders ?? new string[0]).Select(f => f.TrimEnd('\', '/')), StringComparer.OrdinalIgnoreCase);
         var scan = new CorruptVideoVerifierFolderScan();
         var pending = new Stack<string>();
         pending.Push(root);
@@ -179,6 +180,7 @@ public static class CorruptVideoVerifierEngine
                     if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                     if ((info.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == (FileAttributes.Hidden | FileAttributes.System)) continue;
                     if (info.Name.EndsWith("_CORRUPTED", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (excluded.Contains(info.FullName.TrimEnd('\', '/'))) continue;  // unticked in the folder list
                     if (info.Name.Equals("!temp", StringComparison.OrdinalIgnoreCase)) continue;  // rule: content of "!temp" folders is never scanned
                     pending.Push(child);
                 }
@@ -530,6 +532,67 @@ function Get-StorageType([string]$Folder) {
     return "Unknown"
 }
 
+# Console checklist of the immediate subfolders (all ticked, Claude Code style). Returns the full paths left unticked.
+function Select-ExcludedSubfolders([string]$Root) {
+    $hidden = [IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System
+    $folders = @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue |
+        Where-Object { -not $_.LinkTarget -and $_.Name -ne "!temp" -and -not $_.Name.EndsWith("_CORRUPTED", [StringComparison]::OrdinalIgnoreCase) -and
+            ($_.Attributes -band $hidden) -ne $hidden } |
+        Sort-Object Name)
+    if ($folders.Count -eq 0 -or [Console]::IsInputRedirected) { return @() }
+    $checked = [bool[]]::new($folders.Count)
+    for ($i = 0; $i -lt $folders.Count; $i++) { $checked[$i] = $true }
+    $count = $folders.Count + 1  # the last row is "Continue"
+    $cursor = 0
+    $top = 0
+    Write-Host ""
+    Write-Host "Folders to scan in $Root" -ForegroundColor Cyan
+    Write-Host "Up/Down move, Space or Enter toggles, A all/none. Choose Continue to start." -ForegroundColor DarkGray
+    $view = [Math]::Max(3, [Math]::Min($count, [Console]::WindowHeight - 8))
+    for ($i = 0; $i -lt $view; $i++) { Write-Host "" }
+    $startRow = [Console]::CursorTop - $view
+    $done = $false
+    try {
+        [Console]::CursorVisible = $false
+        while (-not $done) {
+            if ($cursor -lt $top) { $top = $cursor } elseif ($cursor -ge $top + $view) { $top = $cursor - $view + 1 }
+            $width = [Math]::Max(10, [Console]::WindowWidth - 1)
+            for ($row = 0; $row -lt $view; $row++) {
+                $index = $top + $row
+                [Console]::SetCursorPosition(0, $startRow + $row)
+                if ($index -ge $count) { Write-Host (" " * $width) -NoNewline; continue }
+                $label = if ($index -eq $folders.Count) { "  Continue" } else { "  [{0}] {1}" -f $(if ($checked[$index]) { "x" } else { " " }), $folders[$index].Name }
+                $label = $label.PadRight($width).Substring(0, $width)
+                if ($index -eq $cursor) { Write-Host $label -NoNewline -ForegroundColor Black -BackgroundColor Cyan }
+                else { Write-Host $label -NoNewline }
+            }
+            switch ([Console]::ReadKey($true).Key) {
+                "UpArrow"   { $cursor = ($cursor - 1 + $count) % $count }
+                "DownArrow" { $cursor = ($cursor + 1) % $count }
+                "Home"      { $cursor = 0 }
+                "End"       { $cursor = $count - 1 }
+                "PageUp"    { $cursor = [Math]::Max(0, $cursor - $view) }
+                "PageDown"  { $cursor = [Math]::Min($count - 1, $cursor + $view) }
+                "A" {
+                    $set = $checked -contains $false
+                    for ($i = 0; $i -lt $folders.Count; $i++) { $checked[$i] = $set }
+                }
+                { $_ -in "Spacebar", "Enter" } {
+                    if ($cursor -eq $folders.Count) { $done = $true } else { $checked[$cursor] = -not $checked[$cursor] }
+                }
+                "Escape"    { $done = $true }
+            }
+        }
+    }
+    finally {
+        [Console]::CursorVisible = $true
+        [Console]::SetCursorPosition(0, $startRow + $view)
+    }
+    $excluded = @()
+    for ($i = 0; $i -lt $folders.Count; $i++) { if (-not $checked[$i]) { $excluded += $folders[$i].FullName } }
+    return $excluded
+}
+
 function Get-QuarantineRoot([string]$SourceRoot) {
     $root = ConvertTo-FolderPath $SourceRoot
     $parent = [IO.Path]::GetDirectoryName($root)
@@ -788,13 +851,16 @@ try {
         try { $settings = Get-Content -LiteralPath $SettingsPath -Raw | ConvertFrom-Json } catch { $settings = $null }
     }
     $sources = [Collections.Generic.List[string]]::new()
+    $excludedBySource = @{}
     $candidates = @($droppedFolders)
     $script:RecentFolder = if ($settings -and $settings.Source) { [string]$settings.Source } else { $null }
     $pickMore = -not $droppedFolders.Count
     $index = 0
+    $viaDialog = $false
     do {
+        $viaDialog = $false
         if ($index -lt $candidates.Count) { $picked = ConvertTo-FolderPath $candidates[$index]; $index++ }
-        elseif ($pickMore) { $picked = Select-Folder "Folder to scan" }
+        elseif ($pickMore) { $picked = Select-Folder "Folder to scan"; $viaDialog = $true }
         else { break }
         if (-not $picked) { break }
         $overlap = $sources | Where-Object { (Test-PathInside $picked $_) -or (Test-PathInside $_ $picked) -or $_ -eq $picked } | Select-Object -First 1
@@ -803,6 +869,7 @@ try {
         elseif ($overlap) { Write-Host "Not added: overlaps $overlap" -ForegroundColor Red }
         else {
             $sources.Add($picked)
+            if ($viaDialog) { $excludedBySource[$picked] = @(Select-ExcludedSubfolders $picked) }
             Write-Host ("Folder {0}: {1}" -f $sources.Count, $picked)
         }
         if ($index -ge $candidates.Count -and $pickMore) {
@@ -827,10 +894,11 @@ try {
     Write-Section "Scan (read-only)"
     $items = [Collections.Generic.List[object]]::new()
     foreach ($source in $sources) {
-        $found = [CorruptVideoVerifierEngine]::CollectVideos($source, [string[]]$VideoExtensions)
+        $found = [CorruptVideoVerifierEngine]::CollectVideos($source, [string[]]$VideoExtensions, [string[]]@($excludedBySource[$source]))
         foreach ($folder in $found.UnreadableFolders) { Write-Finding "error" $folder "Folder could not be read - its videos were not checked" }
         foreach ($path in $found.Files) { $items.Add([pscustomobject]@{ Source = $source; Path = $path }) }
-        Write-RunLog "Folder $source : $($found.Files.Count) videos"
+        if (@($excludedBySource[$source]).Count) { Write-Host ("Skipped folders: {0}" -f @($excludedBySource[$source]).Count) -ForegroundColor DarkGray }
+        Write-RunLog "Folder $source : $($found.Files.Count) videos | skipped: $(@($excludedBySource[$source]) -join '; ')"
     }
     $logicalCpu = [Math]::Max(1, [Environment]::ProcessorCount)
     $storageTypes = @($sources | ForEach-Object { Get-StorageType $_ } | Select-Object -Unique)
