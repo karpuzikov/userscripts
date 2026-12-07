@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.110
+// @version      1.0.111
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22330,6 +22330,76 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 button.textContent = label;
             });
     });
+})();
+
+
+// Beatport short release links: next to a Beatport release link with a name
+// in it, add the same release as https://www.beatport.com/release/-/<id>.
+// Release add and edit pages only. Nothing is submitted.
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    if (!/^\/release\/(?:add|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) return;
+    const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    const LONG = /^https?:\/\/(?:www\.)?beatport\.com\/release\/(?!-\/)[^/?#]+\/(\d+)/i;
+    const SHORT = id => `https://www.beatport.com/release/-/${id}`;
+    const added = new Set(); // added once; if removed by hand, it stays removed
+
+    const urls = editor => [
+        ...[...editor.querySelectorAll('input[type="url"], input.value')].map(input => input.value),
+        ...[...editor.querySelectorAll('a[href]')].map(anchor => anchor.href),
+    ].map(url => url.trim()).filter(Boolean);
+
+    function type(input, value) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        input.dispatchEvent(new FocusEvent('blur'));
+        input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    }
+
+    function note(ids) {
+        const what = `Added short Beatport release link(s) next to the full one: ${ids.map(SHORT).join(', ')}.`;
+        const url = 'https://github.com/karpuzikov/musicbrainz-toolbox';
+        const editNote = page.MB?.releaseEditor?.rootField?.editNote;
+        if (typeof editNote === 'function') {
+            editNote(mbtbNote(editNote(), what, url));
+            return;
+        }
+        const textarea = document.querySelector('#edit-note-text, textarea.edit-note');
+        if (textarea) {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+                .call(textarea, mbtbNote(textarea.value, what, url));
+            textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    }
+
+    let busy = false;
+    function check() {
+        const editor = document.getElementById('external-links-editor');
+        if (busy || !editor) return;
+        const present = urls(editor);
+        const missing = [...new Set(present.map(url => url.match(LONG)?.[1]).filter(Boolean))]
+            .filter(id => !added.has(id) && !present.some(url => url.replace(/^http:/, 'https:')
+                .replace('//beatport.com', '//www.beatport.com').replace(/\/$/, '') === SHORT(id)));
+        if (!missing.length) return;
+        const id = missing[0];
+        const empty = [...editor.querySelectorAll('input[type="url"], input.value')].reverse()
+            .find(input => !input.value.trim());
+        if (!empty) return;
+        busy = true;
+        added.add(id);
+        type(empty, SHORT(id));
+        note([...added]);
+        // Let the editor add a new empty row before the next one.
+        setTimeout(() => { busy = false; check(); }, 500);
+    }
+
+    let timer = 0;
+    new MutationObserver(() => {
+        clearTimeout(timer);
+        timer = setTimeout(check, 300);
+    }).observe(document.body, { childList: true, subtree: true });
+    check();
 })();
 
 
