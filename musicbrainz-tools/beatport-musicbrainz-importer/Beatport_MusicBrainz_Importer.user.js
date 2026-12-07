@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.2
+// @version      1.5.3
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -72,57 +72,22 @@ function __bpMbExistingCatalogInfo(mbid) {
 }
 
 function __bpMbAttachEditSeed(link, mbid, beatportUrl, getCatalogNumber) {
-    link.addEventListener('click', async event => {
-        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        event.preventDefault();
-        const targetName = 'bpmb-edit-' + mbid;
-        const popup = window.open('', targetName);
-        if (!popup) {
-            window.open(link.href, '_blank', 'noopener');
-            return;
-        }
-        const fields = [
-            ['urls.0.url', beatportUrl],
-            ['urls.0.link_type', '74'],
-        ];
-        let catalogNumber = '';
-        try { catalogNumber = String(await getCatalogNumber() || '').trim(); } catch { /* optional */ }
-        if (catalogNumber) {
-            const info = await __bpMbExistingCatalogInfo(mbid);
-            const hasCatalog = (info || []).some(item => item['catalog-number']);
-            if (info && !hasCatalog) {
-                const label = info.find(item => item.label)?.label;
-                if (label) {
-                    fields.push(['labels.0.mbid', label.id], ['labels.0.name', label.name || '']);
-                }
-                fields.push(['labels.0.catalog_number', catalogNumber]);
-            }
-        }
-        fields.push(['edit_note', 'Added the Beatport release link' + (fields.length > 2 ? ' and catalog number' : '') +
-            '.\nSource: ' + beatportUrl +
-            '\nImporter: https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/beatport-musicbrainz-importer/Beatport_MusicBrainz_Importer.user.js']);
-        const form = document.createElement('form');
-        form.method = 'post';
-        form.action = 'https://musicbrainz.org/release/' + mbid + '/edit';
-        form.target = targetName;
-        form.style.display = 'none';
-        for (const [name, value] of fields) {
-            const input = document.createElement('input');
-            input.type = 'hidden';
-            input.name = name;
-            input.value = value;
-            form.appendChild(input);
-        }
-        document.body.appendChild(form);
-        form.submit();
-        form.remove();
-    });
-}
-
-function __bpMbIsPhysicalOnly(release) {
-    // Beatport sells digital releases only: a barcode match on a CD/vinyl-only release is not a candidate.
-    const formats = (release?.media || []).map(medium => String(medium?.format || '')).filter(Boolean);
-    return formats.length > 0 && !formats.some(format => /digital/i.test(format));
+    // The seed is POSTed from musicbrainz.org itself (see the end of the file), so the
+    // editor opens directly, without MusicBrainz's cross-site "Confirm form submission" page.
+    const seedUrl = catalogNumber => {
+        const url = new URL('https://musicbrainz.org/release/' + mbid);
+        url.searchParams.set('bpmb_seed', beatportUrl);
+        if (catalogNumber) url.searchParams.set('bpmb_cat', catalogNumber);
+        return url.href;
+    };
+    link.href = seedUrl('');
+    Promise.resolve()
+        .then(() => getCatalogNumber())
+        .then(value => {
+            const catalogNumber = String(value || '').trim();
+            if (catalogNumber) link.href = seedUrl(catalogNumber);
+        })
+        .catch(() => { /* catalog number is optional */ });
 }
 
 function __bpMbSleep(ms) {
@@ -4956,4 +4921,47 @@ Script: ${SCRIPT_URL}`,
     }
 
     void show();
+})();
+
+// Broken-chain logo target: seed the release editor with the Beatport link (and catalog number).
+(async function () {
+    'use strict';
+
+    if (location.hostname !== 'musicbrainz.org') return;
+    const params = new URLSearchParams(location.search);
+    const beatportUrl = params.get('bpmb_seed') || '';
+    if (!/^https:\/\/www\.beatport\.com\/(?:[a-z-]+\/)?release\/[^/?#]+\/\d+\/?$/i.test(beatportUrl)) return;
+    const mbid = location.pathname.match(/^\/release\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i)?.[1];
+    if (!mbid) return;
+
+    const fields = [
+        ['urls.0.url', beatportUrl],
+        ['urls.0.link_type', '74'],
+    ];
+    const catalogNumber = String(params.get('bpmb_cat') || '').trim();
+    if (catalogNumber) {
+        const info = await __bpMbExistingCatalogInfo(mbid);
+        if (info && !info.some(item => item['catalog-number'])) {
+            const label = info.find(item => item.label)?.label;
+            if (label) fields.push(['labels.0.mbid', label.id], ['labels.0.name', label.name || '']);
+            fields.push(['labels.0.catalog_number', catalogNumber]);
+        }
+    }
+    fields.push(['edit_note', 'Added the Beatport release link' + (fields.length > 2 ? ' and catalog number' : '') +
+        '.\nSource: ' + beatportUrl +
+        '\nImporter: https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/beatport-musicbrainz-importer/Beatport_MusicBrainz_Importer.user.js']);
+
+    const form = document.createElement('form');
+    form.method = 'post';
+    form.action = '/release/' + mbid + '/edit';
+    form.style.display = 'none';
+    for (const [name, value] of fields) {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = name;
+        input.value = value;
+        form.appendChild(input);
+    }
+    document.body.appendChild(form);
+    form.submit();
 })();
