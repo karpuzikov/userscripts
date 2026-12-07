@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.111
+// @version      1.0.112
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22330,6 +22330,71 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                 button.textContent = label;
             });
     });
+})();
+
+
+// Release group artist: on Add release, when a release group is chosen (pasted
+// link, typed MBID or search pick), copy its artist credit to the release.
+// MusicBrainz itself only does this when the release has no artist yet, but
+// imports (Harmony and others) always seed one, e.g. "Various Artists".
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    if (!/^\/release\/add\/?$/i.test(location.pathname)) return;
+    const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    const SCRIPT = 'https://github.com/karpuzikov/musicbrainz-toolbox';
+
+    const creditKey = credit => (credit?.names || [])
+        .map(name => `${name.artist?.gid || ''}|${name.name || ''}|${name.joinPhrase || ''}`).join('||');
+    const creditText = credit => (credit?.names || [])
+        .map(name => `${name.name || name.artist?.name || ''}${name.joinPhrase || ''}`).join('');
+
+    async function creditOf(releaseGroup) {
+        if (releaseGroup.artistCredit?.names?.length) return releaseGroup.artistCredit;
+        const response = await fetch(`/ws/js/entity/${releaseGroup.gid}`, { credentials: 'same-origin' });
+        if (!response.ok) throw new Error(`MusicBrainz ${response.status}`);
+        return (await response.json()).artistCredit;
+    }
+
+    function attach(release, editor) {
+        let last = release.releaseGroup.peek()?.gid || '';
+        let noted = '';
+        release.releaseGroup.subscribe(async releaseGroup => {
+            const gid = releaseGroup?.gid || '';
+            if (!gid || gid === last) return;
+            last = gid;
+            try {
+                const credit = await creditOf(releaseGroup);
+                if (!credit?.names?.length || release.releaseGroup.peek()?.gid !== gid) return;
+                if (creditKey(credit) === creditKey(release.artistCredit.peek())) return;
+                const before = creditText(release.artistCredit.peek());
+                // Clone with the page's JSON so the editor gets plain page objects.
+                release.artistCredit(page.JSON.parse(page.JSON.stringify(credit)));
+                const what = `Release artist set to "${creditText(credit)}" (was "${before}"), ` +
+                    `copied from the selected release group ${location.origin}/release-group/${gid}.`;
+                // Replace this script's earlier line when another release group is picked.
+                const current = String(editor.rootField.editNote() || '');
+                const cleaned = noted && current.includes(noted)
+                    ? current.replace(`${noted}
+Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : current;
+                editor.rootField.editNote(mbtbNote(cleaned, what, SCRIPT));
+                noted = what;
+            } catch (error) {
+                console.warn('[MusicBrainz ToolBox] release group artist copy failed:', error);
+            }
+        });
+    }
+
+    const started = Date.now();
+    const timer = setInterval(() => {
+        const editor = page.MB?.releaseEditor;
+        const release = editor?.rootField?.release?.();
+        if (release?.releaseGroup && release.artistCredit) {
+            clearInterval(timer);
+            attach(release, editor);
+        } else if (Date.now() - started > 60000) {
+            clearInterval(timer);
+        }
+    }, 300);
 })();
 
 
