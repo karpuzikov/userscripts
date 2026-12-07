@@ -289,3 +289,6 @@
 
 ## Change - v6.0.68
 - [PROGRESS] percent shows one decimal and a "+" after the found count while the folder scan is still adding files (total is not final). NOT run.
+
+## Change - v6.0.69
+- Removed the [PROGRESS] log line (user did not want it). Progress is in the window title only. NOT run.
