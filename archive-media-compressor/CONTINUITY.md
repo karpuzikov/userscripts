@@ -286,3 +286,6 @@
 
 ## Change - v6.0.67
 - Visible progress: every ~5 s a normal log line "[PROGRESS] [####----------------] 12%  197/8983  00:01:47  now: file.mp4 19% | ..." (cyan). In-place bars (cursor/scroll-region tricks) garbled the log in the user's console, so the bar is a plain line. NOT run in a console.
+
+## Change - v6.0.68
+- [PROGRESS] percent shows one decimal and a "+" after the found count while the folder scan is still adding files (total is not final). NOT run.
