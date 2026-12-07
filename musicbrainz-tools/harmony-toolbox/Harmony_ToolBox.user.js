@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Harmony ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.9
+// @version      1.0.10
 // @description  Combines Harmony ISRC copying and one-click MusicBrainz external-ID linking.
 // @author       karpuzikov
 // @license      MIT
@@ -25,7 +25,7 @@
 (() => {
     'use strict';
 
-    const CURRENT_VERSION = '1.0.9';
+    const CURRENT_VERSION = '1.0.10';
     const CHECK_KEY = 'harmony-toolbox-self-update-check-v1';
     const CHECK_INTERVAL = 10 * 60 * 1000;
     const META_API =
@@ -1300,4 +1300,152 @@
         hint.title = '1 January is usually a placeholder, so month and day are left out.';
         (button || form).after(hint);
     }
+})();
+
+// Prefill existing recordings by ISRC. Harmony already shows each track's ISRC
+// as a musicbrainz.org/isrc/ link; look the recordings up and add
+// mediums.M.track.T.recording to the import form when the match is safe.
+(() => {
+    'use strict';
+    const SCRIPT = 'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/harmony-toolbox';
+    const MAX_DIFFERENCE_MS = 7000;
+    const form = document.querySelector('form[action*="musicbrainz.org/release/add"]');
+    if (!form) return;
+
+    const normalizeTitle = value => String(value ?? '').normalize('NFKC')
+        .replace(/[\u2018\u2019\u02bc]/g, "'").replace(/[\u2010-\u2015\u2212]/g, '-')
+        .replace(/\s+/g, ' ').trim().toLowerCase();
+
+    // Tracks: medium/track index from the form, ISRC from the matching tracklist row.
+    const tracks = [];
+    document.querySelectorAll('table.tracklist').forEach((table, medium) => {
+        for (const row of table.tBodies[0]?.rows || table.rows) {
+            const codes = [...new Set([...row.querySelectorAll('a[href*="musicbrainz.org/isrc/"]')]
+                .map(a => a.href.split('/isrc/')[1].toUpperCase()))];
+            const number = row.cells[0]?.textContent.trim();
+            if (codes.length !== 1 || !number) continue;
+            const track = [...form.elements].find(e =>
+                new RegExp(`^mediums\\.${medium}\\.track\\.\\d+\\.number$`).test(e.name) && e.value === number);
+            if (!track) continue;
+            const prefix = track.name.slice(0, -'number'.length);
+            if (form.elements[prefix + 'recording']) continue;
+            tracks.push({
+                prefix, isrc: codes[0], row,
+                title: form.elements[prefix + 'name']?.value || '',
+                length: Number(form.elements[prefix + 'length']?.value) || 0,
+                artistIds: [...form.elements].filter(e => e.name.startsWith(prefix + 'artist_credit.names.') &&
+                    e.name.endsWith('.mbid')).map(e => e.value.toLowerCase()),
+            });
+        }
+    });
+    if (!tracks.length) return;
+
+    const getJson = url => new Promise((resolve, reject) => GM_xmlhttpRequest({
+        method: 'GET', url, headers: { Accept: 'application/json' },
+        onload: r => r.status === 200 ? resolve(JSON.parse(r.responseText)) : reject(new Error(`MusicBrainz ${r.status}`)),
+        onerror: () => reject(new Error('MusicBrainz request failed')),
+    }));
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    // MusicBrainz often answers 503 when busy; try again a few times.
+    async function getJsonRetry(url) {
+        for (let attempt = 1; ; attempt++) {
+            try {
+                return await getJson(url);
+            } catch (error) {
+                if (attempt >= 5 || !/ 503$/.test(error.message)) throw error;
+                say(`MusicBrainz is busy, trying again (${attempt}/4)...`);
+                await wait(1500 * attempt);
+            }
+        }
+    }
+
+    // Same rules as the Beatport importer: one recording, or one by title,
+    // then by artists, then the clearly closest length.
+    function choose(track, candidates) {
+        const all = candidates.filter(c => !c.video);
+        if (!all.length) return { reason: 'no recording has this ISRC' };
+        if (all.length === 1) return { candidate: all[0] };
+        const wanted = normalizeTitle(track.title);
+        const titled = all.filter(c => normalizeTitle(c.title) === wanted);
+        if (!titled.length) return { reason: `${all.length} recordings have this ISRC, none with this title` };
+        if (titled.length === 1) return { candidate: titled[0] };
+        const credited = titled.filter(c => {
+            const ids = (c['artist-credit'] || []).map(part => part.artist?.id?.toLowerCase());
+            return track.artistIds.length && ids.length === track.artistIds.length &&
+                track.artistIds.every((id, i) => id === ids[i]);
+        });
+        const pool = credited.length ? credited : titled;
+        if (pool.length === 1) return { candidate: pool[0] };
+        const ranked = pool.filter(c => c.length > 0 && track.length > 0)
+            .map(c => ({ c, d: Math.abs(c.length - track.length) })).sort((a, b) => a.d - b.d);
+        if (ranked.length && ranked[0].d <= MAX_DIFFERENCE_MS && (ranked.length === 1 || ranked[0].d < ranked[1].d)) {
+            return { candidate: ranked[0].c };
+        }
+        return { reason: `${pool.length} recordings with this ISRC and title; pick by hand` };
+    }
+
+    // Inline status after the import button, like the date hint.
+    const button = form.querySelector('button[type="submit"], input[type="submit"]');
+    const status = document.createElement('small');
+    (button || form).after(status);
+    const say = (text, title = '') => { status.textContent = ` ${text}`; status.title = title; };
+
+    let done = false;
+    form.addEventListener('submit', event => {
+        if (done) return;
+        event.preventDefault();
+        say('Still matching recordings by ISRC; the import starts when it is done.');
+        const timer = setInterval(() => {
+            if (!done) return;
+            clearInterval(timer);
+            form.requestSubmit ? form.requestSubmit(button) : form.submit();
+        }, 300);
+    });
+
+    (async () => {
+        // A search finds up to 25 ISRCs at once instead of one request per ISRC.
+        const codes = [...new Set(tracks.map(t => t.isrc))];
+        const byIsrc = new Map(codes.map(code => [code, []]));
+        for (let i = 0; i < codes.length; i += 25) {
+            say(`Looking up recordings for ISRCs ${i + 1}–${Math.min(i + 25, codes.length)} of ${codes.length}...`);
+            const batch = codes.slice(i, i + 25);
+            const query = batch.map(code => `isrc:${code}`).join(' OR ');
+            const data = await getJsonRetry(`https://musicbrainz.org/ws/2/recording?fmt=json&limit=100&query=${encodeURIComponent(query)}`);
+            for (const rec of data.recordings || []) {
+                for (const code of rec.isrcs || []) byIsrc.get(code.toUpperCase())?.push(rec);
+            }
+            if (i + 25 < codes.length) await wait(1100);
+        }
+
+        const matched = [];
+        const problems = [];
+        for (const track of tracks) {
+            const { candidate, reason } = choose(track, byIsrc.get(track.isrc));
+            if (!candidate) {
+                problems.push(`${track.title} (${track.isrc}): ${reason}`);
+                continue;
+            }
+            const input = document.createElement('input');
+            Object.assign(input, { type: 'hidden', name: track.prefix + 'recording', value: candidate.id });
+            form.append(input);
+            matched.push(track);
+            // Show the recording next to the ISRC link, inline.
+            const link = track.row.querySelector('a[href*="musicbrainz.org/isrc/"]');
+            const rec = document.createElement('a');
+            rec.href = `https://musicbrainz.org/recording/${candidate.id}`;
+            rec.textContent = ' ↳ recording';
+            rec.title = `${candidate.title} — will be used for this track`;
+            link.after(rec);
+        }
+
+        if (matched.length) {
+            const note = form.elements.edit_note;
+            const what = `${matched.length} of ${tracks.length} tracks linked to existing recordings by their ISRC ` +
+                '(only where one recording, or one with the same title, artists and length, has that ISRC).';
+            if (note) note.value = `${note.value.trimEnd()}\n\n${what}\nScript: ${SCRIPT}`;
+        }
+        say(`Recordings: ${matched.length} of ${tracks.length} tracks matched by ISRC` +
+            (problems.length ? ` (${problems.length} left as new, hover for why).` : '.'), problems.join('\n'));
+    })().catch(error => say(`Recording lookup by ISRC failed: ${error.message}. Tracks will be imported as new recordings.`))
+        .finally(() => { done = true; });
 })();
