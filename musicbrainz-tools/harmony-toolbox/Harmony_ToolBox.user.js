@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Harmony ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.10
+// @version      1.0.11
 // @description  Combines Harmony ISRC copying and one-click MusicBrainz external-ID linking.
 // @author       karpuzikov
 // @license      MIT
@@ -25,7 +25,7 @@
 (() => {
     'use strict';
 
-    const CURRENT_VERSION = '1.0.10';
+    const CURRENT_VERSION = '1.0.11';
     const CHECK_KEY = 'harmony-toolbox-self-update-check-v1';
     const CHECK_INTERVAL = 10 * 60 * 1000;
     const META_API =
@@ -1338,7 +1338,10 @@
             });
         }
     });
-    if (!tracks.length) return;
+    if (!tracks.length) {
+        console.log('[Harmony ToolBox] ISRC recordings: no tracks with a MusicBrainz ISRC link found');
+        return;
+    }
 
     const getJson = url => new Promise((resolve, reject) => GM_xmlhttpRequest({
         method: 'GET', url, headers: { Accept: 'application/json' },
@@ -1352,8 +1355,9 @@
             try {
                 return await getJson(url);
             } catch (error) {
-                if (attempt >= 5 || !/ 503$/.test(error.message)) throw error;
-                say(`MusicBrainz is busy, trying again (${attempt}/4)...`);
+                if (attempt >= 8 || !/ (503|429)$/.test(error.message)) throw error;
+                log(`busy (${error.message}), retry ${attempt}`);
+                say(`MusicBrainz is busy, trying again (${attempt}/7)...`);
                 await wait(1500 * attempt);
             }
         }
@@ -1390,15 +1394,30 @@
     (button || form).after(status);
     const say = (text, title = '') => { status.textContent = ` ${text}`; status.title = title; };
 
+    const log = (...args) => console.log('[Harmony ToolBox] ISRC recordings:', ...args);
+    log(`${tracks.length} tracks with an ISRC`);
+
+    // Clicking Import before matching is done: open the MusicBrainz tab right
+    // away (a later submit would be blocked as a popup) and send the form into
+    // it once the recordings are in.
     let done = false;
+    let waiting = false;
     form.addEventListener('submit', event => {
         if (done) return;
         event.preventDefault();
-        say('Still matching recordings by ISRC; the import starts when it is done.');
+        if (waiting) return;
+        waiting = true;
+        const target = `harmony-toolbox-import-${Date.now()}`;
+        window.open('about:blank', target);
+        say('Still matching recordings by ISRC; the MusicBrainz tab fills in when it is done.');
         const timer = setInterval(() => {
             if (!done) return;
             clearInterval(timer);
-            form.requestSubmit ? form.requestSubmit(button) : form.submit();
+            const original = form.target;
+            form.target = target;
+            HTMLFormElement.prototype.submit.call(form);
+            form.target = original;
+            waiting = false;
         }, 300);
     });
 
@@ -1429,6 +1448,7 @@
             Object.assign(input, { type: 'hidden', name: track.prefix + 'recording', value: candidate.id });
             form.append(input);
             matched.push(track);
+            log(`${track.prefix}recording = ${candidate.id} (${track.title})`);
             // Show the recording next to the ISRC link, inline.
             const link = track.row.querySelector('a[href*="musicbrainz.org/isrc/"]');
             const rec = document.createElement('a');
@@ -1446,6 +1466,8 @@
         }
         say(`Recordings: ${matched.length} of ${tracks.length} tracks matched by ISRC` +
             (problems.length ? ` (${problems.length} left as new, hover for why).` : '.'), problems.join('\n'));
-    })().catch(error => say(`Recording lookup by ISRC failed: ${error.message}. Tracks will be imported as new recordings.`))
-        .finally(() => { done = true; });
+    })().catch(error => {
+        log('failed', error);
+        say(`Recording lookup by ISRC failed: ${error.message}. Tracks will be imported as new recordings.`);
+    }).finally(() => { done = true; log('done'); });
 })();
