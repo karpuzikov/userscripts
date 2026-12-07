@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.4
+// @version      1.5.5
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -88,6 +88,12 @@ function __bpMbAttachEditSeed(link, mbid, beatportUrl, getCatalogNumber) {
             if (catalogNumber) link.href = seedUrl(catalogNumber);
         })
         .catch(() => { /* catalog number is optional */ });
+}
+
+function __bpMbIsPhysicalOnly(release) {
+    // Beatport sells digital releases only: a barcode match on a CD/vinyl-only release is not a candidate.
+    const formats = (release?.media || []).map(medium => String(medium?.format || '')).filter(Boolean);
+    return formats.length > 0 && !formats.some(format => /digital/i.test(format));
 }
 
 function __bpMbSleep(ms) {
@@ -2234,7 +2240,7 @@ function __bpMbGmXmlhttpRequest(details) {
                 const data = await mbJson(
                     '/url?resource=' + encodeURIComponent(resource) +
                     '&inc=release-rels&fmt=json',
-                    {allow404: true}
+                    {allow404: true, burst: true}
                 );
 
                 let releases = parseMbReleaseRelations(data);
