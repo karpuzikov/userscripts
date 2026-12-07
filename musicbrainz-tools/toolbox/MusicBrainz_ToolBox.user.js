@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.107
+// @version      1.0.110
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -14,6 +14,7 @@
 // @match        https://listen.tidal.com/album/*
 // @match        https://tidal.com/album/*
 // @match        https://www.setlist.fm/setlist/*
+// @match        https://magicisrc.kepstin.ca/*
 // @downloadURL  https://raw.githubusercontent.com/karpuzikov/musicbrainz-toolbox/main/MusicBrainz_ToolBox.user.js
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/musicbrainz-toolbox/main/MusicBrainz_ToolBox.meta.js
 // @supportURL   https://github.com/karpuzikov/musicbrainz-toolbox/issues
@@ -35,6 +36,7 @@
 // @connect      music.youtube.com
 // @connect      www.metal-archives.com
 // @connect      www.deezer.com
+// @connect      api.deezer.com
 // @connect      deezer.com
 // @connect      www.qobuz.com
 // @connect      qobuz.com
@@ -21888,6 +21890,13 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         const a = norm(first);
         const b = norm(second);
         if (a === b) return true;
+        // Censored words: each * stands for one letter ("F**k" / "Fuck").
+        for (const [masked, plain] of [[first, second], [second, first]]) {
+            if (!String(masked).includes('*')) continue;
+            // norm() leaves only letters and digits, so nothing needs escaping.
+            const pattern = norm(String(masked).replace(/\*/g, 'ǂ')).replace(/ǂ/g, '.');
+            if (new RegExp(`^${pattern}$`, 'u').test(norm(plain))) return true;
+        }
         // Two letters swapping places ("Ana di far" / "Ana fi dar").
         if (a.length === b.length && a.length >= 6) {
             const at = [...a].flatMap((letter, index) => letter === b[index] ? [] : [index]);
@@ -22467,5 +22476,239 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         status.textContent = `${found} repeatable of ${checked} checked.` +
             (failed ? ` ${failed} could not be checked; reload to retry.` : '');
     })().catch(error => { status.textContent = 'Repeatable edits: ' + error.message; });
+})();
+// ISRC submission (replacement for the MagicISRC website). Paste ISRCs, or
+// arrive from Harmony / userscripts through a MagicISRC link (isrcM-T, isrcN,
+// mbid, edit-note are all understood), review the preview and submit. Each ISRC
+// goes in through the recording edit form with your own session, one edit per
+// recording. Release pages that link to Deezer can prefill from Deezer.
+(() => {
+    const SCRIPT = 'https://github.com/karpuzikov/musicbrainz-toolbox';
+    const ISRC_RE = /[A-Z]{2}[A-Z0-9]{3}\d{7}/;
+    const clean = text => String(text || '').toUpperCase().replace(/[\s-]/g, '');
+
+    // Old MagicISRC links go to the release page instead.
+    if (/(^|\.)magicisrc\.kepstin\.ca$/i.test(location.hostname)) {
+        const params = new URLSearchParams(location.search);
+        const mbid = (params.get('mbid') || params.get('musicbrainzid') || '')
+            .match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
+        if (mbid) {
+            params.delete('mbid');
+            params.delete('musicbrainzid');
+            params.set('mbtb-isrc', '1');
+            location.replace(`https://musicbrainz.org/release/${mbid}?${params}`);
+        }
+        return;
+    }
+
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    const release = location.pathname.match(/^\/release\/([0-9a-f-]{36})\/?$/i)?.[1];
+    const sidebar = document.querySelector('#sidebar');
+    if (!release || !sidebar) return;
+    const query = new URLSearchParams(location.search);
+    const seeded = query.get('mbtb-isrc') === '1';
+    const deezerAlbum = [...document.querySelectorAll('#sidebar a[href*="deezer.com"], .external_links a[href*="deezer.com"]')]
+        .map(a => a.href.match(/deezer\.com\/(?:[a-z]{2}\/)?album\/(\d+)/i)?.[1]).find(Boolean);
+
+    const button = document.createElement('a');
+    button.className = 'styled-button listenbrainz-button';
+    button.href = '#';
+    button.textContent = '🎵 Submit ISRCs';
+    const panel = document.createElement('div');
+    panel.hidden = true;
+    const area = document.createElement('textarea');
+    area.style.cssText = 'width:100%;box-sizing:border-box;font-family:monospace;white-space:pre';
+    area.placeholder = 'Paste ISRCs, one per track';
+    const status = document.createElement('small');
+    status.setAttribute('role', 'status');
+    status.style.whiteSpace = 'pre-line';
+    status.style.display = 'block';
+    const submit = document.createElement('a');
+    submit.className = 'styled-button listenbrainz-button';
+    submit.href = '#';
+    submit.hidden = true;
+    panel.append(area, status, submit);
+    const listen = sidebar.querySelector('a.listenbrainz-button');
+    if (listen) listen.after(button, panel);
+    else sidebar.prepend(button, panel);
+
+    let tracks = null; // flat list: { medium, position, title, gid, isrcs }
+    const load = async () => {
+        if (tracks) return tracks;
+        const response = await fetch(`/ws/2/release/${release}?inc=recordings+isrcs&fmt=json`);
+        if (!response.ok) throw new Error(`MusicBrainz HTTP ${response.status}`);
+        const data = await response.json();
+        tracks = [];
+        (data.media || []).forEach((medium, mi) => (medium.tracks || []).forEach((track, ti) => {
+            if (!track.recording) return;
+            tracks.push({
+                medium: medium.position || mi + 1,
+                position: ti + 1,
+                title: track.title,
+                gid: track.recording.id,
+                isrcs: (track.recording.isrcs || []).map(clean),
+            });
+        }));
+        return tracks;
+    };
+
+    const gm = url => new Promise((resolve, reject) => GM_xmlhttpRequest({
+        method: 'GET', url, responseType: 'json',
+        onload: r => r.status === 200 ? resolve(r.response) : reject(new Error(`Deezer HTTP ${r.status}`)),
+        onerror: () => reject(new Error('Deezer request failed')),
+    }));
+
+    // One line per track, in release order; blank = nothing for that track.
+    function seedLines(list) {
+        const lines = list.map(() => '');
+        let sequential = 0;
+        for (const [key, value] of query) {
+            const isrc = value.toUpperCase().match(ISRC_RE)?.[0];
+            if (!isrc) continue;
+            const pair = key.match(/^isrc(\d+)-(\d+)$/i);
+            if (pair) {
+                const at = list.findIndex(t => t.medium === +pair[1] && t.position === +pair[2]);
+                if (at >= 0) lines[at] = isrc;
+            } else if (/^isrc\d+$/i.test(key)) {
+                const at = +key.slice(4) - 1;
+                if (at >= 0 && at < lines.length) lines[at] = isrc;
+                sequential++;
+            }
+        }
+        return lines;
+    }
+
+    // Reads the box: line per track, or a loose list of ISRCs in order.
+    function readLines(count) {
+        const lines = area.value.split('\n');
+        const found = lines.map(line => line.toUpperCase().replace(/[\s-]/g, '').match(ISRC_RE)?.[0] || '');
+        const loose = area.value.toUpperCase().replace(/[\s-]/g, ' ').match(/[A-Z]{2}[A-Z0-9]{3}\d{7}/g) || [];
+        const perLine = lines.some(line => (line.toUpperCase().replace(/[\s-]/g, '').match(/[A-Z]{2}[A-Z0-9]{3}\d{7}/g) || []).length > 1);
+        const result = perLine || loose.length !== found.filter(Boolean).length ? loose : found;
+        return Array.from({ length: count }, (_, i) => result[i] || '');
+    }
+
+    let plan = [];
+    let busy = false;
+    function refresh() {
+        const lines = readLines(tracks.length);
+        const byIsrc = new Map();
+        lines.forEach(isrc => isrc && byIsrc.set(isrc, (byIsrc.get(isrc) || 0) + 1));
+        const perRecording = new Map();
+        const report = [];
+        lines.forEach((isrc, i) => {
+            if (!isrc) return;
+            const track = tracks[i];
+            if (track.isrcs.includes(isrc)) { report.push(`${i + 1}. ${track.title}: already there`); return; }
+            const entry = perRecording.get(track.gid) || { title: track.title, isrcs: [] };
+            if (!entry.isrcs.includes(isrc)) entry.isrcs.push(isrc);
+            perRecording.set(track.gid, entry);
+            report.push(`${i + 1}. ${track.title}: ${isrc}` + (byIsrc.get(isrc) > 1 ? ' ⚠ repeated' : ''));
+        });
+        plan = [...perRecording];
+        status.textContent = report.join('\n');
+        submit.hidden = !plan.length;
+        submit.textContent = `✅ Submit ${plan.length} edit${plan.length === 1 ? '' : 's'}`;
+    }
+
+    async function open() {
+        panel.hidden = false;
+        status.textContent = 'Loading...';
+        await load();
+        area.rows = Math.min(tracks.length + 1, 20);
+        area.value = '';
+        if (query.toString().match(/isrc\d/i)) {
+            area.value = seedLines(tracks).join('\n');
+        } else if (deezerAlbum) {
+            try {
+                const deezer = await gm(`https://api.deezer.com/album/${deezerAlbum}/tracks?limit=500`);
+                const by = new Map((deezer.data || []).map(t => [`${t.disk_number || 1}-${t.track_position}`, t.isrc || '']));
+                area.value = tracks.map(t => by.get(`${t.medium}-${t.position}`) || '').join('\n');
+            } catch (error) {
+                status.textContent = `Deezer: ${error.message}`;
+            }
+        }
+        refresh();
+        area.focus();
+    }
+
+    // Edit form of a recording, rebuilt from the page the site itself serves.
+    async function addIsrcs(gid, isrcs, note) {
+        const url = `/recording/${gid}/edit`;
+        const html = await (await fetch(url, { credentials: 'same-origin' })).text();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const form = [...doc.forms].find(f => (f.getAttribute('method') || '').toLowerCase() === 'post' && f.querySelector('[name$=".name"]'));
+        if (!form) throw new Error('edit form not found (not logged in?)');
+        const body = new URLSearchParams();
+        let isrcCount = 0;
+        for (const el of form.elements) {
+            if (!el.name || el.disabled || el.type === 'submit' || el.type === 'button') continue;
+            if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) continue;
+            if (/\.isrcs\.\d+$/.test(el.name)) isrcCount++;
+            if (/\.edit_note$/.test(el.name)) continue;
+            body.append(el.name, el.value);
+        }
+        // The artist credit inputs are drawn by the page's scripts, so read
+        // them from the data the page embeds.
+        const at = html.indexOf('"artist_credit":{"names":');
+        if (at < 0) throw new Error('artist credit not found');
+        const start = html.indexOf('[', at);
+        let depth = 0, end = start;
+        for (let inString = false, i = start; i < html.length; i++) {
+            const c = html[i];
+            if (inString) { if (c === '\\') i++; else if (c === '"') inString = false; }
+            else if (c === '"') inString = true;
+            else if (c === '[' || c === '{') depth++;
+            else if (c === ']' || c === '}') { if (--depth === 0) { end = i + 1; break; } }
+        }
+        const prefix = form.querySelector('[name$=".name"]').name.replace(/\.name$/, '');
+        JSON.parse(html.slice(start, end)).forEach((credit, i) => {
+            const base = `${prefix}.artist_credit.names.${i}`;
+            body.append(`${base}.name`, credit.name);
+            body.append(`${base}.join_phrase`, credit.joinPhrase ?? '');
+            body.append(`${base}.artist.name`, credit.artist.name);
+            body.append(`${base}.artist.id`, credit.artist.id);
+        });
+        isrcs.forEach((isrc, i) => body.append(`${prefix}.isrcs.${isrcCount + i}`, isrc));
+        body.append(`${prefix}.edit_note`, note);
+        const response = await fetch(url, {
+            method: 'POST', credentials: 'same-origin', body,
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        });
+        if (!response.ok || /\/edit\/?$/.test(new URL(response.url).pathname)) {
+            throw new Error('MusicBrainz did not accept the edit');
+        }
+    }
+
+    button.addEventListener('click', event => {
+        event.preventDefault();
+        if (panel.hidden) open().catch(error => { status.textContent = `ISRC import: ${error.message}`; });
+        else panel.hidden = true;
+    });
+    area.addEventListener('input', () => tracks && refresh());
+    submit.addEventListener('click', async event => {
+        event.preventDefault();
+        if (busy || !plan.length) return;
+        busy = true;
+        area.disabled = true;
+        submit.hidden = true;
+        const note = mbtbNote(query.get('edit-note') || '', 'Submitted with the ToolBox ISRC importer.', SCRIPT);
+        let done = 0;
+        const failed = [];
+        for (const [gid, entry] of plan) {
+            status.textContent = `Submitting ${done + failed.length + 1}/${plan.length}...`;
+            try {
+                await addIsrcs(gid, entry.isrcs, note);
+                done++;
+            } catch (error) {
+                failed.push(`${entry.title} (${error.message})`);
+            }
+        }
+        status.textContent = `${done} ISRC edit(s) submitted.` + (failed.length ? `\nFailed: ${failed.join('; ')}` : '');
+        area.disabled = false;
+        busy = false;
+    });
+
+    if (seeded || query.toString().match(/isrc\d/i)) open().catch(error => { status.textContent = `ISRC import: ${error.message}`; });
 })();
 })();

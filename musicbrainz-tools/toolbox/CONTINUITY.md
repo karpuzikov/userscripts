@@ -217,3 +217,9 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.106: "mix" and "remix" (and "rmx") are treated as the same word.
 
 - 1.0.107: header search boxes stay on the account menu row and shrink instead of wrapping.
+
+- 1.0.108: release pages with a Deezer link get a sidebar "Import Deezer ISRCs" button (replaces MagicISRC, which broke on a MusicBrainz CORS error at /oauth2/userinfo). First click previews, second click submits one recording edit per track using the editor's session and the recording edit form. Deezer data via GM_xmlhttpRequest to api.deezer.com. Verified: Deezer API returns isrc/disk_number/track_position; form body rebuild checked against a real edit page (not POSTed). NOT RUN: real submit and in-Tampermonkey UI check.
+
+- 1.0.109: ISRC import is now a full MagicISRC replacement. Release pages get a sidebar "Submit ISRCs" button opening a one-line-per-track box (paste ISRCs; loose lists are read in order), live preview with "already there" and repeated-ISRC warnings, then one recording edit per track via the recording edit form with the user's own session. Seed links work: magicisrc.kepstin.ca URLs (isrcM-T, isrcN, mbid/musicbrainzid, edit-note) redirect to the MusicBrainz release page and open the panel prefilled, so Harmony/Apple Music/other tools keep working. Deezer-linked releases prefill from Deezer. NOT RUN: real submit and in-Tampermonkey UI check.
+
+- 1.0.110: censored titles (F**k = Fuck) are not flagged as wrong links.
