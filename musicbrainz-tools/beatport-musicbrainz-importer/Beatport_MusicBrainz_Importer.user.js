@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.3
+// @version      1.5.4
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -680,11 +680,12 @@ function __bpMbGmXmlhttpRequest(details) {
         return match ? Number(match[1]) * 1000 : 0;
     }
 
-    async function mbJson(path, { allow404 = false } = {}) {
+    async function mbJson(path, { allow404 = false, burst = false } = {}) {
         const url = path.startsWith('http') ? path : MB_WS + path;
 
         for (let attempt = 0; attempt < 3; attempt++) {
-            const wait = Math.max(0, nextMbRequestAt - Date.now());
+            // burst: one paired request may skip the 1.1 s gap (the logo's lookups run together).
+            const wait = burst && attempt === 0 ? 0 : Math.max(0, nextMbRequestAt - Date.now());
             if (wait) await sleep(wait);
             nextMbRequestAt = Date.now() + MB_REQUEST_GAP_MS;
 
@@ -695,7 +696,7 @@ function __bpMbGmXmlhttpRequest(details) {
                     throw new Error(`MusicBrainz is temporarily unavailable/rate limiting requests (HTTP ${response.status})`);
                 }
                 await sleep(Math.max(
-                    5000 * (attempt + 1),
+                    1500 * (attempt + 1),
                     retryAfterMs(response),
                 ));
                 continue;
@@ -2170,7 +2171,7 @@ function __bpMbGmXmlhttpRequest(details) {
         );
     }
 
-    async function searchMbReleasesByExactBarcode(barcode) {
+    async function searchMbReleasesByExactBarcode(barcode, options = {}) {
         const variants = barcodeSearchVariants(barcode);
         if (!variants.length) return [];
 
@@ -2179,7 +2180,8 @@ function __bpMbGmXmlhttpRequest(details) {
             .join(' OR ');
         const data = await mbJson(
             '/release?query=' + encodeURIComponent(query) +
-            '&fmt=json&limit=100'
+            '&fmt=json&limit=100',
+            options
         );
 
         const unique = new Map();
@@ -2224,6 +2226,11 @@ function __bpMbGmXmlhttpRequest(details) {
 
         const promise = (async () => {
             try {
+                // URL lookup and barcode search run together, so the logo needs one round trip.
+                const barcodeSearch = barcode
+                    ? searchMbReleasesByExactBarcode(barcode, {burst: true})
+                    : Promise.resolve([]);
+                barcodeSearch.catch(() => {});
                 const data = await mbJson(
                     '/url?resource=' + encodeURIComponent(resource) +
                     '&inc=release-rels&fmt=json',
@@ -2233,9 +2240,11 @@ function __bpMbGmXmlhttpRequest(details) {
                 let releases = parseMbReleaseRelations(data);
 
                 if (barcode) {
+                    const barcodeMatches = await barcodeSearch;
                     const exactLinked = [];
                     for (const candidate of releases) {
-                        const full = await fetchMbReleaseForIndicator(candidate.id);
+                        const known = barcodeMatches.find(item => item.id === String(candidate.id).toLowerCase());
+                        const full = known || await fetchMbReleaseForIndicator(candidate.id);
                         if (
                             full?.barcode &&
                             equalGtin(full.barcode, barcode)
@@ -2263,9 +2272,7 @@ function __bpMbGmXmlhttpRequest(details) {
                     }
                     releases = exactLinked;
 
-                    if (!releases.length) {
-                        releases = await searchMbReleasesByExactBarcode(barcode);
-                    }
+                    if (!releases.length) releases = barcodeMatches;
                 }
 
                 storeMbReleaseLinks(resource, releases);
