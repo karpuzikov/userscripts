@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Harmony ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.8
+// @version      1.0.9
 // @description  Combines Harmony ISRC copying and one-click MusicBrainz external-ID linking.
 // @author       karpuzikov
 // @license      MIT
@@ -25,7 +25,7 @@
 (() => {
     'use strict';
 
-    const CURRENT_VERSION = '1.0.8';
+    const CURRENT_VERSION = '1.0.9';
     const CHECK_KEY = 'harmony-toolbox-self-update-check-v1';
     const CHECK_INTERVAL = 10 * 60 * 1000;
     const META_API =
@@ -1261,5 +1261,43 @@
             }
             setBridgeStatus(error?.message || String(error), true);
         });
+    }
+})();
+
+// Import YYYY-01-01 release dates as just the year: 1 January is almost always
+// a placeholder from the store, not the real release day.
+(() => {
+    'use strict';
+    const SCRIPT = 'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/harmony-toolbox';
+
+    function yearOnly(form) {
+        const changed = [];
+        for (const month of form.querySelectorAll('input[name$=".date.month"]')) {
+            const prefix = month.name.slice(0, -'month'.length);
+            const day = form.elements[prefix + 'day'];
+            const year = form.elements[prefix + 'year']?.value;
+            if (!year || Number(month.value) !== 1 || Number(day?.value) !== 1) continue;
+            month.remove();
+            day.remove();
+            changed.push(year);
+        }
+        const note = form.elements.edit_note;
+        if (changed.length && note) {
+            const what = `Release date ${changed.map(year => `${year}-01-01`).join(', ')} imported as the year only ` +
+                '(1 January is usually a placeholder).';
+            if (!note.value.includes(what)) note.value = `${note.value.trimEnd()}\n\n${what}\nScript: ${SCRIPT}`;
+        }
+        return changed;
+    }
+
+    for (const form of document.querySelectorAll('form[action*="musicbrainz.org/release/add"]')) {
+        const changed = yearOnly(form);
+        if (!changed.length) continue;
+        // Say so next to the import button, inline.
+        const button = form.querySelector('button[type="submit"], input[type="submit"]');
+        const hint = document.createElement('small');
+        hint.textContent = ` Date will be imported as ${changed.join(', ')} only.`;
+        hint.title = '1 January is usually a placeholder, so month and day are left out.';
+        (button || form).after(hint);
     }
 })();
