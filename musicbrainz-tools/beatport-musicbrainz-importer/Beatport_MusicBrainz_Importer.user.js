@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.1
+// @version      1.5.2
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -117,6 +117,12 @@ function __bpMbAttachEditSeed(link, mbid, beatportUrl, getCatalogNumber) {
         form.submit();
         form.remove();
     });
+}
+
+function __bpMbIsPhysicalOnly(release) {
+    // Beatport sells digital releases only: a barcode match on a CD/vinyl-only release is not a candidate.
+    const formats = (release?.media || []).map(medium => String(medium?.format || '')).filter(Boolean);
+    return formats.length > 0 && !formats.some(format => /digital/i.test(format));
 }
 
 function __bpMbSleep(ms) {
@@ -313,7 +319,7 @@ function __bpMbGmXmlhttpRequest(details) {
     const UI_ID = 'beatport-musicbrainz-importer';
     const MB_RELEASE_INDICATOR_ID = 'beatport-mb-release-indicator';
     const MB_RELEASE_INDICATOR_STYLE_ID = 'beatport-mb-release-indicator-style';
-    const MB_RELEASE_LINK_CACHE_KEY = 'beatport-mb-release-links:v2';
+    const MB_RELEASE_LINK_CACHE_KEY = 'beatport-mb-release-links:v3';
     const MB_RELEASE_FOUND_TTL = 30 * 24 * 60 * 60 * 1000;
     const MB_RELEASE_MISSING_TTL = 15 * 1000;
     const MAX_DIFFERENCE_MS = 7000;
@@ -2217,7 +2223,8 @@ function __bpMbGmXmlhttpRequest(details) {
             if (
                 !UUID.test(id) ||
                 !release?.barcode ||
-                !equalGtin(release.barcode, barcode)
+                !equalGtin(release.barcode, barcode) ||
+                __bpMbIsPhysicalOnly(release)
             ) {
                 continue;
             }
@@ -3280,7 +3287,7 @@ function __bpMbGmXmlhttpRequest(details) {
     const SEARCH_CLASS = 'beatport-mb-bpt-indicator--search';
     const QUESTION_CLASS = 'beatport-mb-bpt-question';
     const STYLE_ID = 'beatport-mb-bpt-indicator-style';
-    const CACHE_KEY = 'beatport-mb-bpt-release-links:v2';
+    const CACHE_KEY = 'beatport-mb-bpt-release-links:v3';
     const FOUND_TTL = 30 * 24 * 60 * 60 * 1000;
     const MISSING_TTL = 15 * 1000;
     const MAX_CACHE_ENTRIES = 1000;
@@ -3644,7 +3651,8 @@ function __bpMbGmXmlhttpRequest(details) {
                     id
                 ) ||
                 !release?.barcode ||
-                !equalBarcode(release.barcode, barcode)
+                !equalBarcode(release.barcode, barcode) ||
+                __bpMbIsPhysicalOnly(release)
             ) {
                 continue;
             }
