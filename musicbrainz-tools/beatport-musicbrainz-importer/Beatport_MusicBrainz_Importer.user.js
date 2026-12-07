@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.5
+// @version      1.5.6
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -686,12 +686,11 @@ function __bpMbGmXmlhttpRequest(details) {
         return match ? Number(match[1]) * 1000 : 0;
     }
 
-    async function mbJson(path, { allow404 = false, burst = false } = {}) {
+    async function mbJson(path, { allow404 = false } = {}) {
         const url = path.startsWith('http') ? path : MB_WS + path;
 
         for (let attempt = 0; attempt < 3; attempt++) {
-            // burst: one paired request may skip the 1.1 s gap (the logo's lookups run together).
-            const wait = burst && attempt === 0 ? 0 : Math.max(0, nextMbRequestAt - Date.now());
+            const wait = Math.max(0, nextMbRequestAt - Date.now());
             if (wait) await sleep(wait);
             nextMbRequestAt = Date.now() + MB_REQUEST_GAP_MS;
 
@@ -2177,7 +2176,7 @@ function __bpMbGmXmlhttpRequest(details) {
         );
     }
 
-    async function searchMbReleasesByExactBarcode(barcode, options = {}) {
+    async function searchMbReleasesByExactBarcode(barcode) {
         const variants = barcodeSearchVariants(barcode);
         if (!variants.length) return [];
 
@@ -2186,8 +2185,7 @@ function __bpMbGmXmlhttpRequest(details) {
             .join(' OR ');
         const data = await mbJson(
             '/release?query=' + encodeURIComponent(query) +
-            '&fmt=json&limit=100',
-            options
+            '&fmt=json&limit=100'
         );
 
         const unique = new Map();
@@ -2232,21 +2230,17 @@ function __bpMbGmXmlhttpRequest(details) {
 
         const promise = (async () => {
             try {
-                // URL lookup and barcode search run together, so the logo needs one round trip.
-                const barcodeSearch = barcode
-                    ? searchMbReleasesByExactBarcode(barcode, {burst: true})
-                    : Promise.resolve([]);
-                barcodeSearch.catch(() => {});
+                // Sequential on purpose: MusicBrainz answers parallel requests with 503.
                 const data = await mbJson(
                     '/url?resource=' + encodeURIComponent(resource) +
                     '&inc=release-rels&fmt=json',
-                    {allow404: true, burst: true}
+                    {allow404: true}
                 );
 
                 let releases = parseMbReleaseRelations(data);
 
                 if (barcode) {
-                    const barcodeMatches = await barcodeSearch;
+                    const barcodeMatches = await searchMbReleasesByExactBarcode(barcode);
                     const exactLinked = [];
                     for (const candidate of releases) {
                         const known = barcodeMatches.find(item => item.id === String(candidate.id).toLowerCase());
@@ -2917,6 +2911,15 @@ function __bpMbGmXmlhttpRequest(details) {
             currentReleaseForIndicator = null;
             removeImporterMetadata();
             return;
+        }
+
+        // Start the MusicBrainz logo lookup from the server-rendered release data right away,
+        // instead of after all Beatport track pages have been fetched (several seconds).
+        const parts = releasePathParts();
+        const earlyRelease = parseNextData()?.props?.pageProps?.release;
+        if (earlyRelease && String(earlyRelease.id) === parts.id) {
+            currentReleaseForIndicator = {release: earlyRelease, serial};
+            void updateMusicBrainzReleaseIndicator(earlyRelease, serial);
         }
 
         try {
