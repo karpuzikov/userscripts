@@ -283,3 +283,6 @@
 - Per-file percent in the title bar ("file.mp4 37
 ## Change - v6.0.66
 - Per-file percent in the title bar ("file.mp4 37%") and an overall [###-------] bar. ffmpeg runs with -progress pipe:2 -nostats; progress lines are filtered out of the error text; duration comes from ffprobe. Parsing tested on a real ffmpeg encode (32,80,99); full script NOT run in a console.
+
+## Change - v6.0.67
+- Visible progress: every ~5 s a normal log line "[PROGRESS] [####----------------] 12%  197/8983  00:01:47  now: file.mp4 19% | ..." (cyan). In-place bars (cursor/scroll-region tricks) garbled the log in the user's console, so the bar is a plain line. NOT run in a console.
