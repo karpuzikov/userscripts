@@ -1,7 +1,7 @@
 # Discogs - Full Size Image - Continuity
 
 ## Product and state
-- Userscript `Discogs_Full_Size_Image.user.js`, version 0.1.0 - Under construction ⚠️.
+- Userscript `Discogs_Full_Size_Image.user.js`, version 0.2.0 - Under construction ⚠️.
 - Repo `karpuzikov/userscripts`, branch `main`, folder `browser-tools/discogs-full-size-image/`.
 
 ## How it works
@@ -10,8 +10,14 @@
 - For each displayed `img` whose source has a larger known URL, a small "Full size" link appears in the image's bottom-right corner on hover (opens in new tab). No link when the displayed image is already the largest.
 - Public API (`api.discogs.com/releases/{id}`) now requires auth for images; an API-token fallback is a possible next step if page data lacks full-size URLs.
 
+## 0.2.0 (2026-12-08)
+- Verified in Chrome on release 39040307: page data (`dsdata`, Apollo `Image.fullsize`) only holds signed URLs up to 600px, though it lists the original as 2268x2250. So 0.1.0's link opened the same 600px image. Page-data harvesting was dropped.
+- Public API now returns 401 without auth for any release. 0.2.0 calls `api.discogs.com/{releases|masters}/{id}` via GM_xmlhttpRequest with the user's personal token (stored with GM_setValue; set via the Tampermonkey menu or by clicking "Full size" when no token is set). Results are cached per page in sessionStorage.
+- Unknown: whether the API `uri` is larger than 600px. If it is not, full size is unreachable without Discogs signing a larger URL.
+
 ## Tests
 - URL regex/parse unit check in Node: PASS.
+- 0.1.0 on discogs.com in Chrome: link present on hover, but only 600px available. 0.2.0 with token: NOT RUN (token is the user's).
 - Real page test on discogs.com (Tampermonkey, release 39040307 and its `/image/` gallery): NOT RUN — Claude in Chrome was not connected and the built-in browser is blocked by Cloudflare.
 - Visual/hover acceptance: NOT RUN.
 

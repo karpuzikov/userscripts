@@ -1,11 +1,15 @@
 // ==UserScript==
 // @name         Discogs - Full Size Image
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      0.1.0
-// @description  Adds a small "Full size" link on Discogs images, pointing to the largest signed image URL found in the page data.
+// @version      0.2.0
+// @description  Adds a small "Full size" link on Discogs release/master images, using the Discogs API (personal token) to get the largest image.
 // @match        https://www.discogs.com/*
-// @run-at       document-start
-// @grant        none
+// @run-at       document-idle
+// @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
+// @connect      api.discogs.com
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/discogs-full-size-image/Discogs_Full_Size_Image.user.js
 // @downloadURL  https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/discogs-full-size-image/Discogs_Full_Size_Image.user.js
 // ==/UserScript==
@@ -13,140 +17,138 @@
 (() => {
     'use strict';
 
-    // Discogs image URLs are signed imgproxy URLs: /{signature}/{opt:val}/.../{base64 source path}.{ext}
-    // Changing the size options breaks the signature (403), so we collect every signed URL the site
-    // itself publishes (page HTML, embedded JSON, GraphQL responses) and keep the largest per source.
-    const URL_RE = /https:(?:\\?\/|\\u002F){2}i\.discogs\.com(?:\\?\/|\\u002F)[A-Za-z0-9_\-:.,%=+\\\/]+?\.(?:jpe?g|png|gif|webp)/gi;
-    const best = new Map(); // source key -> { url, score }
-
-    const clean = (u) => u.replace(/\\u002F/gi, '/').replace(/\\\//g, '/');
+    // Discogs images are signed imgproxy URLs; the page itself only publishes up to 600px.
+    // The API (personal token) returns its own signed URLs, so we take the largest per source image.
+    const LINK = 'kfsi-link';
+    const best = new Map(); // base64 source key -> { url, score }
+    let needToken = false;
 
     function parse(url) {
         let path;
         try { path = new URL(url).pathname; } catch { return null; }
-        const segs = path.split('/').filter(Boolean).slice(1); // drop signature
-        const opts = segs.filter((s) => s.includes(':'));
+        if (!/i\.discogs\.com$/.test(new URL(url).hostname)) return null;
+        const segs = path.split('/').filter(Boolean).slice(1);
         const src = segs.filter((s) => !s.includes(':')).join('').replace(/\.\w+$/, '');
         if (!src) return null;
         let w = 0, h = 0;
-        for (const o of opts) {
+        for (const o of segs.filter((s) => s.includes(':'))) {
             const [k, v] = o.split(':');
             if (k === 'w' || k === 'width') w = +v || 0;
             if (k === 'h' || k === 'height') h = +v || 0;
-            if (k === 'rs' || k === 'resize' || k === 's' || k === 'size') {
-                const p = o.split(':');
-                if (p.length >= 4) { w = w || +p[2] || 0; h = h || +p[3] || 0; }
-            }
         }
-        // No size limit at all means the original.
-        const score = (w || h) ? (w || h) * (h || w) : Number.MAX_SAFE_INTEGER;
-        return { src, score };
+        return { src, score: (w || h) ? (w || h) * (h || w) : Number.MAX_SAFE_INTEGER };
     }
 
-    function harvest(text) {
-        if (!text || text.indexOf('i.discogs.com') < 0) return;
-        let changed = false;
-        for (const m of text.matchAll(URL_RE)) {
-            const url = clean(m[0]);
-            const p = parse(url);
-            if (!p) continue;
-            const cur = best.get(p.src);
-            if (!cur || p.score > cur.score) { best.set(p.src, { url, score: p.score }); changed = true; }
-        }
-        if (changed) schedule();
+    function add(url, score) {
+        const p = parse(url);
+        if (!p) return;
+        if (score) p.score = Math.max(p.score, score);
+        const cur = best.get(p.src);
+        if (!cur || p.score > cur.score) best.set(p.src, { url, score: p.score });
     }
 
-    // Catch images loaded later (gallery, client-side navigation).
-    const origFetch = window.fetch;
-    window.fetch = function (...args) {
-        const res = origFetch.apply(this, args);
-        res.then((r) => {
-            const ct = r.headers.get('content-type') || '';
-            if (/json|text/.test(ct)) r.clone().text().then(harvest, () => {});
-        }, () => {});
-        return res;
-    };
-    const origSend = XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.send = function (...args) {
-        this.addEventListener('load', () => {
-            try { if (!this.responseType || this.responseType === 'text') harvest(this.responseText); } catch { /* ignore */ }
+    function apiPath() {
+        const m = location.pathname.match(/^\/(?:[a-z]{2}\/)?(release|master)\/(\d+)/);
+        return m && `${m[1]}s/${m[2]}`;
+    }
+
+    function load() {
+        const path = apiPath();
+        if (!path) return;
+        const token = GM_getValue('token', '');
+        if (!token) { needToken = true; schedule(); return; }
+        const cacheKey = 'kfsi:' + path;
+        const cached = sessionStorage.getItem(cacheKey);
+        if (cached) { use(JSON.parse(cached)); return; }
+        GM_xmlhttpRequest({
+            method: 'GET',
+            url: `https://api.discogs.com/${path}`,
+            headers: { Authorization: `Discogs token=${token}`, Accept: 'application/json' },
+            onload: (r) => {
+                if (r.status === 401 || r.status === 403) { needToken = true; schedule(); return; }
+                if (r.status !== 200) return;
+                const imgs = (JSON.parse(r.responseText).images || []).map((i) => ({ uri: i.uri, w: i.width, h: i.height }));
+                sessionStorage.setItem(cacheKey, JSON.stringify(imgs));
+                use(imgs);
+            },
         });
-        return origSend.apply(this, args);
-    };
-
-    const LINK_CLASS = 'kfsi-link';
-    function addStyle() {
-        const st = document.createElement('style');
-        st.textContent = `
-.kfsi-wrap{position:relative}
-.${LINK_CLASS}{position:absolute;right:6px;bottom:6px;z-index:5;padding:2px 7px;border-radius:3px;
- font:inherit;font-size:12px;line-height:18px;color:#fff!important;background:rgba(0,0,0,.65);
- text-decoration:none!important;opacity:0;transition:opacity .15s;white-space:nowrap;pointer-events:auto}
-:hover>.${LINK_CLASS},.${LINK_CLASS}:focus{opacity:1}
-.${LINK_CLASS}:hover{background:rgba(0,0,0,.85)}`;
-        document.head.appendChild(st);
     }
 
-    function currentScore(img) {
+    function use(imgs) {
+        needToken = false;
+        for (const i of imgs) if (i.uri) add(i.uri);
+        schedule();
+    }
+
+    function askToken() {
+        const t = prompt('Discogs personal access token (discogs.com/settings/developers):', GM_getValue('token', ''));
+        if (t === null) return;
+        GM_setValue('token', t.trim());
+        for (const k of Object.keys(sessionStorage)) if (k.startsWith('kfsi:')) sessionStorage.removeItem(k);
+        load();
+    }
+    GM_registerMenuCommand('Set Discogs API token', askToken);
+
+    const st = document.createElement('style');
+    st.textContent = `
+.kfsi-wrap{position:relative}
+.${LINK}{position:absolute;right:6px;bottom:6px;z-index:5;padding:2px 7px;border-radius:3px;font:inherit;font-size:12px;
+ line-height:18px;color:#fff!important;background:rgba(0,0,0,.65);text-decoration:none!important;opacity:0;
+ transition:opacity .15s;white-space:nowrap;cursor:pointer}
+:hover>.${LINK},.${LINK}:focus{opacity:1}
+.${LINK}:hover{background:rgba(0,0,0,.85)}`;
+    document.head.appendChild(st);
+
+    function shownScore(img) {
         let top = 0;
-        const urls = [img.currentSrc, img.src, ...(img.srcset || '').split(',').map((s) => s.trim().split(/\s+/)[0])];
-        for (const u of urls) { const p = u && parse(u); if (p && p.score > top) top = p.score; }
+        for (const u of [img.currentSrc, img.src]) { const p = u && parse(u); if (p && p.score > top) top = p.score; }
         return top;
     }
 
     function decorate() {
         for (const img of document.querySelectorAll('img[src*="i.discogs.com"]')) {
-            const p = parse(img.currentSrc || img.src);
-            if (!p) continue;
-            const b = best.get(p.src);
             const host = img.parentElement;
-            if (!host) continue;
-            let link = host.querySelector(`:scope > a.${LINK_CLASS}`);
-            if (!b || b.score <= currentScore(img)) { if (link) link.remove(); continue; }
-            if (img.naturalWidth && img.naturalWidth < 60) continue; // skip tiny avatars/thumbs
-            if (!link) {
+            const p = parse(img.currentSrc || img.src);
+            if (!host || !p) continue;
+            if ((img.naturalWidth && img.naturalWidth < 60) || img.width < 60) continue; // tiny thumbs/avatars
+            const b = best.get(p.src);
+            const want = b ? b.score > shownScore(img) : needToken;
+            let a = host.querySelector(`:scope > a.${LINK}`);
+            if (!want) { if (a) a.remove(); continue; }
+            if (!a) {
                 if (getComputedStyle(host).position === 'static') host.classList.add('kfsi-wrap');
-                link = document.createElement('a');
-                link.className = LINK_CLASS;
-                link.target = '_blank';
-                link.rel = 'noopener noreferrer';
-                link.textContent = 'Full size';
-                link.addEventListener('click', (e) => e.stopPropagation(), true);
-                host.appendChild(link);
+                a = document.createElement('a');
+                a.className = LINK;
+                a.textContent = 'Full size';
+                a.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (!a.href) { e.preventDefault(); askToken(); }
+                }, true);
+                host.appendChild(a);
             }
-            if (link.href !== b.url) { link.href = b.url; link.title = 'Open full size image'; }
+            if (b) {
+                if (a.href !== b.url) { a.href = b.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = 'Open full size image'; }
+            } else {
+                a.removeAttribute('href'); a.tabIndex = 0; a.title = 'Set your Discogs API token';
+            }
         }
     }
 
     let queued = false;
     function schedule() {
-        if (queued || !document.body) return;
+        if (queued) return;
         queued = true;
         requestAnimationFrame(() => { queued = false; decorate(); });
     }
 
-    function scanDocument() {
-        harvest(document.documentElement.innerHTML);
-        for (const s of document.scripts) harvest(s.textContent);
+    let lastPath = '';
+    function route() {
+        const path = apiPath();
+        if (path && path !== lastPath) { lastPath = path; load(); }
     }
 
-    function start() {
-        addStyle();
-        scanDocument();
-        schedule();
-        new MutationObserver((muts) => {
-            for (const m of muts) {
-                if (m.target.classList && m.target.classList.contains(LINK_CLASS)) continue;
-                for (const n of m.addedNodes) if (n.nodeType === 1 && n.tagName === 'SCRIPT') harvest(n.textContent);
-            }
-            schedule();
-        }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset'] });
-        // Last resort: the server-rendered page usually carries the full-size URL in its embedded data.
-        if (best.size === 0 || ![...best.values()].some((v) => v.score > 600 * 600)) {
-            fetch(location.href, { credentials: 'include' }).then((r) => r.text()).then(harvest, () => {});
-        }
-    }
-
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
-    else start();
+    new MutationObserver(() => { route(); schedule(); })
+        .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+    route();
+    schedule();
 })();
