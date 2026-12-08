@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.119
+// @version      1.0.120
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22900,6 +22900,37 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 
     if (entityType === 'artist' && !sub) releaseGroups();
     else releases().catch(error => console.warn('[MusicBrainz ToolBox] add cover art icons failed:', error));
+})();
+
+// Add cover art tab: on a release's pages, when no image is marked Front, the
+// "Cover art (N)" tab becomes "Add cover art" and opens the Add cover art page.
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    const match = location.pathname.match(/^\/release\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/[^/]+)?\/?$/i);
+    if (!match || match[2] === '/cover-art') return;
+    const id = match[1].toLowerCase();
+    const tab = document.querySelector(`ul.tabs a[href$="/release/${id}/cover-art"]`);
+    if (!tab) return;
+    const replace = () => {
+        tab.href = `/release/${id}/add-cover-art`;
+        (tab.querySelector('bdi') || tab).textContent = 'Add cover art';
+        tab.title = 'This release has no image marked Front';
+    };
+    const count = Number((tab.textContent.match(/\((\d+)\)/) || [])[1]);
+    if (count === 0) return replace();
+    // Some images, maybe none Front: ask MusicBrainz (retrying while it's busy).
+    (async () => {
+        for (let attempt = 1; attempt <= 5; attempt++) {
+            const response = await fetch(`/ws/2/release/${id}?fmt=json`);
+            if (response.ok) {
+                const art = (await response.json())['cover-art-archive'];
+                if (art && !art.front) replace();
+                return;
+            }
+            if (![429, 503].includes(response.status)) throw new Error(`MusicBrainz ${response.status}`);
+            await new Promise(resolve => setTimeout(resolve, 1500 * attempt));
+        }
+    })().catch(error => console.warn('[MusicBrainz ToolBox] add cover art tab failed:', error));
 })();
 
 // Beatport short release links: next to a Beatport release link with a name
