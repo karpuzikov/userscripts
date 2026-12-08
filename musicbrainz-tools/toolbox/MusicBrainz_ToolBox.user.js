@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.115
+// @version      1.0.116
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22637,6 +22637,120 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         }
         render(fromSingle ? 'single/EP which was taken from' : 'associated singles/EPs', [...proposals.values()]);
     })().catch(error => console.warn('[MusicBrainz ToolBox] proposed connections failed:', error));
+})();
+
+
+// Tidal cover art without tidal.com: Enhanced Cover Art Uploads (ECAU) gets
+// Tidal covers from Tidal's own API, which is blocked in some countries, while
+// the images themselves (resources.tidal.com) still load. On Add cover art,
+// Tidal album links (seeded, ECAU's "Import from Tidal" button, or pasted) are
+// looked up through Harmony instead, and the image link is handed to ECAU.
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    if (!/^\/release\/[0-9a-f-]{36}\/add-cover-art\/?$/i.test(location.pathname)) return;
+    const TIDAL_ALBUM = /^https?:\/\/(?:www\.|listen\.|store\.)?tidal\.com\/(?:browse\/)?album\/(\d+)/i;
+    const HARMONY = 'https://harmony.pulsewidth.org.uk/release';
+    const done = new Set();
+    let feeding = false;
+
+    const get = url => new Promise((resolve, reject) => GM_xmlhttpRequest({
+        method: 'GET', url, timeout: 60000,
+        onload: response => response.status === 200 ? resolve(response.responseText)
+            : reject(new Error(`Harmony ${response.status}`)),
+        onerror: () => reject(new Error('Harmony request failed')),
+        ontimeout: () => reject(new Error('Harmony timed out')),
+    }));
+
+    // Harmony (server side) can reach Tidal; its page links the cover image.
+    async function coverOf(albumId) {
+        const lookups = [`${HARMONY}?url=${encodeURIComponent(`https://tidal.com/album/${albumId}`)}`,
+            ...['US', 'GB', 'DE', 'JP'].map(region => `${HARMONY}?tidal=${albumId}&region=${region}`)];
+        for (const lookup of lookups) {
+            const html = await get(lookup);
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const image = [...doc.querySelectorAll('figure.cover-image a[href], figure.cover-image img[src]')]
+                .map(element => element.getAttribute('href') || element.getAttribute('src'))
+                .find(url => /^https:\/\/resources\.tidal\.com\/images\//.test(url || ''));
+            if (image) return image.replace(/\/\d+x\d+\.(?:jpg|png)$/, '/origin.jpg');
+        }
+        throw new Error(`Harmony found no Tidal cover for album ${albumId}`);
+    }
+
+    const ecauInput = () => document.getElementById('ROpdebee_paste_url');
+
+    // Hand image links to ECAU the way a paste would.
+    function feed(urls) {
+        const input = ecauInput();
+        if (!input) return false;
+        const data = new DataTransfer();
+        data.setData('text/plain', urls.join('\n'));
+        feeding = true;
+        try {
+            input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        } finally {
+            feeding = false;
+        }
+        return true;
+    }
+
+    async function useHarmony(albumIds) {
+        const ids = [...new Set(albumIds)].filter(id => !done.has(id));
+        if (!ids.length) return;
+        ids.forEach(id => done.add(id));
+        const input = ecauInput();
+        const placeholder = input?.placeholder;
+        if (input) input.placeholder = 'Getting the Tidal cover through Harmony (Tidal is not reachable from here)...';
+        const images = [];
+        for (const id of ids) {
+            try {
+                images.push(await coverOf(id));
+            } catch (error) {
+                done.delete(id);
+                console.warn('[MusicBrainz ToolBox] Tidal cover via Harmony failed:', error);
+            }
+        }
+        if (input) input.placeholder = placeholder;
+        if (images.length) feed(images);
+        else if (input) input.placeholder = 'Could not get the Tidal cover through Harmony; paste the image link instead.';
+    }
+
+    // ECAU's "Import from Tidal" button (its title is the Tidal album link).
+    document.addEventListener('click', event => {
+        const button = event.target.closest?.('.ROpdebee_import_url_buttons button[title]');
+        const id = button?.title.match(TIDAL_ALBUM)?.[1];
+        if (!id) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        done.delete(id);
+        useHarmony([id]);
+    }, true);
+
+    // A Tidal album link pasted into ECAU's box.
+    document.addEventListener('paste', event => {
+        if (feeding || event.target?.id !== 'ROpdebee_paste_url') return;
+        const lines = (event.clipboardData?.getData('text') || '').split(/\s+/).filter(Boolean);
+        const ids = lines.map(line => line.match(TIDAL_ALBUM)?.[1]).filter(Boolean);
+        if (!ids.length) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const others = lines.filter(line => !TIDAL_ALBUM.test(line));
+        if (others.length) feed(others);
+        ids.forEach(id => done.delete(id));
+        useHarmony(ids);
+    }, true);
+
+    // Seeded Tidal album links (e.g. from Harmony's "+ Add Cover Art").
+    const seeded = [...new URLSearchParams(location.search)]
+        .filter(([key]) => /^x_seed\.image\.\d+\.url$/.test(key))
+        .map(([, value]) => value.match(TIDAL_ALBUM)?.[1]).filter(Boolean);
+    if (seeded.length) {
+        const started = Date.now();
+        const timer = setInterval(() => {
+            if (!ecauInput() && Date.now() - started < 30000) return;
+            clearInterval(timer);
+            useHarmony(seeded);
+        }, 300);
+    }
 })();
 
 
