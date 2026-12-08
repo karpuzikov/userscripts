@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.10
+// @version      1.5.11
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -689,29 +689,25 @@ function __bpMbGmXmlhttpRequest(details) {
     async function mbJson(path, { allow404 = false } = {}) {
         const url = path.startsWith('http') ? path : MB_WS + path;
 
-        for (let attempt = 0; attempt < 3; attempt++) {
+        // Keep trying until MusicBrainz answers: network failures, rate limits (429/503)
+        // and other 5xx errors are transient. Back off up to 10 s between attempts.
+        for (let attempt = 0; ; attempt++) {
             const wait = Math.max(0, nextMbRequestAt - Date.now());
             if (wait) await sleep(wait);
             nextMbRequestAt = Date.now() + MB_REQUEST_GAP_MS;
+            const backoff = Math.min(10000, 1500 * (attempt + 1));
 
             let response;
             try {
                 response = await mbHttpGet(url);
             } catch (error) {
-                // Network-level failures (connection reset, timeout) are usually transient: retry.
-                if (attempt === 2) throw error;
-                await sleep(1500 * (attempt + 1));
+                console.warn('[Beatport MB Importer] MusicBrainz request failed, retrying:', url, error);
+                await sleep(backoff);
                 continue;
             }
 
-            if (response.status === 429 || response.status === 503) {
-                if (attempt === 2) {
-                    throw new Error(`MusicBrainz is temporarily unavailable/rate limiting requests (HTTP ${response.status})`);
-                }
-                await sleep(Math.max(
-                    1500 * (attempt + 1),
-                    retryAfterMs(response),
-                ));
+            if (response.status === 429 || response.status >= 500) {
+                await sleep(Math.max(backoff, retryAfterMs(response)));
                 continue;
             }
 
@@ -722,8 +718,6 @@ function __bpMbGmXmlhttpRequest(details) {
 
             return JSON.parse(response.responseText);
         }
-
-        throw new Error('MusicBrainz request did not complete');
     }
 
     function artistKey(artist) {
