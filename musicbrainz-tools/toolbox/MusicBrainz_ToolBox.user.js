@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.118
+// @version      1.0.119
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22795,10 +22795,14 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     const style = document.createElement('style');
     style.textContent = `
         span.mbtb-add-art { position: relative; cursor: pointer; }
+        /* A small "+" badge inside the icon's own 18px frame (the 5px right
+           padding stays free); its filter undoes the dark theme's inversion. */
         span.mbtb-add-art::after {
-            content: '+'; position: absolute; right: -3px; bottom: -4px;
-            font: bold 13px/1 sans-serif; color: #3a9c3a;
-            text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 1px #fff;
+            content: '+'; position: absolute; right: 5px; bottom: 0;
+            width: 9px; height: 9px; border-radius: 2px;
+            background: #3a9c3a; color: #fff;
+            font: bold 10px/9px sans-serif; text-align: center;
+            filter: var(--invert, none);
         }`;
     document.head.append(style);
 
