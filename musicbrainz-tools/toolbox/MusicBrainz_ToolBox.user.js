@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.114
+// @version      1.0.115
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22467,6 +22467,176 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         const id = input.value.match(RELEASE)?.[1];
         if (id) useReleaseGroupOf(input, id);
     }, true);
+})();
+
+
+// Proposed connections: on a single/EP release group, propose "single from"
+// albums that share a recording with it; on an album, propose the singles/EPs
+// that share one. Each proposal links to the release group's edit page with
+// the relationship prefilled (MusicBrainz relationship seeding), in the
+// right direction. Nothing is submitted.
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    const SINGLE_FROM = 'fcf680a9-6871-4519-8c4b-8c6549575b35'; // single (entity0) is taken from album (entity1)
+    const SCRIPT = 'https://github.com/karpuzikov/musicbrainz-toolbox';
+    const MBID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+    const NOTE_PARAM = 'mbtb-proposed';
+
+    // Edit page opened from a proposal: say in the edit note what was prefilled.
+    const editMatch = location.pathname.match(new RegExp(`^/release-group/(${MBID})/edit/?$`, 'i'));
+    if (editMatch) {
+        const what = new URLSearchParams(location.search).get(NOTE_PARAM);
+        if (!what) return;
+        const started = Date.now();
+        const timer = setInterval(() => {
+            const note = document.querySelector('textarea[name$="edit_note"]');
+            if (!note && Date.now() - started < 30000) return;
+            clearInterval(timer);
+            if (!note || note.value.includes(what)) return;
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+                .call(note, mbtbNote(note.value, what, SCRIPT));
+            note.dispatchEvent(new Event('input', { bubbles: true }));
+            note.dispatchEvent(new Event('change', { bubbles: true }));
+        }, 300);
+        return;
+    }
+
+    const pageMatch = location.pathname.match(new RegExp(`^/release-group/(${MBID})/?$`, 'i'));
+    if (!pageMatch) return;
+    const groupId = pageMatch[1].toLowerCase();
+
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    let lastRequest = 0;
+    async function ws(path) {
+        for (let attempt = 1; ; attempt++) {
+            await wait(Math.max(0, lastRequest + 1100 - Date.now()));
+            lastRequest = Date.now();
+            const response = await fetch(`/ws/2/${path}${path.includes('?') ? '&' : '?'}fmt=json`);
+            if (response.ok) return response.json();
+            if (attempt >= 6 || ![429, 503].includes(response.status)) throw new Error(`MusicBrainz ${response.status}`);
+            await wait(1500 * attempt);
+        }
+    }
+
+    const isSingle = group => ['Single', 'EP'].includes(group?.['primary-type']);
+    const isAlbum = group => group?.['primary-type'] === 'Album' &&
+        !(group['secondary-types'] || []).some(type => ['Compilation', 'DJ-mix', 'Live', 'Remix'].includes(type));
+
+    // A row in the page's own Relationships table (made if the page has none).
+    function relationshipsTable() {
+        const content = document.getElementById('content');
+        let heading = content?.querySelector('h2.relationships');
+        if (!heading) {
+            if (!content) return null;
+            heading = document.createElement('h2');
+            heading.className = 'relationships';
+            heading.textContent = 'Relationships';
+            content.append(heading);
+        }
+        let table = heading.nextElementSibling;
+        if (!table?.matches('table.details')) {
+            table = document.createElement('table');
+            table.className = 'details';
+            table.style.width = '100%';
+            heading.after(table);
+        }
+        return table.tBodies[0] || table.appendChild(document.createElement('tbody'));
+    }
+
+    function render(phrase, proposals) {
+        const body = relationshipsTable();
+        if (!body) return;
+        const row = document.createElement('tr');
+        row.className = 'mbtb-proposed-connections';
+        const th = document.createElement('th');
+        th.textContent = `${phrase} (proposed):`;
+        th.title = 'Proposed by MusicBrainz ToolBox: these release groups share a recording with this one ' +
+            'but are not linked yet.';
+        const td = document.createElement('td');
+        for (const proposal of proposals) {
+            const link = document.createElement('a');
+            link.href = `/release-group/${proposal.group.id}`;
+            const name = document.createElement('bdi');
+            name.textContent = proposal.group.title;
+            link.append(name);
+            const shared = [...proposal.recordings].slice(0, 3).map(title => `“${title}”`).join(', ') +
+                (proposal.recordings.size > 3 ? ', …' : '');
+            const add = document.createElement('a');
+            add.href = proposal.editUrl;
+            add.textContent = 'add relationship';
+            add.title = 'Open the edit page with this relationship filled in; check it and submit yourself.';
+            td.append(link, ` (${proposal.group['primary-type']}, shares ${shared}) [`, add, ']',
+                document.createElement('br'));
+        }
+        row.append(th, td);
+        body.append(row);
+    }
+
+    (async () => {
+        const group = await ws(`release-group/${groupId}?inc=release-group-rels`);
+        const fromSingle = isSingle(group);
+        if (!fromSingle && group['primary-type'] !== 'Album') return;
+        const linked = new Set((group.relations || [])
+            .filter(rel => rel['release_group']).map(rel => rel['release_group'].id));
+
+        // This release group's recordings (from its first 25 releases).
+        const browse = await ws(`release?release-group=${groupId}&inc=recordings&limit=25`);
+        const recordings = new Map();
+        for (const release of browse.releases || []) {
+            for (const medium of release.media || []) {
+                for (const track of medium.tracks || []) recordings.set(track.recording.id, track.recording.title);
+            }
+        }
+        const ids = [...recordings.keys()].slice(0, 100);
+        if (!ids.length) return;
+
+        // Other release groups with those recordings: lookups for a few,
+        // a batched search for many.
+        const found = [];
+        if (ids.length <= 8) {
+            for (const id of ids) {
+                const recording = await ws(`recording/${id}?inc=releases+release-groups`);
+                found.push({ id, releases: recording.releases || [] });
+            }
+        } else {
+            for (let i = 0; i < ids.length; i += 25) {
+                const query = ids.slice(i, i + 25).map(id => `rid:${id}`).join(' OR ');
+                const data = await ws(`recording?limit=100&query=${encodeURIComponent(query)}`);
+                for (const recording of data.recordings || []) {
+                    found.push({ id: recording.id, releases: recording.releases || [] });
+                }
+            }
+        }
+
+        const proposals = new Map();
+        for (const { id, releases } of found) {
+            for (const release of releases) {
+                const other = release['release-group'];
+                if (!other?.id || other.id === groupId || linked.has(other.id)) continue;
+                if (fromSingle ? !isAlbum(other) : !isSingle(other)) continue;
+                if (!proposals.has(other.id)) proposals.set(other.id, { group: other, recordings: new Set() });
+                proposals.get(other.id).recordings.add(recordings.get(id) || release.title);
+            }
+        }
+        if (!proposals.size) return;
+
+        for (const proposal of proposals.values()) {
+            const single = fromSingle ? group : proposal.group;
+            const album = fromSingle ? proposal.group : group;
+            const what = `Added "single from" relationship: "${single.title}" (${location.origin}/release-group/${single.id}) ` +
+                `is a single/EP taken from "${album.title}" (${location.origin}/release-group/${album.id}); ` +
+                `they share ${[...proposal.recordings].map(title => `"${title}"`).join(', ')}.`;
+            const params = new URLSearchParams({
+                'rels.0.type': SINGLE_FROM,
+                'rels.0.target': proposal.group.id,
+                // The single is entity0: from the album's page the relationship is backward.
+                'rels.0.backward': fromSingle ? '0' : '1',
+                [NOTE_PARAM]: what,
+            });
+            proposal.editUrl = `/release-group/${groupId}/edit?${params}`;
+        }
+        render(fromSingle ? 'single/EP which was taken from' : 'associated singles/EPs', [...proposals.values()]);
+    })().catch(error => console.warn('[MusicBrainz ToolBox] proposed connections failed:', error));
 })();
 
 

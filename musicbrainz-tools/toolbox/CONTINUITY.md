@@ -227,3 +227,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.112: Add release copies the artist credit of a chosen release group to the release (MusicBrainz only did this for an empty artist), with an edit note.
 - 1.0.113: pasting a release link into the release editor's "Release group:" field selects that release's release group.
 - 1.0.114: a release link pasted into any release group field (relationship dialogs, series, etc.) is swapped for its release group.
+- 1.0.115: release group pages propose "single from" connections (singles/EPs <-> albums sharing a recording) with a prefilled edit link and edit note.
