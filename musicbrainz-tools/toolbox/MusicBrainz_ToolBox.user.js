@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.127
+// @version      1.0.128
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23426,7 +23426,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 // Page layout settings: the userscript manager's menu lists them with ☑/☐
 // like other MusicBrainz scripts; clicking one switches it and reloads.
 const MBTB_LAYOUT_SETTINGS = [
-    ['pencils', 'Edit pencil next to every entity', true],
+    ['pencils', 'Edit pencil next to entities (not artists)', true],
     ['sidebar:buttons', 'Buttons (ListenBrainz, ToolBox): under the title', true],
     ['sidebar:editing', 'Editing: under the title', true],
     ['sidebar:subscriptions', 'Subscriptions: under the title', true],
@@ -23548,12 +23548,12 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_regist
     new MutationObserver(apply).observe(sidebar, { childList: true });
 })();
 
-// Edit pencil: MusicBrainz's own pencil icon after every entity link opens
+// Edit pencil: MusicBrainz's own pencil icon after every entity link (not artists) opens
 // that entity's edit page.
 (() => {
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) || !mbtbLayoutSetting('pencils')) return;
     if (/\/(?:edit|create|add|merge|edit-relationships|add-cover-art|reorder-cover-art)(?:\/|$)/i.test(location.pathname)) return;
-    const ENTITY = /^\/(artist|release|release-group|recording|work|label|place|area|event|series|instrument|genre)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i;
+    const ENTITY = /^\/(release|release-group|recording|work|label|place|area|event|series|instrument|genre)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i;
     const style = document.createElement('style');
     style.textContent = `
         a.icon.edit-item.mbtb-edit-pencil { min-width: 12px; min-height: 12px; width: 12px; height: 12px;
