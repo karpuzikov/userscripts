@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.130
+// @version      1.0.131
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23613,7 +23613,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_regist
 (() => {
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) || !mbtbLayoutSetting('pencils')) return;
     if (/\/(?:edit|create|add|merge|edit-relationships|add-cover-art|reorder-cover-art)(?:\/|$)/i.test(location.pathname)) return;
-    const ENTITY = /^\/(release|release-group|recording|work|label|place|area|event|series|instrument|genre)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i;
+    const ENTITY = /^\/(release|release-group|recording|work|place|event|series|instrument|genre)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i;
     const style = document.createElement('style');
     style.textContent = `
         a.icon.edit-item.mbtb-edit-pencil { min-width: 12px; min-height: 12px; width: 12px; height: 12px;
