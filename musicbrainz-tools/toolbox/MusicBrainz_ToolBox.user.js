@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.136
+// @version      1.0.137
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -163,6 +163,12 @@ const mbtbUi = (() => {
             ul.tabs .mbtb-panel p { margin: 0 0 6px; }
             ul.tabs .mbtb-panel textarea, ul.tabs .mbtb-panel input[type="text"] { width: 100%; box-sizing: border-box; }
             ul.tabs .mbtb-panel .buttons { margin: 6px 0 0; }
+            ul.tabs .mbtb-panel textarea { display: block; margin: 0 0 6px; }
+            ul.tabs .mbtb-panel .mbtb-form-row { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
+            ul.tabs .mbtb-panel .mbtb-form-row > :last-child { margin-left: auto; }
+            ul.tabs .mbtb-panel .mbtb-form-row > input[type="text"] { flex: 1; }
+            ul.tabs .mbtb-panel label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+            ul.tabs .mbtb-panel button { margin: 0; white-space: nowrap; }
             /* Links inside a panel are plain links, not tabs (also under the open, orange tab). */
             div.tabs ul.tabs li .mbtb-panel a { display: inline !important; padding: 0 !important; margin: 0 !important;
                 background: none !important; border: 0 !important; border-radius: 0 !important;
@@ -260,6 +266,8 @@ const mbtbUi = (() => {
     // A panel's controls, in the site's own form markup.
     const button = (text, onClick, props = {}) => mbtbEl('button', { type: 'button', onclick: onClick, ...props }, text);
     const buttons = (...children) => mbtbEl('div', { className: 'buttons' }, ...children);
+    // One panel row: controls side by side, the last one at the right.
+    const formRow = (...children) => mbtbEl('div', { className: 'mbtb-form-row' }, ...children);
     const check = (text, props = {}) => {
         const input = mbtbEl('input', { type: 'checkbox', ...props });
         return { input, label: mbtbEl('label', {}, input, ' ', text) };
@@ -271,7 +279,7 @@ const mbtbUi = (() => {
         area.addEventListener('change', () => GM_setValue(`note:${key}`, area.value));
         return area;
     }
-    return { tool, line, button, buttons, check, editNote };
+    return { tool, line, button, buttons, formRow, check, editNote };
 })();
 
 // Edits through the site's own edit API (as its release editor does): many
@@ -23664,6 +23672,7 @@ const MBTB_LAYOUT_SETTINGS = [
     // [key, label, default, default on release pages]
     ['pencils', 'Edit pencil next to entities (not artists, labels, countries)', true],
     ['wikipedia', 'Wikipedia extract', false],
+    ['hide-tabs', 'Hide the Tags, Change data quality, View annotation history and Play on ListenBrainz tabs', true],
     ['link-icons', 'External links as site icons in Relationships', true],
     ['sidebar:buttons', 'Play on ListenBrainz (tabs line) and other scripts\' boxes (ToolBox line)', true, true],
     ['sidebar:editing', 'Editing links as tabs', true, true],
@@ -23775,11 +23784,19 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         return KNOWN.has(name) ? name : 'other';
     }
 
+    // Tabs the user does not want (setting): hidden wherever they are.
+    const HIDDEN = /\/(?:tags|change-quality|annotations)\/?$/;
+    const unwanted = link => mbtbLayoutSetting('hide-tabs') && (link.matches('a.listenbrainz-button')
+        || HIDDEN.test(new URL(link.href, location.href).pathname));
+    tabList?.querySelectorAll(':scope > li > a, :scope > li > span > a').forEach(link => {
+        if (unwanted(link)) link.closest('li').classList.add('mbtb-hidden');
+    });
     // The site's own link as a tab of its tabs line, in section order.
     const ORDER = { editing: 1, add: 2, subscriptions: 3, buttons: 4 };
     const tabPaths = new Set([...(tabList?.querySelectorAll('a[href]') || [])]
         .map(a => new URL(a.href, location.href).pathname.replace(/\/$/, '')));
     function nativeTab(link, group) {
+        if (unwanted(link)) { link.classList.add('mbtb-hidden'); return null; }
         let path = '';
         try { path = new URL(link.href, location.href).pathname.replace(/\/$/, ''); } catch { /* keep */ }
         if (path && tabPaths.has(path) && link.getAttribute('href') !== '#') return null;
@@ -24070,72 +24087,144 @@ const mbtbLoose = text => String(text || '').normalize('NFKD').replace(/[̀-ͯ]/
     }).observe(document.querySelector('#content') || document.body, { childList: true, subtree: true });
 })();
 
-// ---------------------------------------------------------------------------
-// Mark recordings as video (after loujine's "Mark recordings as video"):
-// release pages; ticks in the tracklist, one request for all edits.
-(() => {
-    if (!MBTB_RELEASE_ID || !mbtbLoggedIn()) return;
+// Ticks in the tracklist, shared by the tools that work on a choice of
+// recordings (Mark as video, Recording comments). Like choosing files:
+// click ticks one, Shift+click ticks or unticks the whole range from the
+// last one clicked, and dragging over the boxes ticks or unticks every box
+// passed. Shown while one of those tools is open.
+const mbtbTicks = (() => {
     const boxes = new Map(); // recording gid -> checkbox
-    let stop = null, last = null;
-    const note = mbtbUi.editNote('video', 'Edit note (why these recordings are videos)');
-    const votable = mbtbUi.check('Make all edits votable');
-    const submit = mbtbUi.button('Mark ticked as video', () => send().catch(error => tool.setStatus(error.message, 'bad')));
-    const tool = mbtbUi.tool({
-        label: 'Mark as video', order: 30, panel: true, sticky: true,
-        title: 'Tick the recordings of this release that are videos and mark them in one go',
-        onOpen: () => show().catch(error => tool.setStatus(error.message, 'bad')), onClose: () => hide(),
-    });
-    tool.panel.append(
-        mbtbEl('p', {}, 'Tick the video recordings in the tracklist (Shift+click ticks a range).'),
-        mbtbUi.buttons(mbtbUi.button('Tick all', () => boxes.forEach(box => { if (!box.disabled) box.checked = true; })),
-            ' ', mbtbUi.button('Untick all', () => boxes.forEach(box => { if (!box.disabled) box.checked = false; }))),
-        note, votable.label, mbtbUi.buttons(submit));
-    async function show() {
-        const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
-        const video = new Set(release.media.flatMap(medium => medium.tracks || [])
-            .filter(track => track.recording.video).map(track => track.recording.id));
-        stop = mbtbEachTrackRow(({ recording, cell }) => {
-            if (boxes.has(recording)) return;
-            const box = mbtbEl('input', { type: 'checkbox', className: 'mbtb-video-box',
-                title: video.has(recording) ? 'Already a video' : 'Mark as video' });
-            box.checked = box.disabled = video.has(recording);
-            box.addEventListener('click', event => {
-                const all = [...boxes.values()].filter(other => !other.disabled);
-                if (event.shiftKey && last && all.includes(last)) {
-                    const [from, to] = [all.indexOf(last), all.indexOf(box)].sort((a, b) => a - b);
-                    all.slice(from, to + 1).forEach(other => { other.checked = box.checked; });
-                }
-                last = box;
-            });
-            boxes.set(recording, box);
-            cell.prepend(box, ' ');
+    const users = new Set();
+    let stop = null, last = null, painting = null;
+    function addStyle() {
+        const style = document.createElement('style');
+        style.textContent = `
+            input.mbtb-tick { margin: 0 4px 0 0; vertical-align: middle; cursor: pointer; }
+            table.tbl.medium.mbtb-ticking { user-select: none; }
+            table.tbl.medium tr.mbtb-ticked > td { box-shadow: inset 0 0 0 999px rgba(235, 116, 59, .15); }`;
+        document.head.append(style);
+        document.addEventListener('mouseup', () => {
+            painting = null;
+            document.querySelectorAll('table.mbtb-ticking').forEach(table => table.classList.remove('mbtb-ticking'));
         });
-        boxes.forEach(box => box.classList.remove('mbtb-hidden'));
+    }
+    const ordered = () => [...boxes.values()].filter(box => box.isConnected)
+        .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    function set(box, state) {
+        box.checked = state;
+        box.closest('tr')?.classList.toggle('mbtb-ticked', state);
+    }
+    function changed() { users.forEach(user => user.onChange?.()); }
+    function attach({ recording, cell }) {
+        if (boxes.has(recording)) return;
+        const box = mbtbEl('input', { type: 'checkbox', className: 'mbtb-tick', title: 'Tick (Shift+click: a range; drag: many)' });
+        box.addEventListener('mousedown', event => {
+            if (event.button || event.shiftKey) return;
+            event.preventDefault();
+            painting = !box.checked;
+            set(box, painting);
+            last = box;
+            box.closest('table')?.classList.add('mbtb-ticking');
+            changed();
+        });
+        box.addEventListener('mouseenter', () => {
+            if (painting === null) return;
+            set(box, painting);
+            changed();
+        });
+        box.addEventListener('click', event => {
+            if (!event.shiftKey) { event.preventDefault(); return; } // done on mousedown
+            const all = ordered();
+            if (last && all.includes(last)) {
+                const [from, to] = [all.indexOf(last), all.indexOf(box)].sort((a, b) => a - b);
+                const state = box.checked;
+                all.slice(from, to + 1).forEach(other => set(other, state));
+            } else set(box, box.checked);
+            last = box;
+            changed();
+        });
+        boxes.set(recording, box);
+        cell.prepend(box);
+    }
+    function show() {
+        if (!stop) {
+            if (!boxes.size) addStyle();
+            stop = mbtbEachTrackRow(attach);
+        }
+        boxes.forEach(box => { box.hidden = false; box.closest('tr')?.classList.toggle('mbtb-ticked', box.checked); });
     }
     function hide() {
         stop?.();
-        boxes.forEach(box => box.classList.add('mbtb-hidden'));
+        stop = null;
+        boxes.forEach(box => { box.hidden = true; box.closest('tr')?.classList.remove('mbtb-ticked'); });
+    }
+    return {
+        // A tool that uses the ticks: { onChange }. Returns open/close functions.
+        use(user) {
+            users.add(user);
+            return {
+                open() { user.open = true; show(); },
+                close() { user.open = false; if (![...users].some(other => other.open)) hide(); },
+            };
+        },
+        ticked: () => [...boxes].filter(([, box]) => box.checked && box.isConnected).map(([gid]) => gid),
+        all: () => [...boxes].filter(([, box]) => box.isConnected).map(([gid]) => gid),
+        setAll(state) { boxes.forEach(box => set(box, state)); changed(); },
+        // "Tick all · Untick all · 3 ticked" for a panel.
+        bar(count) {
+            const link = (text, state) => mbtbEl('a', { href: '#', onclick: event => { event.preventDefault(); this.setAll(state); } }, text);
+            return mbtbEl('p', {}, link('Tick all', true), ' · ', link('Untick all', false), ' · ', count);
+        },
+    };
+})();
+
+// ---------------------------------------------------------------------------
+// Mark recordings as video (after loujine's "Mark recordings as video"):
+// release pages; the ticked recordings, all edits in one request.
+(() => {
+    if (!MBTB_RELEASE_ID || !mbtbLoggedIn()) return;
+    let video = new Set();
+    const count = mbtbEl('span');
+    const note = mbtbUi.editNote('video', 'Edit note: why are these videos?');
+    const votable = mbtbUi.check('Make all edits votable');
+    const submit = mbtbUi.button('Mark as video', () => send().catch(error => tool.setStatus(error.message, 'bad')));
+    const ticks = mbtbTicks.use({ onChange: () => update() });
+    const tool = mbtbUi.tool({
+        label: 'Mark as video', order: 30, panel: true, sticky: true,
+        title: 'Mark the ticked recordings of this release as videos',
+        onOpen: () => { ticks.open(); load(); update(); }, onClose: () => ticks.close(),
+    });
+    tool.panel.append(mbtbTicks.bar(count), note, mbtbUi.formRow(votable.label, submit));
+    async function load() {
+        const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
+        video = new Set(release.media.flatMap(medium => medium.tracks || [])
+            .filter(track => track.recording.video).map(track => track.recording.id));
+        update();
+    }
+    function chosen() { return mbtbTicks.ticked().filter(gid => !video.has(gid)); }
+    function update() {
+        const ticked = mbtbTicks.ticked().length, already = ticked - chosen().length;
+        count.textContent = `${ticked} ticked${already ? ` (${already} already video)` : ''}`;
+        submit.disabled = !chosen().length;
     }
     async function send() {
-        const chosen = [...boxes].filter(([, box]) => box.checked && !box.disabled);
-        if (!chosen.length) return tool.setStatus('Nothing ticked.', 'warn');
+        const gids = chosen();
+        if (!gids.length) return;
         submit.disabled = true;
-        tool.setStatus(`Submitting ${chosen.length} edit(s)...`);
-        try {
-            await mbtbCreateEdits(chosen.map(([gid]) => ({ edit_type: 72, to_edit: gid, video: true })),
-                mbtbNote(note.value, `Marked ${chosen.length} recording(s) of ${location.origin}/release/${MBTB_RELEASE_ID} as video.`, MBTB_SCRIPT_URL),
-                votable.input.checked);
-            chosen.forEach(([, box]) => { box.disabled = true; box.title = 'Marked as video'; });
-            tool.setStatus(`${chosen.length} edit(s) submitted.`, 'ok');
-        } finally {
-            submit.disabled = false;
-        }
+        tool.setStatus(`Submitting ${gids.length} edit(s)...`);
+        await mbtbCreateEdits(gids.map(gid => ({ edit_type: 72, to_edit: gid, video: true })),
+            mbtbNote(note.value, `Marked ${gids.length} recording(s) of ${location.origin}/release/${MBTB_RELEASE_ID} as video.`, MBTB_SCRIPT_URL),
+            votable.input.checked);
+        gids.forEach(gid => video.add(gid));
+        update();
+        tool.setStatus(`${gids.length} edit(s) submitted.`, 'ok');
     }
 })();
 
 // ---------------------------------------------------------------------------
 // Recording comments (after murdos's "Set recording comments for a release"):
-// release pages; a box after each recording, changed ones go in one request.
+// release pages; a box after each recording to edit its comment, and one
+// comment for all the ticked recordings. Changed ones go in one request.
 (() => {
     if (!MBTB_RELEASE_ID || !mbtbLoggedIn()) return;
     const style = document.createElement('style');
@@ -24146,19 +24235,37 @@ const mbtbLoose = text => String(text || '').normalize('NFKD').replace(/[̀-ͯ]/
     document.head.append(style);
     const inputs = new Map(); // recording gid -> input
     let stop = null;
-    const all = mbtbEl('input', { type: 'text', placeholder: 'Set every comment to...' });
+    const count = mbtbEl('span');
+    const common = mbtbEl('input', { type: 'text', placeholder: 'Comment for the ticked recordings' });
+    const apply = mbtbUi.button('Apply to ticked', () => {
+        for (const gid of mbtbTicks.ticked()) {
+            const input = inputs.get(gid);
+            if (input) { input.value = common.value; mark(input); }
+        }
+        update();
+    });
     const note = mbtbUi.editNote('recording-comments');
     const votable = mbtbUi.check('Make all edits votable');
-    const submit = mbtbUi.button('Submit changed comments', () => send().catch(error => tool.setStatus(error.message, 'bad')));
+    const submit = mbtbUi.button('Submit changes', () => send().catch(error => tool.setStatus(error.message, 'bad')));
+    const ticks = mbtbTicks.use({ onChange: () => update() });
     const tool = mbtbUi.tool({
         label: 'Recording comments', order: 31, panel: true, sticky: true,
-        title: 'Edit the disambiguation comments of this release\'s recordings in place',
-        onOpen: () => show().catch(error => tool.setStatus(error.message, 'bad')), onClose: () => hide(),
+        title: 'Edit the disambiguation comments of this release\'s recordings',
+        onOpen: () => { ticks.open(); show().catch(error => tool.setStatus(error.message, 'bad')); },
+        onClose: () => { ticks.close(); hide(); },
     });
-    tool.panel.append(mbtbEl('p', {}, 'Edit the comments in the tracklist; changed ones are marked red.'),
-        all, note, votable.label, mbtbUi.buttons(submit));
-    const mark = input => input.classList.toggle('mbtb-changed', input.value !== input.dataset.old);
-    all.addEventListener('input', () => inputs.forEach(input => { input.value = all.value; mark(input); }));
+    tool.panel.append(mbtbTicks.bar(count), mbtbUi.formRow(common, apply),
+        mbtbEl('p', {}, 'Or edit each comment in the tracklist; changed ones are marked red.'),
+        note, mbtbUi.formRow(votable.label, submit));
+    const mark = input => input.classList.toggle('mbtb-changed', input.value.trim() !== input.dataset.old);
+    const changedInputs = () => [...inputs].filter(([, input]) => input.isConnected && input.value.trim() !== input.dataset.old);
+    function update() {
+        count.textContent = `${mbtbTicks.ticked().length} ticked`;
+        apply.disabled = !mbtbTicks.ticked().length;
+        const changed = changedInputs().length;
+        submit.textContent = changed ? `Submit ${changed} change(s)` : 'Submit changes';
+        submit.disabled = !changed;
+    }
     async function show() {
         const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
         const comments = new Map(release.media.flatMap(medium => medium.tracks || [])
@@ -24167,30 +24274,29 @@ const mbtbLoose = text => String(text || '').normalize('NFKD').replace(/[̀-ͯ]/
             if (inputs.has(recording)) return;
             const input = mbtbEl('input', { type: 'text', className: 'mbtb-recording-comment', placeholder: 'comment' });
             input.value = input.dataset.old = comments.get(recording) ?? '';
-            input.addEventListener('input', () => mark(input));
+            input.addEventListener('input', () => { mark(input); update(); });
             inputs.set(recording, input);
             (link.parentElement.matches('span.mp, span.name-variation') ? link.parentElement : link).after(input);
         });
-        inputs.forEach(input => input.classList.remove('mbtb-hidden'));
+        inputs.forEach(input => { input.hidden = false; });
+        update();
     }
     function hide() {
         stop?.();
-        inputs.forEach(input => input.classList.add('mbtb-hidden'));
+        stop = null;
+        inputs.forEach(input => { input.hidden = true; });
     }
     async function send() {
-        const changed = [...inputs].filter(([, input]) => input.value.trim() !== input.dataset.old);
-        if (!changed.length) return tool.setStatus('No comment changed.', 'warn');
+        const changed = changedInputs();
+        if (!changed.length) return;
         submit.disabled = true;
         tool.setStatus(`Submitting ${changed.length} edit(s)...`);
-        try {
-            await mbtbCreateEdits(changed.map(([gid, input]) => ({ edit_type: 72, to_edit: gid, comment: input.value.trim() })),
-                mbtbNote(note.value, `Set the comments of ${changed.length} recording(s) from ${location.origin}/release/${MBTB_RELEASE_ID}.`, MBTB_SCRIPT_URL),
-                votable.input.checked);
-            changed.forEach(([, input]) => { input.value = input.dataset.old = input.value.trim(); mark(input); });
-            tool.setStatus(`${changed.length} edit(s) submitted.`, 'ok');
-        } finally {
-            submit.disabled = false;
-        }
+        await mbtbCreateEdits(changed.map(([gid, input]) => ({ edit_type: 72, to_edit: gid, comment: input.value.trim() })),
+            mbtbNote(note.value, `Set the comments of ${changed.length} recording(s) from ${location.origin}/release/${MBTB_RELEASE_ID}.`, MBTB_SCRIPT_URL),
+            votable.input.checked);
+        changed.forEach(([, input]) => { input.value = input.dataset.old = input.value.trim(); mark(input); });
+        update();
+        tool.setStatus(`${changed.length} edit(s) submitted.`, 'ok');
     }
 })();
 
