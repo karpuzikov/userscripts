@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.123
+// @version      1.0.124
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22543,13 +22543,16 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         return table.tBodies[0] || table.appendChild(document.createElement('tbody'));
     }
 
-    // The proposals row shows progress while loading, then the result.
+    // The proposals row shows progress while loading, then the result. Its
+    // label is the relationship's own phrase, from the page's release type.
+    const pageType = document.querySelector('#sidebar dd.type')?.textContent.trim() || '';
+    const phrase = ['Single', 'EP'].includes(pageType.split(' + ')[0]) ? 'single/EP which was taken from' : 'associated singles/EPs';
     const body = relationshipsTable();
     if (!body) return;
     const row = document.createElement('tr');
     row.className = 'mbtb-proposed-connections';
     const th = document.createElement('th');
-    th.textContent = 'Proposed connections:';
+    th.textContent = `${phrase}:`;
     th.title = 'Proposed by MusicBrainz ToolBox: release groups that share a recording with this one ' +
         'but are not linked yet.';
     const td = document.createElement('td');
@@ -22564,8 +22567,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     }
     status('loading…');
 
-    function render(phrase, proposals) {
-        th.textContent = `${phrase} (proposed):`;
+    function render(proposals) {
         td.replaceChildren();
         for (const proposal of proposals) {
             const link = document.createElement('a');
@@ -22649,7 +22651,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
             });
             proposal.editUrl = `/release-group/${groupId}/edit?${params}`;
         }
-        render(fromSingle ? 'single/EP which was taken from' : 'associated singles/EPs', [...proposals.values()]);
+        render([...proposals.values()]);
     })().catch(error => {
         status('failed');
         console.warn('[MusicBrainz ToolBox] proposed connections failed:', error);

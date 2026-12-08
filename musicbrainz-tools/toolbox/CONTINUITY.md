@@ -236,3 +236,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.121: The add cover art icon takes the native icon's place (blank spacer or artwork icon), so titles no longer shift.
 - 1.0.122: Proposed connections shows its progress in its row (loading, checking recordings N of M) and ends with the proposals, "done: nothing to propose" or "failed".
 - 1.0.123: Proposed connections status shortened: "Proposed connections: loading…" then "none" / "failed" (or the proposals).
+- 1.0.124: Proposed connections row is labelled with the relationship phrase ("associated singles/EPs:" or "single/EP which was taken from:") from the start.
