@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         Price per unit
+// @name         Price Per Unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.14.1
+// @version      0.14.2
 // @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki, Sinsay, Reserved, Cropp, House and New Yorker catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
@@ -377,7 +377,7 @@
             detailsRequestIsPending = false;
             refreshPricePerUnit();
         } catch (error) {
-            console.warn('Price per unit: product details failed', error);
+            console.warn('Price Per Unit: product details failed', error);
             setTimeout(() => { detailsRequestIsPending = false; refreshPricePerUnit(); }, 15000);
         }
     }
