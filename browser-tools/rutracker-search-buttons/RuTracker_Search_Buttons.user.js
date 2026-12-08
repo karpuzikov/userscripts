@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RuTracker Search Buttons
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.1.1
+// @version      1.2.0
 // @description  Quick buttons under the search bar: format tags append and search, "+" resolution tags only append
 // @match        https://rutracker.org/forum/*
 // @match        https://rutracker.net/forum/*
@@ -17,7 +17,7 @@
 
     const ROWS = [
         ['Audio', ['lossless cue', 'lossless', 'web aac', 'mp3']],
-        ['Video', ['+720p', '+1080p', '+2160p', 'bdrip', 'remux', 'dvd', 'web-dl']],
+        ['Video', ['+720p', '+1080p', '+2160p', 'Blu-ray disc', 'BDRemux', 'BDRip', 'DVD', 'WEB-DL']],
     ];
     const SEARCH_TAGS = ROWS.flatMap(([, tags]) => tags).filter(t => !t.startsWith('+'));
     // Longest first, so "lossless cue" is stripped before "lossless".
