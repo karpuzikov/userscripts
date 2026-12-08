@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.112
+// @version      1.0.113
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22395,6 +22395,56 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
             clearInterval(timer);
         }
     }, 300);
+})();
+
+
+// Release link in "Release group:": pasting or typing a release URL/MBID
+// there selects that release's release group instead.
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    if (!/^\/release\/(?:add|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) return;
+    const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    const RELEASE = /musicbrainz\.org\/release\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+    let busy = '';
+
+    async function useReleaseGroupOf(input, releaseId) {
+        if (busy === releaseId) return;
+        busy = releaseId;
+        try {
+            const response = await fetch(`/ws/2/release/${releaseId}?inc=release-groups&fmt=json`);
+            if (!response.ok) throw new Error(`MusicBrainz ${response.status}`);
+            const groupId = (await response.json())['release-group']?.id;
+            if (!groupId) throw new Error('release has no release group');
+            // Show the release group link while it loads.
+            input.value = `${location.origin}/release-group/${groupId}`;
+            const entity = await fetch(`/ws/js/entity/${groupId}`, { credentials: 'same-origin' });
+            if (!entity.ok) throw new Error(`MusicBrainz ${entity.status}`);
+            const editor = page.MB.releaseEditor;
+            editor.rootField.release().releaseGroup(new editor.fields.ReleaseGroup(await entity.json()));
+        } catch (error) {
+            console.warn('[MusicBrainz ToolBox] release link to release group failed:', error);
+        } finally {
+            busy = '';
+        }
+    }
+
+    document.addEventListener('paste', event => {
+        const input = event.target;
+        if (input?.id !== 'release-group') return;
+        const id = (event.clipboardData?.getData('text') || '').match(RELEASE)?.[1];
+        if (!id) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        useReleaseGroupOf(input, id);
+    }, true);
+
+    // Typed or dropped instead of pasted.
+    document.addEventListener('input', event => {
+        const input = event.target;
+        if (input?.id !== 'release-group') return;
+        const id = input.value.match(RELEASE)?.[1];
+        if (id) useReleaseGroupOf(input, id);
+    }, true);
 })();
 
 
