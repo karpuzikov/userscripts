@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.116
+// @version      1.0.117
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22677,6 +22677,29 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     }
 
     const ecauInput = () => document.getElementById('ROpdebee_paste_url');
+    const uploadRows = () => [...document.querySelectorAll('tbody[data-bind="foreach: files_to_upload"] > tr')];
+
+    // Mark the next queued uploads as Front, as ECAU does for seeded images
+    // (it gives pasted image links no type).
+    function markFront(count) {
+        const before = new Set(uploadRows());
+        const started = Date.now();
+        const timer = setInterval(() => {
+            const added = uploadRows().filter(row => !before.has(row));
+            for (const row of added.slice(0, count)) {
+                if (row.dataset.mbtbFront) continue;
+                const boxes = [...row.querySelectorAll('ul.cover-art-type-checkboxes input[type="checkbox"]')];
+                const front = boxes.find(box => box.value === '1');
+                if (!front) continue;
+                row.dataset.mbtbFront = '1';
+                if (boxes.some(box => box.checked)) continue;
+                front.checked = true;
+                front.dispatchEvent(new Event('click'));
+            }
+            const marked = added.slice(0, count).filter(row => row.dataset.mbtbFront).length;
+            if (marked >= count || Date.now() - started > 120000) clearInterval(timer);
+        }, 500);
+    }
 
     // Hand image links to ECAU the way a paste would.
     function feed(urls) {
@@ -22710,8 +22733,10 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
             }
         }
         if (input) input.placeholder = placeholder;
-        if (images.length) feed(images);
-        else if (input) input.placeholder = 'Could not get the Tidal cover through Harmony; paste the image link instead.';
+        if (images.length) {
+            markFront(images.length);
+            feed(images);
+        } else if (input) input.placeholder = 'Could not get the Tidal cover through Harmony; paste the image link instead.';
     }
 
     // ECAU's "Import from Tidal" button (its title is the Tidal album link).
