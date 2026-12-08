@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.7
+// @version      1.5.8
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -2476,9 +2476,10 @@ function __bpMbGmXmlhttpRequest(details) {
                 holder.append(link, __bpMbActionLink(candidate, resource));
             }
         } else {
-            // Not found: the logo itself searches MusicBrainz by catalog number; "?" is its badge.
+            // Not found: no MusicBrainz logo (a plain logo means "linked"), only the "?" search button.
             const search = document.createElement('a');
-            search.className = 'beatport-mb-release-link-missing';
+            search.className = 'beatport-mb-release-search';
+            search.textContent = '?';
             search.href = musicBrainzCatalogSearchUrl(release?.catalog_number);
             search.target = '_blank';
             search.rel = 'noopener noreferrer';
@@ -2489,13 +2490,6 @@ function __bpMbGmXmlhttpRequest(details) {
                     ? 'Search MusicBrainz by catalog number: ' + release.catalog_number
                     : 'Search MusicBrainz releases');
             search.setAttribute('aria-label', search.title);
-            search.appendChild(makeMbFavicon());
-
-            const badge = document.createElement('span');
-            badge.className = 'beatport-mb-broken-chain-badge';
-            badge.textContent = '?';
-            badge.setAttribute('aria-hidden', 'true');
-            search.appendChild(badge);
 
             holder.append(search);
         }
@@ -3950,9 +3944,10 @@ function __bpMbGmXmlhttpRequest(details) {
 
         const catalogNumber = await catalogNumberForInfo(info);
 
-        // Not found: the logo itself searches MusicBrainz by catalog number; "?" is its badge.
+        // Not found: no MusicBrainz logo (a plain logo means "linked"), only the "?" search button.
         const search = document.createElement('a');
-        search.className = 'beatport-mb-provider-link-missing';
+        search.className = QUESTION_CLASS;
+        search.textContent = '?';
         search.target = '_blank';
         search.rel = 'noopener noreferrer';
         search.href = musicBrainzCatalogSearchUrl(catalogNumber);
@@ -3960,13 +3955,6 @@ function __bpMbGmXmlhttpRequest(details) {
             ? 'Search MusicBrainz by catalog number: ' + catalogNumber
             : 'Search MusicBrainz releases (no catalog number on BPTopTracker)');
         search.setAttribute('aria-label', search.title);
-        search.appendChild(makeMusicBrainzImage(large));
-
-        const badge = document.createElement('span');
-        badge.className = 'beatport-mb-broken-chain-badge';
-        badge.textContent = '?';
-        badge.setAttribute('aria-hidden', 'true');
-        search.appendChild(badge);
 
         wrapper.removeAttribute('title');
         wrapper.appendChild(search);
