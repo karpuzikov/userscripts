@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.133
+// @version      1.0.134
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22535,7 +22535,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 
 // Proposed connections: on a single/EP release group, propose "single from"
 // albums that share a recording with it; on an album, propose the singles/EPs
-// that share one. Each proposal links to the release group's edit page with
+// that share one (an EP: all but at most 2 of its tracks). Each proposal links to the release group's edit page with
 // the relationship prefilled (MusicBrainz relationship seeding), in the
 // right direction. Nothing is submitted.
 (() => {
@@ -22670,31 +22670,29 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         // This release group's recordings (from its first 25 releases).
         const browse = await ws(`release?release-group=${groupId}&inc=recordings&limit=25`);
         const recordings = new Map();
+        const ownReleases = []; // each release's recording ids
         for (const release of browse.releases || []) {
+            const own = [];
             for (const medium of release.media || []) {
-                for (const track of medium.tracks || []) recordings.set(track.recording.id, track.recording.title);
+                for (const track of medium.tracks || []) {
+                    recordings.set(track.recording.id, track.recording.title);
+                    own.push(track.recording.id);
+                }
             }
+            if (own.length) ownReleases.push(own);
         }
         const ids = [...recordings.keys()].slice(0, 100);
         if (!ids.length) return finish('none');
 
-        // Other release groups with those recordings: lookups for a few,
-        // a batched search for many.
+        // Other release groups with those recordings, by batched search
+        // (its releases carry their track counts, needed for EPs).
         const found = [];
-        if (ids.length <= 8) {
-            for (const [index, id] of ids.entries()) {
-                if (ids.length > 1) status(`loading… ${index + 1}/${ids.length}`);
-                const recording = await ws(`recording/${id}?inc=releases+release-groups`);
-                found.push({ id, releases: recording.releases || [] });
-            }
-        } else {
-            for (let i = 0; i < ids.length; i += 25) {
-                status(`loading… ${i}/${ids.length}`);
-                const query = ids.slice(i, i + 25).map(id => `rid:${id}`).join(' OR ');
-                const data = await ws(`recording?limit=100&query=${encodeURIComponent(query)}`);
-                for (const recording of data.recordings || []) {
-                    found.push({ id: recording.id, releases: recording.releases || [] });
-                }
+        for (let i = 0; i < ids.length; i += 25) {
+            if (ids.length > 25) status(`loading… ${i}/${ids.length}`);
+            const query = ids.slice(i, i + 25).map(id => `rid:${id}`).join(' OR ');
+            const data = await ws(`recording?limit=100&query=${encodeURIComponent(query)}`);
+            for (const recording of data.recordings || []) {
+                found.push({ id: recording.id, releases: recording.releases || [] });
             }
         }
 
@@ -22704,9 +22702,30 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
                 const other = release['release-group'];
                 if (!other?.id || other.id === groupId || linked.has(other.id)) continue;
                 if (fromSingle ? !isAlbum(other) : !isSingle(other)) continue;
-                if (!proposals.has(other.id)) proposals.set(other.id, { group: other, recordings: new Set() });
-                proposals.get(other.id).recordings.add(recordings.get(id) || release.title);
+                if (!proposals.has(other.id)) {
+                    proposals.set(other.id, { group: other, recordings: new Set(), ids: new Set(), releases: new Map() });
+                }
+                const proposal = proposals.get(other.id);
+                proposal.recordings.add(recordings.get(id) || release.title);
+                proposal.ids.add(id);
+                if (!proposal.releases.has(release.id)) {
+                    proposal.releases.set(release.id, { tracks: release['track-count'] || 0, shared: new Set() });
+                }
+                proposal.releases.get(release.id).shared.add(id);
             }
+        }
+        // An EP must share most of its tracks with the album: at most 2 of
+        // its own (on its best-matching release).
+        const MAX_UNIQUE = 2;
+        for (const [id, proposal] of proposals) {
+            const epUnique = fromSingle
+                ? (group['primary-type'] === 'EP'
+                    ? Math.min(...ownReleases.map(own => own.filter(rec => !proposal.ids.has(rec)).length))
+                    : 0)
+                : (proposal.group['primary-type'] === 'EP'
+                    ? Math.min(...[...proposal.releases.values()].map(release => release.tracks - release.shared.size))
+                    : 0);
+            if (!(epUnique <= MAX_UNIQUE)) proposals.delete(id);
         }
         if (!proposals.size) return finish('none');
 
