@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         YouTube - Black Level
+// @name         YouTube - Black Level Control
 // @namespace    youtube-black-level
-// @version      1.2.2
+// @version      1.2.3
 // @description  Adds a Black level item to the YouTube player settings menu to fix washed-out blacks; remembered per video, with the channel's last value as default.
 // @match        https://www.youtube.com/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/youtube-black-level/YouTube_Black_Level.user.js
