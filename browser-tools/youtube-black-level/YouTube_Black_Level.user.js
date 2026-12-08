@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube - Black Level
 // @namespace    youtube-black-level
-// @version      1.2.1
+// @version      1.2.2
 // @description  Adds a Black level item to the YouTube player settings menu to fix washed-out blacks; remembered per video, with the channel's last value as default.
 // @match        https://www.youtube.com/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/youtube-black-level/YouTube_Black_Level.user.js
@@ -19,7 +19,7 @@
     const style = document.createElement('style');
     document.head.append(style);
     const ui = document.createElement('style');
-    ui.textContent = `#ybl-item .ytp-menuitem-content{display:flex;align-items:center;justify-content:flex-end;gap:2px}
+    ui.textContent = `#ybl-item .ybl-ctl{display:inline-flex;align-items:center;gap:2px;vertical-align:middle}
 #ybl-item .ybl-btn{width:24px;height:24px;padding:0;border:0;border-radius:50%;background:none;color:inherit;font:inherit;font-size:18px;line-height:24px;cursor:pointer}
 #ybl-item .ybl-btn:hover{background:rgba(255,255,255,.1)}
 #ybl-item .ybl-btn:disabled{opacity:.3;cursor:default;background:none}
@@ -110,7 +110,10 @@
             b.addEventListener('click', () => set(level + d));
             return b;
         };
-        content.append(button('ybl-dec', 'Decrease', -1), el('span', 'ybl-val', text()), button('ybl-inc', 'Increase', 1));
+        // Keep the content a native table cell (YouTube's menu is a table) so it stays vertically centred.
+        const ctl = el('span', 'ybl-ctl');
+        ctl.append(button('ybl-dec', 'Decrease', -1), el('span', 'ybl-val', text()), button('ybl-inc', 'Increase', 1));
+        content.append(ctl);
         item.append(icon, el('div', 'ytp-menuitem-label', 'Black level'), content);
         item.title = 'Scroll / ←→: ±1%';
         item.addEventListener('click', e => e.stopPropagation());
