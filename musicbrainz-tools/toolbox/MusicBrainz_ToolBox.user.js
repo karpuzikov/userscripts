@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.120
+// @version      1.0.121
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22853,10 +22853,17 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         return found;
     }
 
+    // Take the native icon's place: the "blank-icon" spacer of a row without
+    // artwork, or the artwork icon (and its link) of a row without a Front.
     function addIcon(item, target, title) {
         const added = icon(target, title);
-        if (item.existing) item.existing.style.display = 'none';
-        item.link.prepend(added);
+        const cell = item.link.closest('td');
+        const nativeLink = item.existing?.closest('a');
+        const spot = item.existing ? (nativeLink && nativeLink !== item.link ? nativeLink : item.existing) : null;
+        const blank = cell?.querySelector('span.blank-icon');
+        if (spot) { spot.style.display = 'none'; spot.before(added); }
+        else if (blank) blank.replaceWith(added);
+        else item.link.prepend(added);
         return added;
     }
 
