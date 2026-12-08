@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.11
+// @version      1.5.12
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -114,26 +114,6 @@ function __bpMbIsMusicBrainzUrl(value) {
     }
 }
 
-function __bpMbRetryAfterMs(value) {
-    const text = String(value || '').trim();
-    if (!text) return 0;
-    const seconds = Number(text);
-    if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
-    const date = Date.parse(text);
-    return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 0;
-}
-
-function __bpMbRawHeader(rawHeaders, name) {
-    const wanted = String(name || '').toLowerCase();
-    for (const line of String(rawHeaders || '').split(/\r?\n/)) {
-        const index = line.indexOf(':');
-        if (index < 0) continue;
-        if (line.slice(0, index).trim().toLowerCase() !== wanted) continue;
-        return line.slice(index + 1).trim();
-    }
-    return '';
-}
-
 async function __bpMbFetch(input, init) {
     if (!__bpMbIsMusicBrainzUrl(input)) {
         return __bpMbNativeFetch(input, init);
@@ -141,10 +121,7 @@ async function __bpMbFetch(input, init) {
     for (;;) {
         const response = await __bpMbNativeFetch(input, init);
         if (response.status !== 503) return response;
-        await __bpMbSleep(Math.max(
-            5000,
-            __bpMbRetryAfterMs(response.headers?.get?.('Retry-After'))
-        ));
+        await __bpMbSleep(1000);
     }
 }
 
@@ -165,18 +142,7 @@ function __bpMbGmXmlhttpRequest(details) {
             onload(response) {
                 if (aborted) return;
                 if (response.status === 503) {
-                    retryTimer = setTimeout(
-                        issue,
-                        Math.max(
-                            5000,
-                            __bpMbRetryAfterMs(
-                                __bpMbRawHeader(
-                                    response.responseHeaders,
-                                    'Retry-After'
-                                )
-                            )
-                        )
-                    );
+                    retryTimer = setTimeout(issue, 1000);
                     return;
                 }
                 originalOnload?.(response);
@@ -680,34 +646,27 @@ function __bpMbGmXmlhttpRequest(details) {
         });
     }
 
-    function retryAfterMs(response) {
-        const headers = String(response?.responseHeaders || '');
-        const match = headers.match(/^retry-after:\s*(\d+)/im);
-        return match ? Number(match[1]) * 1000 : 0;
-    }
-
     async function mbJson(path, { allow404 = false } = {}) {
         const url = path.startsWith('http') ? path : MB_WS + path;
 
-        // Keep trying until MusicBrainz answers: network failures, rate limits (429/503)
-        // and other 5xx errors are transient. Back off up to 10 s between attempts.
-        for (let attempt = 0; ; attempt++) {
+        // Keep trying every second until MusicBrainz answers: network failures,
+        // rate limits (429/503) and other 5xx errors are transient.
+        for (;;) {
             const wait = Math.max(0, nextMbRequestAt - Date.now());
             if (wait) await sleep(wait);
             nextMbRequestAt = Date.now() + MB_REQUEST_GAP_MS;
-            const backoff = Math.min(10000, 1500 * (attempt + 1));
 
             let response;
             try {
                 response = await mbHttpGet(url);
             } catch (error) {
                 console.warn('[Beatport MB Importer] MusicBrainz request failed, retrying:', url, error);
-                await sleep(backoff);
+                await sleep(1000);
                 continue;
             }
 
             if (response.status === 429 || response.status >= 500) {
-                await sleep(Math.max(backoff, retryAfterMs(response)));
+                await sleep(1000);
                 continue;
             }
 
