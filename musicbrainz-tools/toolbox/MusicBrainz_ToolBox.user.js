@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.121
+// @version      1.0.122
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22543,16 +22543,30 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         return table.tBodies[0] || table.appendChild(document.createElement('tbody'));
     }
 
+    // The proposals row shows progress while loading, then the result.
+    const body = relationshipsTable();
+    if (!body) return;
+    const row = document.createElement('tr');
+    row.className = 'mbtb-proposed-connections';
+    const th = document.createElement('th');
+    th.textContent = 'Proposed connections:';
+    th.title = 'Proposed by MusicBrainz ToolBox: release groups that share a recording with this one ' +
+        'but are not linked yet.';
+    const td = document.createElement('td');
+    row.append(th, td);
+    body.append(row);
+    function status(text, done) {
+        td.replaceChildren();
+        const note = document.createElement(done ? 'span' : 'em');
+        note.className = 'comment';
+        note.textContent = done ? `(${text})` : `${text}…`;
+        td.append(note);
+    }
+    status('Loading');
+
     function render(phrase, proposals) {
-        const body = relationshipsTable();
-        if (!body) return;
-        const row = document.createElement('tr');
-        row.className = 'mbtb-proposed-connections';
-        const th = document.createElement('th');
         th.textContent = `${phrase} (proposed):`;
-        th.title = 'Proposed by MusicBrainz ToolBox: these release groups share a recording with this one ' +
-            'but are not linked yet.';
-        const td = document.createElement('td');
+        td.replaceChildren();
         for (const proposal of proposals) {
             const link = document.createElement('a');
             link.href = `/release-group/${proposal.group.id}`;
@@ -22568,14 +22582,14 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
             td.append(link, ` (${proposal.group['primary-type']}, shares ${shared}) [`, add, ']',
                 document.createElement('br'));
         }
-        row.append(th, td);
-        body.append(row);
     }
 
     (async () => {
         const group = await ws(`release-group/${groupId}?inc=release-group-rels`);
         const fromSingle = isSingle(group);
-        if (!fromSingle && group['primary-type'] !== 'Album') return;
+        if (!fromSingle && group['primary-type'] !== 'Album') return row.remove();
+        th.textContent = `${fromSingle ? 'single/EP which was taken from' : 'associated singles/EPs'} (proposed):`;
+        status('Loading this release group’s recordings');
         const linked = new Set((group.relations || [])
             .filter(rel => rel['release_group']).map(rel => rel['release_group'].id));
 
@@ -22588,18 +22602,20 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
             }
         }
         const ids = [...recordings.keys()].slice(0, 100);
-        if (!ids.length) return;
+        if (!ids.length) return status('done: no recordings to compare', true);
 
         // Other release groups with those recordings: lookups for a few,
         // a batched search for many.
         const found = [];
         if (ids.length <= 8) {
-            for (const id of ids) {
+            for (const [index, id] of ids.entries()) {
+                status(`Checking recording ${index + 1} of ${ids.length}`);
                 const recording = await ws(`recording/${id}?inc=releases+release-groups`);
                 found.push({ id, releases: recording.releases || [] });
             }
         } else {
             for (let i = 0; i < ids.length; i += 25) {
+                status(`Checking recordings ${i + 1}–${Math.min(i + 25, ids.length)} of ${ids.length}`);
                 const query = ids.slice(i, i + 25).map(id => `rid:${id}`).join(' OR ');
                 const data = await ws(`recording?limit=100&query=${encodeURIComponent(query)}`);
                 for (const recording of data.recordings || []) {
@@ -22618,7 +22634,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
                 proposals.get(other.id).recordings.add(recordings.get(id) || release.title);
             }
         }
-        if (!proposals.size) return;
+        if (!proposals.size) return status(`done: nothing to propose, ${ids.length} recording${ids.length === 1 ? '' : 's'} checked`, true);
 
         for (const proposal of proposals.values()) {
             const single = fromSingle ? group : proposal.group;
@@ -22636,7 +22652,10 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
             proposal.editUrl = `/release-group/${groupId}/edit?${params}`;
         }
         render(fromSingle ? 'single/EP which was taken from' : 'associated singles/EPs', [...proposals.values()]);
-    })().catch(error => console.warn('[MusicBrainz ToolBox] proposed connections failed:', error));
+    })().catch(error => {
+        status(`failed: ${error.message}`, true);
+        console.warn('[MusicBrainz ToolBox] proposed connections failed:', error);
+    });
 })();
 
 
