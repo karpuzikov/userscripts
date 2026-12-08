@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         RuTracker Search Buttons
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.0
-// @description  Quick buttons under the search bar that append a format tag to the query and search
+// @version      1.1.0
+// @description  Quick buttons under the search bar: format tags append and search, "+" resolution tags only append
 // @match        https://rutracker.org/forum/*
 // @match        https://rutracker.net/forum/*
 // @match        https://rutracker.nl/forum/*
@@ -15,33 +15,55 @@
 (function () {
     'use strict';
 
-    const TAGS = ['lossless cue', 'lossless', 'bdrip', 'dvd', 'dvd5', 'dvd9', 'web aac', 'mp3'];
+    const ROWS = [
+        ['Audio', ['lossless cue', 'lossless', 'web aac', 'mp3']],
+        ['Video', ['bdrip', 'remux', 'dvd', 'web-dl', '+720p', '+1080p', '+2160p']],
+    ];
+    const SEARCH_TAGS = ROWS.flatMap(([, tags]) => tags).filter(t => !t.startsWith('+'));
     // Longest first, so "lossless cue" is stripped before "lossless".
-    const OLD_TAG = new RegExp(
-        '(^|\\s+)(' + [...TAGS].sort((a, b) => b.length - a.length).join('|') + ')\\s*$', 'i');
+    const OLD_TAG = new RegExp('(^|\\s+)(' + [...SEARCH_TAGS].sort((a, b) => b.length - a.length)
+        .map(t => t.replace(/[-]/g, '\\-')).join('|') + ')\\s*$', 'i');
+    const RESOLUTION = /(^|\s)(720p|1080p|2160p)(?=\s|$)/i;
 
     const header = document.getElementById('search-text');
     const page = document.getElementById('title-search');
 
     function addButtons(anchor, input, submit, fallback) {
         if (!anchor || !input || !submit) return;
-        const list = document.createElement('ul');
-        list.className = 'inlined middot-separated med';
-        list.style.marginTop = '3px';
-        for (const tag of TAGS) {
-            const item = document.createElement('li');
-            item.className = 'a-like';
-            item.textContent = tag;
-            item.addEventListener('click', () => {
-                // A tag left over from the previous search is replaced, not stacked.
-                const query = (input.value.trim() || fallback?.value.trim() || '')
-                    .replace(OLD_TAG, '').trim();
-                input.value = (query + ' ' + tag).trim();
-                submit.click();
-            });
-            list.append(item);
+        const box = document.createElement('div');
+        box.className = 'med';
+        box.style.marginTop = '3px';
+        for (const [label, tags] of ROWS) {
+            const row = document.createElement('div');
+            row.append(label + ': ');
+            const list = document.createElement('ul');
+            list.className = 'inlined middot-separated med';
+            list.style.display = 'inline';
+            for (const tag of tags) {
+                const item = document.createElement('li');
+                item.className = 'a-like';
+                item.textContent = tag;
+                item.addEventListener('click', () => {
+                    const query = (input.value.trim() || fallback?.value.trim() || '');
+                    if (tag.startsWith('+')) {
+                        // Only add text; one resolution at a time.
+                        const res = tag.slice(1);
+                        input.value = RESOLUTION.test(query)
+                            ? query.replace(RESOLUTION, '$1' + res)
+                            : (query + ' ' + res).trim();
+                        input.focus();
+                        return;
+                    }
+                    // A tag left over from the previous search is replaced, not stacked.
+                    input.value = (query.replace(OLD_TAG, '').trim() + ' ' + tag).trim();
+                    submit.click();
+                });
+                list.append(item);
+            }
+            row.append(list);
+            box.append(row);
         }
-        anchor.after(list);
+        anchor.after(box);
     }
 
     // Header search, on every page. After a search it is empty, so reuse the tracker field.
