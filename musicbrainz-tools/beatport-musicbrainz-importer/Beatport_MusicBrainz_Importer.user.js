@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.6
+// @version      1.5.7
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -2476,25 +2476,28 @@ function __bpMbGmXmlhttpRequest(details) {
                 holder.append(link, __bpMbActionLink(candidate, resource));
             }
         } else {
-            const icon = document.createElement('span');
-            icon.title = barcode
-                ? 'No exact-barcode MusicBrainz release link found'
-                : 'No MusicBrainz release link found';
-            icon.appendChild(makeMbFavicon());
+            // Not found: the logo itself searches MusicBrainz by catalog number; "?" is its badge.
+            const search = document.createElement('a');
+            search.className = 'beatport-mb-release-link-missing';
+            search.href = musicBrainzCatalogSearchUrl(release?.catalog_number);
+            search.target = '_blank';
+            search.rel = 'noopener noreferrer';
+            search.title = (barcode
+                ? 'No exact-barcode MusicBrainz release found. '
+                : 'No MusicBrainz release found. ') +
+                (release?.catalog_number
+                    ? 'Search MusicBrainz by catalog number: ' + release.catalog_number
+                    : 'Search MusicBrainz releases');
+            search.setAttribute('aria-label', search.title);
+            search.appendChild(makeMbFavicon());
 
-            const question = document.createElement('a');
-            question.className = 'beatport-mb-release-search';
-            question.textContent = '?';
-            question.href = musicBrainzCatalogSearchUrl(release?.catalog_number);
-            question.target = '_blank';
-            question.rel = 'noopener noreferrer';
-            question.title = release?.catalog_number
-                ? 'Search MusicBrainz releases by catalog number: ' +
-                    release.catalog_number
-                : 'Search MusicBrainz releases';
-            question.setAttribute('aria-label', question.title);
+            const badge = document.createElement('span');
+            badge.className = 'beatport-mb-broken-chain-badge';
+            badge.textContent = '?';
+            badge.setAttribute('aria-hidden', 'true');
+            search.appendChild(badge);
 
-            holder.append(icon, question);
+            holder.append(search);
         }
 
         currentHeading.appendChild(holder);
@@ -3945,25 +3948,28 @@ function __bpMbGmXmlhttpRequest(details) {
         wrapper.dataset.bptMbMissing = '1';
         wrapper.title = 'No MusicBrainz release link found';
 
-        const image = makeMusicBrainzImage(large);
-        image.title = 'No MusicBrainz release link found';
-        wrapper.appendChild(image);
-
         const catalogNumber = await catalogNumberForInfo(info);
 
-        const question = document.createElement('a');
-        question.className = QUESTION_CLASS;
-        question.textContent = '?';
-        question.target = '_blank';
-        question.rel = 'noopener noreferrer';
-        question.href = musicBrainzCatalogSearchUrl(catalogNumber);
-        question.title = catalogNumber
-            ? 'Search MusicBrainz releases by catalog number: ' +
-              catalogNumber
-            : 'Catalog number was not found on BPTopTracker';
-        question.setAttribute('aria-label', question.title);
+        // Not found: the logo itself searches MusicBrainz by catalog number; "?" is its badge.
+        const search = document.createElement('a');
+        search.className = 'beatport-mb-provider-link-missing';
+        search.target = '_blank';
+        search.rel = 'noopener noreferrer';
+        search.href = musicBrainzCatalogSearchUrl(catalogNumber);
+        search.title = 'No MusicBrainz release found. ' + (catalogNumber
+            ? 'Search MusicBrainz by catalog number: ' + catalogNumber
+            : 'Search MusicBrainz releases (no catalog number on BPTopTracker)');
+        search.setAttribute('aria-label', search.title);
+        search.appendChild(makeMusicBrainzImage(large));
 
-        wrapper.appendChild(question);
+        const badge = document.createElement('span');
+        badge.className = 'beatport-mb-broken-chain-badge';
+        badge.textContent = '?';
+        badge.setAttribute('aria-hidden', 'true');
+        search.appendChild(badge);
+
+        wrapper.removeAttribute('title');
+        wrapper.appendChild(search);
         return wrapper;
     }
 
