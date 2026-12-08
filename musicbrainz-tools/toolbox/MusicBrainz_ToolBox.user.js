@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.134
+// @version      1.0.135
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -430,7 +430,9 @@ function mbtbNote(current, what, url) {
         style.textContent = `
             .mb-toolbox-native-panel { margin-bottom: 1em; }
             .mb-toolbox-native-actions { margin: .5em 0; }
-            .mb-toolbox-native-status { display: block; margin: .5em 0; }
+            /* Status text stays inline beside its control: never a row of its own. */
+            .mb-toolbox-native-status { display: inline; margin: 0 0 0 .5em; }
+            .mb-toolbox-native-status:empty { display: none; }
             .mb-tvr-diff { display: flex; align-items: center; gap: .4em; min-width: 0; }
             .mb-tvr-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
             .mb-tvr-replace.styled-button { min-width: 0; padding: 2px 6px; }
@@ -473,19 +475,10 @@ function mbtbNote(current, what, url) {
                 border: 1px solid #ccc;
                 border-radius: 6px;
             }
-            #mb-barcode-checker-block { margin-bottom: 6px; box-sizing: border-box; }
-            #mb-barcode-checker-block .styled-button {
-                width: 100%;
-                box-sizing: border-box;
-                margin-bottom: 4px;
-            }
-            #mb-barcode-checker-status {
-                margin-top: 5px;
-                text-align: left;
-                font-size: 90%;
-                line-height: 1.3;
-                overflow-wrap: anywhere;
-            }
+            /* Inline in the release list's heading ("Album"), never a row of its own. */
+            #mb-barcode-checker-block { font-size: 12px; font-weight: normal; margin-left: 1em; white-space: nowrap; }
+            #mb-barcode-checker-block .styled-button { display: inline-block; margin: 0 .3em 0 0; padding: 1px 6px; float: none; }
+            #mb-barcode-checker-status { font-size: 90%; white-space: normal; }
         `;
         document.head.appendChild(style);
     }
@@ -6210,29 +6203,14 @@ function mbtbNote(current, what, url) {
         }
     
         function makeReleaseTableBlock(releaseTable, barcodeHeader) {
-            const block = document.createElement('div');
+            const block = document.createElement('span');
             block.id = 'mb-barcode-checker-block';
             block.innerHTML = `
                 <button type="button" class="styled-button" id="mb-barcode-checker-button">Check barcodes against links</button>
                 <button type="button" class="styled-button" id="mb-barcode-checker-results-button" title="Open check results" style="display:none">✅</button>
-                <div id="mb-barcode-checker-status" class="mb-toolbox-native-status"></div>
+                <span id="mb-barcode-checker-status" class="mb-toolbox-native-status"></span>
             `;
-    
-            const alignToBarcodeColumn = () => {
-                if (!block.isConnected || !releaseTable.isConnected || !barcodeHeader.isConnected) return;
-                const headerRect = barcodeHeader.getBoundingClientRect();
-                const parentRect = releaseTable.parentElement.getBoundingClientRect();
-                block.style.width = `${headerRect.width}px`;
-                block.style.marginLeft = `${headerRect.left - parentRect.left}px`;
-            };
-    
             block.querySelector('#mb-barcode-checker-button').addEventListener('click', runCheck);
-            requestAnimationFrame(alignToBarcodeColumn);
-            window.addEventListener('resize', alignToBarcodeColumn, { passive: true });
-            if (typeof ResizeObserver !== 'undefined') {
-                new ResizeObserver(alignToBarcodeColumn).observe(releaseTable);
-            }
-    
             return block;
         }
     
@@ -6254,7 +6232,11 @@ function mbtbNote(current, what, url) {
                 return;
             }
     
-            releaseTable.insertAdjacentElement('beforebegin', makeReleaseTableBlock(releaseTable, barcodeHeader));
+            // Inline at the end of the list's own heading ("Album"); without one,
+            // inline in the barcode column's header cell.
+            const holder = releaseTable.closest('form') || releaseTable;
+            const heading = holder.previousElementSibling?.matches('h2, h3') ? holder.previousElementSibling : null;
+            (heading || barcodeHeader).append(makeReleaseTableBlock(releaseTable, barcodeHeader));
         }
     
         cleanupExpiredTasks();
@@ -10287,6 +10269,8 @@ function mbtbNote(current, what, url) {
             const STYLE_ID = 'mbtb-relationship-shortcuts-style';
             const CELL_CLASS = 'mbtb-relationship-shortcuts';
             const HEAD_CLASS = 'mbtb-relationship-shortcuts-head';
+            // Logos per line: 8 on artist pages, 4 elsewhere.
+            const REL_COLUMNS = /^[/]artist[/]/i.test(location.pathname) ? 8 : 4;
             const COLLAPSED_CONTENT_CLASS = 'mbtb-collapsed-content';
             const SHOW_HIDE_TOGGLE_CLASS = 'mbtb-show-hide-toggle';
             const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -10332,7 +10316,9 @@ function mbtbNote(current, what, url) {
                     'th.' + HEAD_CLASS + ' { white-space: nowrap; }',
                     'td.' + CELL_CLASS + ' { white-space: normal; min-width: 20px; }',
                     // At most 4 logos on a line; more wrap onto the next one.
-                    'td.' + CELL_CLASS + ' .mbtb-rel-grid { display: grid; grid-template-columns: repeat(4, 20px); justify-content: start; }',
+                    'td.' + CELL_CLASS + ' .mbtb-rel-grid { display: grid; grid-template-columns: repeat(' + REL_COLUMNS + ', 20px); justify-content: start; }',
+                    // Same width in every table of the page.
+                    'th.' + HEAD_CLASS + ', td.' + CELL_CLASS + ' { width: ' + (REL_COLUMNS * 20) + 'px; min-width: ' + (REL_COLUMNS * 20) + 'px; max-width: ' + (REL_COLUMNS * 20) + 'px; box-sizing: content-box; }',
                     'td.' + CELL_CLASS + ' a { display: inline-block; margin: 2px; vertical-align: middle; }',
                     'td.' + CELL_CLASS + ' .mbtb-rel-grid a { margin: 2px 4px 2px 0; }',
                     'td.' + CELL_CLASS + ' span.favicon { display: inline-block; width: 16px; height: 16px; vertical-align: middle; }',
@@ -21270,9 +21256,15 @@ if (/(^|\.)musicbrainz\.org$/i.test(location.hostname)) {
                 .replace(/\s+/g, ' ')
                 .trim()
                 .replace(/:\s*$/, '');
-            if (!(isReleasePage ? linkCategoryPattern : songLinkPattern).test(phrase)) continue;
-            // Each URL relationship has one "[info]" link to /url/<MBID>; short lists stay visible.
-            if (content.querySelectorAll('a[href^="/url/"]').length <= 3) continue;
+            // Release page credits (recorded at, recording of, publisher, ...):
+            // more than 3 entries (one per line) go behind [show].
+            const creditLines = content.querySelectorAll(':scope > br').length + 1;
+            const longCredit = isReleasePage && row.closest('div.bottom-credits') && creditLines > 3;
+            if (!longCredit) {
+                if (!(isReleasePage ? linkCategoryPattern : songLinkPattern).test(phrase)) continue;
+                // Each URL relationship has one "[info]" link to /url/<MBID>; short lists stay visible.
+                if (content.querySelectorAll('a[href^="/url/"]').length <= 3) continue;
+            }
 
             const toggle = document.createElement('button');
             toggle.type = 'button';
@@ -23505,44 +23497,95 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 })();
 // Page layout settings: the userscript manager's menu lists them with ☑/☐
 // like other MusicBrainz scripts; clicking one switches it and reloads.
+// Sidebar sections have their own settings on release pages, where the
+// release's data (cover art, information, labels, events) stays by default.
+const MBTB_IS_RELEASE_PAGE = /^\/release\/[0-9a-f-]{36}(?:\/|$)/i.test(location.pathname);
 const MBTB_LAYOUT_SETTINGS = [
+    // [key, label, default, default on release pages]
     ['pencils', 'Edit pencil next to entities (not artists, labels, countries)', true],
-    ['sidebar:buttons', 'Buttons (ListenBrainz, ToolBox): under the title', true],
-    ['sidebar:editing', 'Editing: under the title', true],
-    ['sidebar:subscriptions', 'Subscriptions: under the title', true],
-    ['sidebar:cover-art', 'Sidebar: Cover art', false],
-    ['sidebar:information', 'Sidebar: Information', false],
-    ['sidebar:additional-details', 'Sidebar: Additional details', false],
-    ['sidebar:labels', 'Sidebar: Labels', false],
-    ['sidebar:release-events', 'Sidebar: Release events', false],
-    ['sidebar:rating', 'Sidebar: Rating', false],
-    ['sidebar:reviews', 'Sidebar: Reviews', false],
-    ['sidebar:tags', 'Sidebar: Tags', false],
-    ['sidebar:external-links', 'Sidebar: External links', false],
-    ['sidebar:collections', 'Sidebar: Collections', false],
-    ['sidebar:lastupdate', 'Sidebar: Last updated', false],
-    ['sidebar:other', 'Sidebar: other sections', false],
+    ['wikipedia', 'Wikipedia extract', false],
+    ['link-icons', 'External links as site icons in Relationships', true],
+    ['sidebar:buttons', 'Buttons (ListenBrainz, ToolBox): on the tabs line', true, true],
+    ['sidebar:editing', 'Editing: on the tabs line', true, true],
+    ['sidebar:subscriptions', 'Subscriptions: on the tabs line', true, true],
+    ['sidebar:cover-art', 'Sidebar: Cover art', false, true],
+    ['sidebar:information', 'Sidebar: Information', false, true],
+    ['sidebar:additional-details', 'Sidebar: Additional details', false, true],
+    ['sidebar:labels', 'Sidebar: Labels', false, true],
+    ['sidebar:release-events', 'Sidebar: Release events', false, true],
+    ['sidebar:rating', 'Sidebar: Rating', false, false],
+    ['sidebar:reviews', 'Sidebar: Reviews', false, false],
+    ['sidebar:tags', 'Sidebar: Tags', false, false],
+    ['sidebar:external-links', 'Sidebar: External links', false, false],
+    ['sidebar:collections', 'Sidebar: Collections', false, false],
+    ['sidebar:lastupdate', 'Sidebar: Last updated', false, false],
+    ['sidebar:other', 'Sidebar: other sections', false, false],
 ];
+function mbtbLayoutSettingKey(key) {
+    return MBTB_IS_RELEASE_PAGE && key.startsWith('sidebar:') ? `layout:release:${key}` : `layout:${key}`;
+}
 function mbtbLayoutSetting(key) {
     const known = MBTB_LAYOUT_SETTINGS.find(([name]) => name === key);
-    return Boolean(GM_getValue(`layout:${key}`, known ? known[2] : false));
+    const fallback = known ? (MBTB_IS_RELEASE_PAGE && known.length > 3 ? known[3] : known[2]) : false;
+    return Boolean(GM_getValue(mbtbLayoutSettingKey(key), fallback));
 }
 if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_registerMenuCommand === 'function') {
     for (const [key, label] of MBTB_LAYOUT_SETTINGS) {
-        GM_registerMenuCommand(`${mbtbLayoutSetting(key) ? '☑' : '☐'} ${label}`, () => {
-            GM_setValue(`layout:${key}`, !mbtbLayoutSetting(key));
+        const where = MBTB_IS_RELEASE_PAGE && key.startsWith('sidebar:') ? 'Release pages: ' : '';
+        GM_registerMenuCommand(`${mbtbLayoutSetting(key) ? '☑' : '☐'} ${where}${label}`, () => {
+            GM_setValue(mbtbLayoutSettingKey(key), !mbtbLayoutSetting(key));
             location.reload();
         }, { autoClose: true });
     }
 }
 
+// MusicBrainz's own icon class for a link's site ("discogs-favicon", ...),
+// found in its icon stylesheet by host name; its generic icon otherwise.
+const __mbtbFaviconKnown = new Map();
+function mbtbFaviconClass(href) {
+    const exists = name => {
+        if (!__mbtbFaviconKnown.has(name)) {
+            const probe = document.createElement('span');
+            probe.className = `${name}-favicon`;
+            probe.style.cssText = 'position:absolute;visibility:hidden';
+            document.body.append(probe);
+            __mbtbFaviconKnown.set(name, getComputedStyle(probe).backgroundImage !== 'none');
+            probe.remove();
+        }
+        return __mbtbFaviconKnown.get(name);
+    };
+    let host = '';
+    try { host = new URL(href).hostname.toLowerCase().replace(/^www[.]/, ''); } catch { return 'no-favicon'; }
+    const special = { 'music.apple.com': 'applemusic', 'classical.music.apple.com': 'appleclassical',
+        'itunes.apple.com': 'itunes', 'books.apple.com': 'applebooks', 'music.youtube.com': 'youtubemusic',
+        '7digital.com': 'sevendigital', 'x.com': 'twitter', 'last.fm': 'lastfm', 'setlist.fm': 'setlistfm',
+        'metal-archives.com': 'metalarchives', 'store.steampowered.com': 'steamdb' };
+    if (special[host] && exists(special[host])) return `${special[host]}-favicon`;
+    if (/^music[.]amazon[.]/.test(host) && exists('amazonmusic')) return 'amazonmusic-favicon';
+    const labels = host.split('.');
+    for (let i = labels.length - 2; i >= 0; i--) {
+        const name = labels[i].replace(/-/g, '');
+        if (name && exists(name)) return `${name}-favicon`;
+    }
+    return 'no-favicon';
+}
+
+// Wikipedia extract: hidden unless switched on.
+if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetting('wikipedia')) {
+    const style = document.createElement('style');
+    style.textContent = '.wikipedia-extract, #sidebar h2.wikipedia, #sidebar h2.wikipedia + * { display: none !important; }';
+    document.head.append(style);
+}
+
 // Right sidebar: every section can be shown or hidden. Buttons, Editing and
-// Subscriptions move inline under the page title; when nothing is left in
-// the sidebar, the main content takes the full page width.
+// Subscriptions move onto the tabs line, at its right end; when nothing is
+// left in the sidebar, the main content takes the full page width. Every
+// item there looks the same: plain links, panels open as dropdowns.
 (() => {
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
     const sidebar = document.querySelector('#sidebar');
     if (!sidebar) return;
+    const MMR = 'MMR2099userjs120382'; // mb. MASS MERGE RECORDINGS (jesus2099)
     const MOVED = new Set(['buttons', 'editing', 'subscriptions']);
     const KNOWN = new Set(['additional-details', 'labels', 'release-events', 'rating', 'reviews',
         'external-links', 'editing', 'subscriptions', 'collections']);
@@ -23550,33 +23593,58 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_regist
     const style = document.createElement('style');
     style.textContent = `
         .mbtb-hidden { display: none !important; }
+        /* At the right end of the tabs line; the tabs' own link styles are undone. */
+        #content > div.tabs { position: relative; }
+        div.tabs > .mbtb-topbar { position: absolute; right: 0; bottom: 4px; z-index: 5; max-width: 60%;
+            text-align: right; }
+        div.tabs .mbtb-topbar ul { overflow: visible; width: auto; position: static; top: 0; }
+        div.tabs .mbtb-topbar ul li { float: none; }
+        div.tabs .mbtb-topbar a, div.tabs .mbtb-topbar ul li a { display: inline; padding: 0; margin: 0; border: 0;
+            border-radius: 0; background: none; color: var(--mbtb-link, LinkText); text-decoration: none; font-weight: normal; }
+        div.tabs .mbtb-topbar a:hover { text-decoration: underline; }
         .mbtb-topbar ul.links { display: inline; margin: 0; padding: 0; list-style: none; }
         .mbtb-topbar ul.links li { display: inline; margin: 0; padding: 0; }
         .mbtb-topbar ul.links li.separator { display: none; }
-        .mbtb-topbar ul.links li + li:not(.separator)::before { content: ' | '; }
-        .mbtb-topbar .mbtb-topbar-section::before { content: ' · '; }
-        .mbtb-topbar a.styled-button { display: inline-block; width: auto; margin: 0 0 0 .5em;
-            padding: 0 .5em; vertical-align: baseline; }
-        .mbtb-topbar a.styled-button img { height: 1em; width: auto; vertical-align: middle; }
-        .mbtb-topbar small[role="status"]:empty { display: none; }
-        /* Panels of moved tools open as a dropdown below the line; other
-           scripts' boxes stay inline, so nothing takes a row of its own. */
+        .mbtb-topbar ul.links > li + li:not(.separator)::before { content: ' | '; }
         .mbtb-topbar .mbtb-topbar-section { position: relative; }
-        .mbtb-topbar .mbtb-topbar-section > div { display: inline-block; vertical-align: middle; }
-        .mbtb-topbar .mbtb-topbar-section > div[hidden] { display: none; }
-        .mbtb-topbar .mbtb-topbar-section > div.mbtb-dropdown:not([hidden]),
-        body.MMR2099userjs120382 .mbtb-topbar div#MMR2099userjs120382 {
+        .mbtb-topbar .mbtb-topbar-section + .mbtb-topbar-section::before { content: ' · '; }
+        .mbtb-topbar .mbtb-topbar-section > * + *::before { content: ' | '; }
+        .mbtb-topbar .mbtb-topbar-section > ul.links::before,
+        .mbtb-topbar .mbtb-topbar-section > .mbtb-dropdown::before,
+        .mbtb-topbar .mbtb-topbar-section > small::before,
+        .mbtb-topbar .mbtb-topbar-section > div#${MMR}::before { content: none; }
+        /* Buttons look like the Editing links next to them. */
+        .mbtb-topbar a.styled-button, .mbtb-topbar button.styled-button {
+            display: inline; float: none; width: auto; margin: 0; padding: 0; border: 0; box-shadow: none;
+            background: none; color: var(--mbtb-link, LinkText); font: inherit; cursor: pointer; }
+        .mbtb-topbar a.styled-button:hover { text-decoration: underline; }
+        .mbtb-topbar a.styled-button img { display: none; }
+        .mbtb-topbar small[role="status"] { margin-left: .4em; white-space: normal; }
+        .mbtb-topbar small[role="status"]:empty { display: none; }
+        /* Panels open as a dropdown below the line, never as a row of their own. */
+        .mbtb-topbar .mbtb-dropdown[hidden] { display: none; }
+        .mbtb-topbar .mbtb-dropdown:not([hidden]), body.${MMR} .mbtb-topbar div#${MMR} {
             display: block; position: absolute; right: 0; top: 100%; z-index: 100; width: 320px;
             margin: 2px 0 0; padding: 6px; border: 1px solid #ccc; background: var(--mbtb-page-bg, #fff);
-            font-weight: normal; }
-        /* mb. MASS MERGE RECORDINGS: one inline link until it is opened. */
-        body:not(.MMR2099userjs120382) .mbtb-topbar div#MMR2099userjs120382 {
+            white-space: normal; text-align: left; }
+        body:not(.${MMR}) .mbtb-topbar div#${MMR} {
             display: inline; margin: 0; padding: 0; border: 0; background: none; text-shadow: none; }
-        body:not(.MMR2099userjs120382) .mbtb-topbar div#MMR2099userjs120382 > h2 {
-            display: inline; margin: 0; font: inherit; color: LinkText; text-shadow: none; }
-        body:not(.MMR2099userjs120382) .mbtb-topbar div#MMR2099userjs120382 > .main-shortcut {
-            display: inline; margin: 0 0 0 .3em; opacity: .7; }`;
+        body:not(.${MMR}) .mbtb-topbar div#${MMR} > h2 {
+            display: inline; margin: 0; font: inherit; color: var(--mbtb-link, LinkText); text-shadow: none; text-transform: none; cursor: pointer; }
+        body:not(.${MMR}) .mbtb-topbar div#${MMR} > .main-shortcut { display: none; }
+        /* "Add ▾" menu, like the site's own menus at the top of the page. */
+        .mbtb-topbar li.mbtb-add-menu { position: relative; }
+        .mbtb-topbar li.mbtb-add-menu > ul { display: none; position: absolute; right: 0; top: 100%; z-index: 100;
+            margin: 0; padding: 4px 0; list-style: none; background: var(--mbtb-page-bg, #fff); border: 1px solid #ccc; }
+        .mbtb-topbar li.mbtb-add-menu:hover > ul, .mbtb-topbar li.mbtb-add-menu:focus-within > ul { display: block; }
+        div.tabs .mbtb-topbar li.mbtb-add-menu > ul > li { display: block; padding: 2px 10px; text-align: left; white-space: nowrap; }
+        .mbtb-topbar li.mbtb-add-menu > ul > li::before { content: none !important; }`;
     document.head.append(style);
+    // Dropdowns get the page's own background (set on body or html).
+    const pageBg = [document.body, document.documentElement, document.querySelector('#page')]
+        .map(node => node && getComputedStyle(node).backgroundColor)
+        .find(color => color && !/^(?:transparent|rgba[(]0, 0, 0, 0[)])$/.test(color)) || '#fff';
+    document.documentElement.style.setProperty('--mbtb-page-bg', pageBg);
 
     // Section start: its key; null for an element that continues the section.
     function startOf(element) {
@@ -23589,27 +23657,72 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_regist
         return KNOWN.has(name) ? name : 'other';
     }
 
-    const header = document.querySelector('#content > div[class*="header"]');
-    const subheader = header?.querySelector('p.subheader');
+    const tabs = document.querySelector('#content > div.tabs');
     const bar = document.createElement('span');
     bar.className = 'mbtb-topbar';
-    if (subheader) subheader.append(bar);
-    else header?.querySelector('h1')?.append(bar);
+    if (tabs) tabs.append(bar);
+    const pageLink = document.querySelector('#content p.subheader a, #content a[href^="/"]');
+    if (pageLink) document.documentElement.style.setProperty('--mbtb-link', getComputedStyle(pageLink).color);
     const barSections = new Map();
+    const ORDER = ['editing', 'subscriptions', 'buttons', 'mmr'];
     function barSection(key, title) {
         if (!barSections.has(key)) {
             const span = document.createElement('span');
             span.className = 'mbtb-topbar-section';
             if (title) span.append(`${title}: `);
             barSections.set(key, span);
-            // Fixed order: Editing, Subscriptions, then the buttons.
-            const order = ['editing', 'subscriptions', 'buttons', 'mmr'];
             const next = [...barSections.entries()]
-                .filter(([other]) => order.indexOf(other) > order.indexOf(key)).map(([, node]) => node)
+                .filter(([other]) => ORDER.indexOf(other) > ORDER.indexOf(key)).map(([, node]) => node)
                 .find(node => node.isConnected);
             if (next) next.before(span); else bar.append(span);
         }
         return barSections.get(key);
+    }
+
+    // Editing: the "Add …" links (Add release group, Add release, ...) go
+    // into one "Add ▾" menu when there are several.
+    function addMenu(list) {
+        if (list.querySelector('li.mbtb-add-menu')) return;
+        const adds = [...list.children].filter(li => {
+            const href = li.querySelector('a')?.getAttribute('href') || '';
+            return /^Add /.test(li.textContent.trim()) && /[/](?:create|add)(?:[?#]|$)/.test(href);
+        });
+        if (adds.length < 2) return;
+        const menu = document.createElement('li');
+        menu.className = 'mbtb-add-menu';
+        const label = document.createElement('a');
+        label.href = '#';
+        label.textContent = 'Add ▾';
+        label.addEventListener('click', event => event.preventDefault());
+        const sub = document.createElement('ul');
+        sub.append(...adds);
+        menu.append(label, sub);
+        list.prepend(menu);
+    }
+
+    // Another script's box: one link (its heading) that opens it as a dropdown.
+    function compactForeign(element) {
+        if (element.tagName !== 'DIV' || element.id === MMR || element.classList.contains('mbtb-dropdown')) return;
+        const title = (element.querySelector('h1, h2, h3, h4, strong, b')?.textContent || element.textContent)
+            .trim().split('\n')[0].trim().slice(0, 40) || 'tools';
+        const toggle = document.createElement('a');
+        toggle.href = '#';
+        toggle.textContent = `${title} ▾`;
+        toggle.addEventListener('click', event => {
+            event.preventDefault();
+            element.hidden = !element.hidden;
+        });
+        element.classList.add('mbtb-dropdown');
+        element.hidden = true;
+        element.before(toggle);
+    }
+
+    // Leading emoji of ToolBox's own buttons ("🎵 Submit ISRCs") go, so the
+    // line reads like the site's links.
+    function plainButton(element) {
+        if (!element.matches?.('a.styled-button')) return;
+        const text = [...element.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.data.trim());
+        if (text) text.data = text.data.replace(/^[^\p{L}\p{N}]+/u, '');
     }
 
     const sectionOf = new WeakMap();
@@ -23617,9 +23730,9 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_regist
         let current = null;
         for (const element of [...sidebar.children]) {
             if (element.tagName === 'SCRIPT' || element.tagName === 'STYLE') continue;
-            // mb. MASS MERGE RECORDINGS: on release pages only, inline under the title.
-            if (element.id === 'MMR2099userjs120382') {
-                if (!/^[/]release[/]/.test(location.pathname) || !header) element.classList.add('mbtb-hidden');
+            // mb. MASS MERGE RECORDINGS: on release pages only, one link on the tabs line.
+            if (element.id === MMR) {
+                if (!MBTB_IS_RELEASE_PAGE || !tabs) element.classList.add('mbtb-hidden');
                 else barSection('mmr', '').append(element);
                 continue;
             }
@@ -23630,26 +23743,81 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_regist
                 sectionOf.set(element, key);
             }
             current = key;
-            const shown = mbtbLayoutSetting(`sidebar:${key}`);
-            if (!shown) { element.classList.add('mbtb-hidden'); continue; }
-            if (!MOVED.has(key) || !header) continue;
+            if (!mbtbLayoutSetting(`sidebar:${key}`)) { element.classList.add('mbtb-hidden'); continue; }
+            if (!MOVED.has(key) || !tabs) continue;
             if (element.tagName === 'H2') {
                 element.classList.add('mbtb-hidden');
                 barSection(key, element.textContent.trim());
-            } else {
-                barSection(key, key === 'buttons' ? '' : sidebar.querySelector(`h2.${key}`)?.textContent.trim())
-                    .append(element);
+                continue;
             }
+            barSection(key, key === 'buttons' ? '' : sidebar.querySelector(`h2.${key}`)?.textContent.trim())
+                .append(element);
+            if (element.matches('ul.links') && key === 'editing') addMenu(element);
+            plainButton(element);
+            compactForeign(element);
         }
         bar.hidden = !bar.querySelector('.mbtb-topbar-section > *');
         const visible = [...sidebar.children].some(element => !element.classList.contains('mbtb-hidden')
             && element.tagName !== 'SCRIPT' && element.tagName !== 'STYLE');
         sidebar.classList.toggle('mbtb-hidden', !visible);
     }
-    document.documentElement.style.setProperty('--mbtb-page-bg', getComputedStyle(document.body).backgroundColor);
     apply();
     // Other scripts add sidebar items later; sort them in the same way.
     new MutationObserver(apply).observe(sidebar, { childList: true });
+})();
+
+// External links in the Relationships section (Discogs, other databases,
+// Allmusic, Wikidata, ...): one row of site icons, each opening its link.
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) || !mbtbLayoutSetting('link-icons')) return;
+    const style = document.createElement('style');
+    style.textContent = `
+        .mbtb-hidden { display: none !important; }
+        td.mbtb-link-icons a { display: inline-block; margin: 0 4px 0 0; vertical-align: middle; }
+        td.mbtb-link-icons span.mbtb-link-icon { display: inline-block; width: 16px; height: 16px;
+            background-repeat: no-repeat; background-size: 16px; vertical-align: middle; }`;
+    document.head.append(style);
+    const isExternal = anchor => /^https?:$/i.test(anchor.protocol)
+        && !/(^|[.])musicbrainz[.]org$/i.test(anchor.hostname) && anchor.hostname !== location.hostname;
+    function convert(table) {
+        if (table.dataset.mbtbLinkIcons) return;
+        // A row of only external links (and their [info]), not per-track credits.
+        const rows = [...table.querySelectorAll(':scope > tbody > tr')].filter(row => {
+            const cell = row.querySelector(':scope > td');
+            if (!row.querySelector(':scope > th') || !cell || /[(]tracks? /.test(cell.textContent)) return false;
+            const anchors = [...cell.querySelectorAll('a[href]')];
+            const external = anchors.filter(isExternal);
+            return external.length && anchors.every(a => isExternal(a) || /^[/]url[/]/.test(a.getAttribute('href')));
+        });
+        if (!rows.length) return;
+        table.dataset.mbtbLinkIcons = '1';
+        const cell = document.createElement('td');
+        cell.className = 'mbtb-link-icons';
+        const seen = new Set();
+        for (const row of rows) {
+            const type = row.querySelector(':scope > th').textContent.trim().replace(/:$/, '');
+            for (const anchor of row.querySelectorAll('td a[href]')) {
+                if (!isExternal(anchor) || seen.has(anchor.href)) continue;
+                seen.add(anchor.href);
+                const link = document.createElement('a');
+                link.href = anchor.href;
+                link.title = `${type}: ${anchor.href}`;
+                const icon = document.createElement('span');
+                icon.className = `mbtb-link-icon ${mbtbFaviconClass(anchor.href)}`;
+                link.append(icon);
+                cell.append(link);
+            }
+        }
+        const merged = document.createElement('tr');
+        const label = document.createElement('th');
+        label.textContent = 'external links:';
+        merged.append(label, cell);
+        rows[0].before(merged);
+        for (const row of rows) row.classList.add('mbtb-hidden');
+    }
+    const run = () => document.querySelectorAll('#content table.details').forEach(convert);
+    run();
+    new MutationObserver(run).observe(document.querySelector('#content') || document.body, { childList: true, subtree: true });
 })();
 
 // Edit pencil: MusicBrainz's own pencil icon after every entity link (not artists, labels, areas) opens
