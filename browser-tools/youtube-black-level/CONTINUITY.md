@@ -1,6 +1,6 @@
 # YouTube - Black Level
 
-Version: 1.2.0 - Under construction ⚠️
+Version: 1.2.1 - Under construction ⚠️
 Branch: main. Canonical source: `YouTube_Black_Level.user.js` in this directory.
 
 ## Purpose and behavior
@@ -11,7 +11,7 @@ Effect: maps input level b to black and keeps white at 1, i.e. y = (x − b) / (
 Persistence (Tampermonkey GM storage, survives clearing browser cache/site data; falls back to localStorage if GM API is absent): `ybl:v:<videoId>` per video and `ybl:c:<channelId>` per channel. On load a video uses its own value, else its channel's last value, else Off. Setting a value writes both.
 
 ## Architecture
-Standalone Tampermonkey userscript, `@grant GM_getValue/GM_setValue`, `@sandbox JavaScript` (page-world access to `movie_player` methods), no dependencies. Uses `movie_player.getVideoData()` and `getPlayerResponse()` for IDs; reloads on `loadeddata`, `yt-navigate-finish`, `yt-player-updated`. Item is inserted on Settings-button click (capture, before YouTube sizes the menu) and by a MutationObserver scoped to `.ytp-settings-menu`, because YouTube rebuilds the main panel after visiting a submenu. Built with DOM APIs only (YouTube enforces Trusted Types; no innerHTML). Preserve name/namespace `youtube-black-level`.
+Standalone Tampermonkey userscript, `@grant GM_getValue/GM_setValue`, `@sandbox JavaScript` (page-world access to `movie_player` methods), no dependencies. Uses `movie_player.getVideoData()` and `getPlayerResponse()` for IDs; reloads on `loadeddata`, `yt-navigate-finish`, `yt-player-updated`. Item is inserted on Settings-button click (capture, before YouTube sizes the menu) and by a MutationObserver scoped to `.ytp-settings-menu`, because YouTube rebuilds the main panel after visiting a submenu. Built with DOM APIs only (YouTube enforces Trusted Types; no innerHTML). Preserve name/namespace `youtube-black-level` and the @updateURL/@downloadURL raw main links (missing before 1.2.1, so Tampermonkey found no updates).
 
 ## Validation
 2026-12-08, in-app Chromium, logged out, desktop watch page (delhi-modern player): item renders natively; IDs resolve; value persists across reload; survives submenu → back; click/wheel/arrow keys/wrap verified; menu stays open; filter applied. Screenshots inspected. 1.1.0 GM storage and 1.2.0 −/+ buttons: tested in browser pane by page injection (localStorage fallback); Tampermonkey run NOT RUN. NOT RUN: Tampermonkey install, fullscreen, theater, miniplayer, Shorts, embeds, HDR videos, light theme, signed-in account, real OLED visual tuning.
