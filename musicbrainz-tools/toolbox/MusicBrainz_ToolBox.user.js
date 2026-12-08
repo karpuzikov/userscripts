@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.132
+// @version      1.0.133
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23286,6 +23286,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     button.href = '#';
     button.textContent = '🎵 Submit ISRCs';
     const panel = document.createElement('div');
+    panel.className = 'mbtb-dropdown';
     panel.hidden = true;
     const area = document.createElement('textarea');
     area.style.cssText = 'width:100%;box-sizing:border-box;font-family:monospace;white-space:pre';
@@ -23538,7 +23539,24 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_regist
         .mbtb-topbar a.styled-button { display: inline-block; width: auto; margin: 0 0 0 .5em;
             padding: 0 .5em; vertical-align: baseline; }
         .mbtb-topbar a.styled-button img { height: 1em; width: auto; vertical-align: middle; }
-        .mbtb-topbar small[role="status"]:empty { display: none; }`;
+        .mbtb-topbar small[role="status"]:empty { display: none; }
+        /* Panels of moved tools open as a dropdown below the line; other
+           scripts' boxes stay inline, so nothing takes a row of its own. */
+        .mbtb-topbar .mbtb-topbar-section { position: relative; }
+        .mbtb-topbar .mbtb-topbar-section > div { display: inline-block; vertical-align: middle; }
+        .mbtb-topbar .mbtb-topbar-section > div[hidden] { display: none; }
+        .mbtb-topbar .mbtb-topbar-section > div.mbtb-dropdown:not([hidden]),
+        body.MMR2099userjs120382 .mbtb-topbar div#MMR2099userjs120382 {
+            display: block; position: absolute; right: 0; top: 100%; z-index: 100; width: 320px;
+            margin: 2px 0 0; padding: 6px; border: 1px solid #ccc; background: var(--mbtb-page-bg, #fff);
+            font-weight: normal; }
+        /* mb. MASS MERGE RECORDINGS: one inline link until it is opened. */
+        body:not(.MMR2099userjs120382) .mbtb-topbar div#MMR2099userjs120382 {
+            display: inline; margin: 0; padding: 0; border: 0; background: none; text-shadow: none; }
+        body:not(.MMR2099userjs120382) .mbtb-topbar div#MMR2099userjs120382 > h2 {
+            display: inline; margin: 0; font: inherit; color: LinkText; text-shadow: none; }
+        body:not(.MMR2099userjs120382) .mbtb-topbar div#MMR2099userjs120382 > .main-shortcut {
+            display: inline; margin: 0 0 0 .3em; opacity: .7; }`;
     document.head.append(style);
 
     // Section start: its key; null for an element that continues the section.
@@ -23566,7 +23584,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_regist
             if (title) span.append(`${title}: `);
             barSections.set(key, span);
             // Fixed order: Editing, Subscriptions, then the buttons.
-            const order = ['editing', 'subscriptions', 'buttons'];
+            const order = ['editing', 'subscriptions', 'buttons', 'mmr'];
             const next = [...barSections.entries()]
                 .filter(([other]) => order.indexOf(other) > order.indexOf(key)).map(([, node]) => node)
                 .find(node => node.isConnected);
@@ -23580,6 +23598,12 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_regist
         let current = null;
         for (const element of [...sidebar.children]) {
             if (element.tagName === 'SCRIPT' || element.tagName === 'STYLE') continue;
+            // mb. MASS MERGE RECORDINGS: on release pages only, inline under the title.
+            if (element.id === 'MMR2099userjs120382') {
+                if (!/^[/]release[/]/.test(location.pathname) || !header) element.classList.add('mbtb-hidden');
+                else barSection('mmr', '').append(element);
+                continue;
+            }
             let key = sectionOf.get(element);
             if (!key) {
                 key = startOf(element) || (current === null || current === 'cover-art' ? 'buttons'
@@ -23603,6 +23627,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_regist
             && element.tagName !== 'SCRIPT' && element.tagName !== 'STYLE');
         sidebar.classList.toggle('mbtb-hidden', !visible);
     }
+    document.documentElement.style.setProperty('--mbtb-page-bg', getComputedStyle(document.body).backgroundColor);
     apply();
     // Other scripts add sidebar items later; sort them in the same way.
     new MutationObserver(apply).observe(sidebar, { childList: true });
