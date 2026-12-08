@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Genius Lyrics Copier
-// @version      1.9.1
+// @version      1.10.0
 // @description  Copies clean lyrics from Genius with one click.
 // @match        https://genius.com/*
 // @grant        GM_setClipboard
@@ -9,40 +9,49 @@
 (function() {
     'use strict';
 
-    window.addEventListener('load', function() {
-        setTimeout(addCopyButton, 3000);
-    });
+    const BTN = 'copy-lyrics-btn';
+    const SVG = 'http://www.w3.org/2000/svg';
+    const COPY_ICON = 'M7 1h9a2 2 0 0 1 2 2v11h-2V3H7V1Zm-3 4h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v10h8V7H4Z';
+    const DONE_ICON = 'M7.5 13.6 3.4 9.5 2 10.9l5.5 5.5L18 5.9l-1.4-1.4-9.1 9.1Z';
 
+    // Mirrors Genius's own "Translations" header button (classes copied at runtime, so hashed class names can change).
     function addCopyButton() {
-        const lyricsContainers = document.querySelectorAll('div[data-lyrics-container="true"]');
-        if (lyricsContainers.length === 0) return;
+        if (document.getElementById(BTN)) return;
+        const header = document.querySelector('[class*="LyricsHeader__Container"]');
+        if (!header || !document.querySelector('div[data-lyrics-container="true"]')) return;
+        const native = header.querySelector('[class*="DropdownList__LabeledButton"]');
+        const cls = part => native?.querySelector(`[class*="DropdownList__${part}"]`)?.className || '';
 
-        const existingButton = document.getElementById('copy-lyrics-btn');
-        if (existingButton) existingButton.remove();
+        const button = document.createElement('button');
+        button.id = BTN;
+        button.type = 'button';
+        button.title = 'Copy clean lyrics to the clipboard';
+        if (native) button.className = native.className;
+        else button.style.cssText = 'display:inline-flex;align-items:center;gap:.25rem;background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;text-decoration:underline';
+        const content = document.createElement('span');
+        content.className = cls('ButtonContent');
+        const icon = document.createElement('span');
+        icon.className = cls('Icon');
+        const svg = document.createElementNS(SVG, 'svg');
+        svg.setAttribute('viewBox', '0 0 20 20');
+        svg.setAttribute('fill', 'currentColor');
+        if (!native) { svg.setAttribute('width', '12'); svg.setAttribute('height', '12'); }
+        const path = document.createElementNS(SVG, 'path');
+        path.setAttribute('d', COPY_ICON);
+        svg.append(path);
+        icon.append(svg);
+        const label = document.createElement('span');
+        label.className = cls('Label');
+        label.textContent = 'Copy lyrics';
+        content.append(icon, label);
+        button.append(content);
+        button.addEventListener('click', copyLyrics);
 
-        const copyButton = document.createElement('button');
-        copyButton.id = 'copy-lyrics-btn';
-        copyButton.innerHTML = '📋 Copy Lyrics';
-        copyButton.style.cssText = `
-            position: fixed;
-            top: 100px;
-            right: 20px;
-            z-index: 10000;
-            background: #fffc00;
-            color: #000;
-            border: 2px solid #000;
-            border-radius: 8px;
-            padding: 10px 15px;
-            font-weight: bold;
-            cursor: pointer;
-            font-size: 14px;
-            box-shadow: 3px 3px 0 #000;
-            transition: all 0.2s;
-            font-family: inherit;
-        `;
-
-        copyButton.addEventListener('click', copyLyrics);
-        document.body.appendChild(copyButton);
+        const wrap = document.createElement('div');
+        wrap.style.display = 'flex';
+        const anchor = native?.closest('[class*="Dropdown__Container"]');
+        if (anchor) anchor.after(wrap); else header.append(wrap);
+        wrap.append(button);
     }
 
     function copyLyrics() {
@@ -62,12 +71,15 @@
 
         GM_setClipboard(allLyricsText, 'text');
 
-        const button = document.getElementById('copy-lyrics-btn');
-        button.innerHTML = '✅ Copied!';
-        button.style.background = '#90ee90';
-        setTimeout(() => {
-            button.innerHTML = '📋 Copy Lyrics';
-            button.style.background = '#fffc00';
+        const button = document.getElementById(BTN);
+        const label = button.querySelector('span span:last-child') || button;
+        const path = button.querySelector('path');
+        label.textContent = 'Copied';
+        path.setAttribute('d', DONE_ICON);
+        clearTimeout(copyLyrics.timer);
+        copyLyrics.timer = setTimeout(() => {
+            label.textContent = 'Copy lyrics';
+            path.setAttribute('d', COPY_ICON);
         }, 2000);
     }
 
@@ -189,12 +201,12 @@
         return finalLines.join('\n').replace(/\u2005/g, ' ');
     }
 
-    let lastUrl = location.href;
+    // Genius renders and navigates client-side: (re)insert whenever the lyrics header is present.
+    let queued = false;
     new MutationObserver(() => {
-        const url = location.href;
-        if (url !== lastUrl) {
-            lastUrl = url;
-            setTimeout(addCopyButton, 2000);
-        }
-    }).observe(document, { subtree: true, childList: true });
+        if (queued || document.getElementById(BTN)) return;
+        queued = true;
+        requestAnimationFrame(() => { queued = false; addCopyButton(); });
+    }).observe(document.documentElement, { subtree: true, childList: true });
+    addCopyButton();
 })();
