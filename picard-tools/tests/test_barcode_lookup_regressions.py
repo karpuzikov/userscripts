@@ -14,8 +14,33 @@ FUNCTIONS = {
     node.name: node for node in TREE.body
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
 }
-SCOPE = {"re": re, "_PENDING_BARCODE_TASKS": []}
+# Qt stand-ins: timers fire at once; replies carry a fake HTTP status.
+FAKE_QT_CORE = SimpleNamespace(QTimer=SimpleNamespace(singleShot=lambda _ms, callback: callback()))
+FAKE_QT_NETWORK = SimpleNamespace(
+    QNetworkReply=SimpleNamespace(NetworkError=SimpleNamespace(OperationCanceledError="cancelled")),
+    QNetworkRequest=SimpleNamespace(Attribute=SimpleNamespace(HttpStatusCodeAttribute="status")),
+)
+
+
+class FakeReply:
+    def __init__(self, status, error="http"):
+        self.status = status
+        self.kind = error
+
+    def error(self):
+        return self.kind
+
+    def attribute(self, _name):
+        return self.status
+
+
+SCOPE = {
+    "re": re, "_PENDING_BARCODE_TASKS": [], "_MB_RETRY_GENERATION": [0],
+    "QtCore": FAKE_QT_CORE, "QtNetwork": FAKE_QT_NETWORK,
+}
 for name in (
+    "_mb_no_answer",
+    "_mb_request_until_answered",
     "_normalize_barcode",
     "_barcode_forms",
     "_barcodes_match",
@@ -73,6 +98,35 @@ class BarcodeLookupTests(unittest.TestCase):
         SCOPE["_start_barcode_batch_lookup"](api, {self.FILE_UPC: selected_files})
         api.drain()
         return api
+
+    def test_busy_musicbrainz_is_retried_until_it_answers(self):
+        replies = iter([FakeReply(503), FakeReply(None, "timeout"), FakeReply(429)])
+        api = FakeSearchAPI(lambda _query: [{"id": self.RELEASE, "barcode": self.MB_EAN}])
+        real_drain_calls = []
+
+        def drain():
+            for _ in range(100):
+                if not api.pending:
+                    return
+                handler, kwargs = api.pending.pop(0)
+                real_drain_calls.append(kwargs["query"])
+                reply = next(replies, None)
+                if reply is not None:
+                    handler(None, reply, "error")
+                else:
+                    handler({"releases": api.responder(kwargs["query"])}, None, None)
+            raise AssertionError("Lookup never completed")
+
+        api.drain = drain
+        SCOPE["_move_files_to_release_by_track_number"] = (
+            lambda _api, selected, release_id: api.moved.append((selected, release_id))
+        )
+        SCOPE["_expected_disc_count"] = lambda selected: ""
+        SCOPE["_start_barcode_batch_lookup"](api, {self.FILE_UPC: [object()]})
+        api.drain()
+        self.assertEqual(len(api.calls), 4)
+        self.assertEqual(api.moved[0][1], self.RELEASE)
+        self.assertFalse(SCOPE["_mb_no_answer"](FakeReply(404)))
 
     def test_upc_a_matches_same_gtin_stored_as_ean13(self):
         self.assertTrue(SCOPE["_barcodes_match"](self.FILE_UPC, self.MB_EAN))

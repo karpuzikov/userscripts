@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Apple Music works credits -> MusicBrainz
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      2.3.24
+// @version      2.3.25
 // @description  Resolve the correct Apple Music release and import supported Apple Music credits to the proper MusicBrainz Recording, Work, or Release relationships.
 // @author       karpuzikov
 // @license      MIT
@@ -20,7 +20,67 @@
 // @run-at       document-end
 // ==/UserScript==
 
-const __amMbNativeFetch = window.fetch.bind(window);
+// RULE (never change): every request to MusicBrainz is retried every second,
+// with no limit, until MusicBrainz answers. Network errors, timeouts, 429 and
+// 5xx are not answers; nothing may show "failed"/"error" for them. All code
+// below runs inside this block, so its fetch and GM_xmlhttpRequest are these.
+const __mbtbPageFetch = (typeof unsafeWindow !== 'undefined' && typeof unsafeWindow.fetch === 'function')
+    ? unsafeWindow.fetch.bind(unsafeWindow) : window.fetch.bind(window);
+const __mbtbNativeGm = typeof GM_xmlhttpRequest === 'function' ? GM_xmlhttpRequest : null;
+function __mbtbIsMusicBrainz(input) {
+    try {
+        const host = new URL(typeof input === 'string' ? input : (input?.url || String(input || '')), location.href)
+            .hostname.toLowerCase();
+        return host === 'musicbrainz.org' || host.endsWith('.musicbrainz.org');
+    } catch { return false; }
+}
+const __mbtbNoAnswer = status => !status || status === 429 || status >= 500;
+async function __mbtbRetryFetch(input, init) {
+    if (!__mbtbIsMusicBrainz(input)) return __mbtbPageFetch(input, init);
+    let requestInit = init;
+    for (let attempt = 1; ; attempt++) {
+        try {
+            const response = await __mbtbPageFetch(input instanceof Request ? input.clone() : input, requestInit);
+            if (!__mbtbNoAnswer(response.status)) return response;
+            console.warn(`[Apple Music works credits -> MusicBrainz] MusicBrainz ${response.status}; retry ${attempt} in 1 s.`);
+        } catch (error) {
+            console.warn(`[Apple Music works credits -> MusicBrainz] MusicBrainz request failed (${error?.message || error}); retry ${attempt} in 1 s.`);
+        }
+        // A one-shot timeout signal must not end the retries.
+        if (requestInit?.signal) { requestInit = { ...requestInit }; delete requestInit.signal; }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+}
+function __mbtbRetryGm(details) {
+    if (!__mbtbNativeGm) throw new Error('GM_xmlhttpRequest unavailable');
+    if (!__mbtbIsMusicBrainz(details?.url)) return __mbtbNativeGm(details);
+    let current = null, timer = null, aborted = false, attempt = 0;
+    const again = why => {
+        attempt++;
+        console.warn(`[Apple Music works credits -> MusicBrainz] MusicBrainz ${why}; retry ${attempt} in 1 s.`);
+        timer = setTimeout(issue, 1000);
+    };
+    const issue = () => {
+        if (aborted) return;
+        current = __mbtbNativeGm({
+            ...details,
+            onload(response) {
+                if (aborted) return;
+                if (__mbtbNoAnswer(response.status)) return again(response.status);
+                details.onload?.(response);
+            },
+            onerror() { if (!aborted) again('request failed'); },
+            ontimeout() { if (!aborted) again('timed out'); },
+        });
+    };
+    issue();
+    return { abort() { aborted = true; clearTimeout(timer); current?.abort?.(); } };
+}
+{
+const fetch = __mbtbRetryFetch;
+const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
+
+const __amMbNativeFetch = fetch;
 const __amMbNativeGmXmlhttpRequest = GM_xmlhttpRequest;
 
 function __amMbSleep(ms) {
@@ -135,7 +195,7 @@ function __amMbGmXmlhttpRequest(details) {
     'use strict';
 
     const PAGE = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    const SCRIPT_VERSION = '2.3.24';
+    const SCRIPT_VERSION = '2.3.25';
     let MB = PAGE.MB;
     const APPLE_API_BASE = 'https://amp-api.music.apple.com/v1';
     const APPLE_TOKEN_BOOTSTRAP_URL = 'https://music.apple.com/us/browse';
@@ -2513,3 +2573,4 @@ function __amMbGmXmlhttpRequest(details) {
         if (!yieldToToolbox()) injectUi();
     }, 2000);
 })();
+} // end of the MusicBrainz retry block

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz - Beatport Catalog Number Finder
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      0.1.9
+// @version      0.1.10
 // @description  Find missing digital-release catalog numbers on Beatport and review safe MusicBrainz edits.
 // @author       karpuzikov
 // @license      MIT
@@ -24,6 +24,66 @@
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/musicbrainz-tools/beatport-catalog-number-finder/Beatport_Catalog_Number_Finder.meta.js
 // @run-at       document-idle
 // ==/UserScript==
+
+// RULE (never change): every request to MusicBrainz is retried every second,
+// with no limit, until MusicBrainz answers. Network errors, timeouts, 429 and
+// 5xx are not answers; nothing may show "failed"/"error" for them. All code
+// below runs inside this block, so its fetch and GM_xmlhttpRequest are these.
+const __mbtbPageFetch = (typeof unsafeWindow !== 'undefined' && typeof unsafeWindow.fetch === 'function')
+    ? unsafeWindow.fetch.bind(unsafeWindow) : window.fetch.bind(window);
+const __mbtbNativeGm = typeof GM_xmlhttpRequest === 'function' ? GM_xmlhttpRequest : null;
+function __mbtbIsMusicBrainz(input) {
+    try {
+        const host = new URL(typeof input === 'string' ? input : (input?.url || String(input || '')), location.href)
+            .hostname.toLowerCase();
+        return host === 'musicbrainz.org' || host.endsWith('.musicbrainz.org');
+    } catch { return false; }
+}
+const __mbtbNoAnswer = status => !status || status === 429 || status >= 500;
+async function __mbtbRetryFetch(input, init) {
+    if (!__mbtbIsMusicBrainz(input)) return __mbtbPageFetch(input, init);
+    let requestInit = init;
+    for (let attempt = 1; ; attempt++) {
+        try {
+            const response = await __mbtbPageFetch(input instanceof Request ? input.clone() : input, requestInit);
+            if (!__mbtbNoAnswer(response.status)) return response;
+            console.warn(`[MusicBrainz - Beatport Catalog Number Finder] MusicBrainz ${response.status}; retry ${attempt} in 1 s.`);
+        } catch (error) {
+            console.warn(`[MusicBrainz - Beatport Catalog Number Finder] MusicBrainz request failed (${error?.message || error}); retry ${attempt} in 1 s.`);
+        }
+        // A one-shot timeout signal must not end the retries.
+        if (requestInit?.signal) { requestInit = { ...requestInit }; delete requestInit.signal; }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+}
+function __mbtbRetryGm(details) {
+    if (!__mbtbNativeGm) throw new Error('GM_xmlhttpRequest unavailable');
+    if (!__mbtbIsMusicBrainz(details?.url)) return __mbtbNativeGm(details);
+    let current = null, timer = null, aborted = false, attempt = 0;
+    const again = why => {
+        attempt++;
+        console.warn(`[MusicBrainz - Beatport Catalog Number Finder] MusicBrainz ${why}; retry ${attempt} in 1 s.`);
+        timer = setTimeout(issue, 1000);
+    };
+    const issue = () => {
+        if (aborted) return;
+        current = __mbtbNativeGm({
+            ...details,
+            onload(response) {
+                if (aborted) return;
+                if (__mbtbNoAnswer(response.status)) return again(response.status);
+                details.onload?.(response);
+            },
+            onerror() { if (!aborted) again('request failed'); },
+            ontimeout() { if (!aborted) again('timed out'); },
+        });
+    };
+    issue();
+    return { abort() { aborted = true; clearTimeout(timer); current?.abort?.(); } };
+}
+{
+const fetch = __mbtbRetryFetch;
+const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
 
 (() => {
     'use strict';
@@ -1108,3 +1168,4 @@
         globalThis.__BPCNF_TEST_HOOKS__ = {beatportChallengeVisible, browserLoadedPageResult, sameBarcode, normalizeCatalog, beatportUrl, releaseDetailsFromHtml, searchReleaseLinks, isDigital, catalogs, releaseLinks, reviewFinding, proposedEditNote, isBarcodeCatalog, findCatalogInputs, chooseCatalogInput, isBeatportReleaseAlreadyLinked, editorHasBeatportLink, prepareEdit, saveEditProposals, stageEdit, updateBulkButton, openAllEdits, artistResultsKey, recordForStorage, validateSavedEntry, saveArtistResults, restoreArtistResults, clearArtistResults, displayCandidate, releaseDetailsFromProps, browserBeatportRequest, bridgeKey, browserNavigationUrl};
     }
 })();
+} // end of the MusicBrainz retry block

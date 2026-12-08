@@ -3,7 +3,7 @@
 
 import re
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PyQt6 import QtCore, QtGui, QtNetwork, QtWidgets
 
 from picard.plugin3.api import BaseAction, OptionsPage, ScriptParser
 
@@ -26,6 +26,43 @@ _BARCODE_TOOLBAR_ACTION = None
 _BARCODE_TOOLBAR_WATCHER = None
 _LOOKUP_API = None
 _PENDING_BARCODE_TASKS = []
+# Bumped when the plugin is disabled, so pending MusicBrainz retries stop.
+_MB_RETRY_GENERATION = [0]
+
+
+def _mb_no_answer(http):
+    """True when MusicBrainz did not answer: network error, timeout, 429 or 5xx."""
+    try:
+        if http.error() == QtNetwork.QNetworkReply.NetworkError.OperationCanceledError:
+            return False  # cancelled on purpose
+        status = http.attribute(QtNetwork.QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+    except Exception:
+        return True
+    return status is None or int(status) == 429 or int(status) >= 500
+
+
+def _mb_request_until_answered(issue, handler, on_task=None):
+    """RULE (never change): a MusicBrainz request is retried every 1 second,
+    with no limit, until MusicBrainz answers. issue(callback) sends it and
+    returns Picard's task; handler only ever sees a real answer."""
+    generation = _MB_RETRY_GENERATION[0]
+
+    def callback(document, http, error):
+        if error and _mb_no_answer(http):
+            if generation == _MB_RETRY_GENERATION[0]:
+                QtCore.QTimer.singleShot(1000, send)
+            return
+        handler(document, http, error)
+
+    def send():
+        if generation != _MB_RETRY_GENERATION[0]:
+            return None
+        task = issue(callback)
+        if on_task is not None:
+            on_task(task)
+        return task
+
+    return send()
 
 
 def _normalize_barcode(value):
@@ -443,15 +480,24 @@ def _start_barcode_batch_lookup(api, file_groups):
                 if state["pending"] == 0:
                     done()
 
-            task = api.mb_api.find_releases(
+            def remember(task, holder=holder):
+                old = holder.get("task")
+                if old in _PENDING_BARCODE_TASKS:
+                    _PENDING_BARCODE_TASKS.remove(old)
+                holder["task"] = task
+                _PENDING_BARCODE_TASKS.append(task)
+
+            _mb_request_until_answered(
+                lambda callback, query=query: api.mb_api.find_releases(
+                    callback,
+                    search=True,
+                    advanced_search=True,
+                    query=query,
+                    limit=100,
+                ),
                 handler,
-                search=True,
-                advanced_search=True,
-                query=query,
-                limit=100,
+                remember,
             )
-            holder["task"] = task
-            _PENDING_BARCODE_TASKS.append(task)
 
     def resolve_duplicates():
         duplicate_queries = []
@@ -894,6 +940,7 @@ def disable():
             _retire_obsolete_picard_toolbars(api.tagger.window)
         except RuntimeError:
             pass
+        _MB_RETRY_GENERATION[0] += 1
         for task in list(_PENDING_BARCODE_TASKS):
             try:
                 api.tagger.webservice.abort_task(task)
@@ -1040,8 +1087,11 @@ def _request_manufactured_in_release_country(api, album, album_metadata, release
         album,
         task_id,
         "Checking MusicBrainz 'manufactured in' country",
-        request_factory=lambda: api.mb_api.get_release_by_id(
-            release_id, handle_manufactured_in_response, inc=["area-rels"]
+        request_factory=lambda: _mb_request_until_answered(
+            lambda callback: api.mb_api.get_release_by_id(
+                release_id, callback, inc=["area-rels"]
+            ),
+            handle_manufactured_in_response,
         ),
         blocking=True,
     )
