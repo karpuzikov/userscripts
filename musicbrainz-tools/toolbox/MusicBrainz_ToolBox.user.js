@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.117
+// @version      1.0.118
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22778,6 +22778,125 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     }
 })();
 
+
+// Add cover art icon: in release and release group lists, a release (group)
+// without a Front image gets MusicBrainz's own artwork icon with a plus. It
+// links to the release's Add cover art page (for a release group with one
+// release, that release; otherwise its page, where each release has the icon).
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    const MBID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+    const path = location.pathname;
+    const context = path.match(new RegExp(`^/(artist|release-group|label)/(${MBID})(?:/(releases))?/?$`, 'i'));
+    if (!context) return;
+    const [, entityType, entityId, sub] = context;
+    if (entityType === 'artist' && sub !== 'releases' && path.split('/').length > 3) return;
+
+    const style = document.createElement('style');
+    style.textContent = `
+        span.mbtb-add-art { position: relative; cursor: pointer; }
+        span.mbtb-add-art::after {
+            content: '+'; position: absolute; right: -3px; bottom: -4px;
+            font: bold 13px/1 sans-serif; color: #3a9c3a;
+            text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 1px #fff;
+        }`;
+    document.head.append(style);
+
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    let lastRequest = 0;
+    async function ws(query) {
+        for (let attempt = 1; ; attempt++) {
+            await wait(Math.max(0, lastRequest + 1100 - Date.now()));
+            lastRequest = Date.now();
+            const response = await fetch(`/ws/2/${query}${query.includes('?') ? '&' : '?'}fmt=json`);
+            if (response.ok) return response.json();
+            if (attempt >= 5 || ![429, 503].includes(response.status)) throw new Error(`MusicBrainz ${response.status}`);
+            await wait(1500 * attempt);
+        }
+    }
+
+    // The icon sits inside the title link like MusicBrainz's own (so it never
+    // wraps onto its own line); clicking the icon itself opens Add cover art.
+    function icon(target, title) {
+        const span = document.createElement('span');
+        span.className = 'artwork-icon mbtb-add-art';
+        span.title = title;
+        span.setAttribute('role', 'link');
+        const open = async (event, newTab) => {
+            event.preventDefault();
+            event.stopPropagation();
+            const url = typeof target === 'function' ? await target() : target;
+            if (newTab) window.open(url, '_blank');
+            else location.href = url;
+        };
+        span.addEventListener('click', event => open(event, event.ctrlKey || event.metaKey || event.shiftKey));
+        span.addEventListener('auxclick', event => { if (event.button === 1) open(event, true); });
+        return span;
+    }
+
+    // Each list row's title link, with MusicBrainz's artwork icon if it has one.
+    function rows(kind) {
+        const pattern = new RegExp(`/${kind}/(${MBID})/?$`, 'i');
+        const found = [];
+        for (const row of document.querySelectorAll('#content table.tbl > tbody > tr')) {
+            const link = [...row.querySelectorAll(`a[href*="/${kind}/"]`)]
+                .find(anchor => pattern.test(new URL(anchor.href, location.href).pathname));
+            if (!link || row.querySelector('span.mbtb-add-art')) continue;
+            const id = new URL(link.href, location.href).pathname.match(pattern)[1].toLowerCase();
+            const cell = link.closest('td');
+            found.push({ row, link, id, existing: cell?.querySelector('span.caa-icon, span.artwork-icon:not(.mbtb-add-art)') });
+        }
+        return found;
+    }
+
+    function addIcon(item, target, title) {
+        const added = icon(target, title);
+        if (item.existing) item.existing.style.display = 'none';
+        item.link.prepend(added);
+        return added;
+    }
+
+    // Releases: no artwork icon means no Front; with an icon, ask MusicBrainz.
+    async function releases() {
+        const items = rows('release');
+        if (!items.length) return;
+        const front = new Map();
+        const toCheck = new Set(items.filter(item => item.existing).map(item => item.id));
+        if (toCheck.size) {
+            const browse = { artist: 'artist', 'release-group': 'release-group', label: 'label' }[entityType];
+            for (let offset = 0; offset < 1000 && [...toCheck].some(id => !front.has(id)); offset += 100) {
+                const data = await ws(`release?${browse}=${entityId}&limit=100&offset=${offset}`);
+                for (const release of data.releases || []) front.set(release.id, Boolean(release['cover-art-archive']?.front));
+                if (offset + 100 >= (data['release-count'] || 0)) break;
+            }
+        }
+        for (const item of items) {
+            const hasFront = item.existing ? front.get(item.id) : false;
+            if (hasFront !== false) continue;
+            addIcon(item, `/release/${item.id}/add-cover-art`,
+                item.existing ? 'This release has artwork, but none marked Front: add cover art'
+                    : 'This release has no artwork in the Cover Art Archive: add cover art');
+        }
+    }
+
+    // Release groups (artist overview): no artwork icon means no Front image.
+    function releaseGroups() {
+        for (const item of rows('release-group')) {
+            if (item.existing) continue;
+            addIcon(item, async () => {
+                try {
+                    const data = await ws(`release?release-group=${item.id}&limit=2`);
+                    if (data.releases?.length === 1) return `/release/${data.releases[0].id}/add-cover-art`;
+                } catch { /* fall back to the release group page */ }
+                return `/release-group/${item.id}`;
+            }, 'This release group has no artwork in the Cover Art Archive: add cover art ' +
+                '(one release: its Add cover art page; several: the release group page)');
+        }
+    }
+
+    if (entityType === 'artist' && !sub) releaseGroups();
+    else releases().catch(error => console.warn('[MusicBrainz ToolBox] add cover art icons failed:', error));
+})();
 
 // Beatport short release links: next to a Beatport release link with a name
 // in it, add the same release as https://www.beatport.com/release/-/<id>.
