@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.8
+// @version      1.5.9
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -2371,6 +2371,16 @@ function __bpMbGmXmlhttpRequest(details) {
                 pointer-events: none !important;
                 filter: drop-shadow(0 1px 1px rgba(0,0,0,.9)) !important;
             }
+            #${MB_RELEASE_INDICATOR_ID} .beatport-mb-release-spinner {
+                display: inline-block !important;
+                width: 14px !important;
+                height: 14px !important;
+                border: 2px solid rgba(255,255,255,.25) !important;
+                border-top-color: #fff !important;
+                border-radius: 50% !important;
+                animation: beatport-mb-spin .8s linear infinite !important;
+            }
+            @keyframes beatport-mb-spin { to { transform: rotate(360deg); } }
             #${MB_RELEASE_INDICATOR_ID} .beatport-mb-release-search {
                 width: 16px !important;
                 height: 16px !important;
@@ -2411,16 +2421,54 @@ function __bpMbGmXmlhttpRequest(details) {
         if (!heading) return;
 
         const barcode = normalizeSpace(release?.upc);
+
+        // Show that the script is working while MusicBrainz is checked.
+        const existing = document.getElementById(MB_RELEASE_INDICATOR_ID);
+        if (!existing || existing.dataset.resource !== resource) {
+            installMbReleaseIndicatorStyles();
+            existing?.remove();
+            const loading = document.createElement('span');
+            loading.id = MB_RELEASE_INDICATOR_ID;
+            loading.dataset.resource = resource;
+            loading.dataset.state = 'loading';
+            const spinner = document.createElement('span');
+            spinner.className = 'beatport-mb-release-spinner';
+            spinner.title = 'Checking MusicBrainz…';
+            spinner.setAttribute('role', 'status');
+            spinner.setAttribute('aria-label', spinner.title);
+            loading.appendChild(spinner);
+            heading.appendChild(loading);
+        }
+
         const releases = await lookupMbReleasesForBeatport(
             resource,
             barcode,
             force
         );
         if (
-            !Array.isArray(releases) ||
             serial !== processSerial ||
             resource !== canonicalBeatportReleaseResource()
         ) {
+            return;
+        }
+        if (!Array.isArray(releases)) {
+            const holder = document.getElementById(MB_RELEASE_INDICATOR_ID);
+            if (holder?.dataset.state === 'loading') {
+                holder.dataset.state = 'error';
+                holder.dataset.missing = '1';
+                const retry = document.createElement('a');
+                retry.className = 'beatport-mb-release-search';
+                retry.href = '#';
+                retry.textContent = '!';
+                retry.title = 'MusicBrainz check failed (see console). Click to retry.';
+                retry.setAttribute('aria-label', retry.title);
+                retry.addEventListener('click', event => {
+                    event.preventDefault();
+                    holder.remove();
+                    void updateMusicBrainzReleaseIndicator(release, serial, true);
+                });
+                holder.replaceChildren(retry);
+            }
             return;
         }
 
