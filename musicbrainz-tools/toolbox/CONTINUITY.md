@@ -235,3 +235,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.120: On release pages without a Front image, the "Cover art (N)" tab becomes "Add cover art" and opens the Add cover art page.
 - 1.0.121: The add cover art icon takes the native icon's place (blank spacer or artwork icon), so titles no longer shift.
 - 1.0.122: Proposed connections shows its progress in its row (loading, checking recordings N of M) and ends with the proposals, "done: nothing to propose" or "failed".
+- 1.0.123: Proposed connections status shortened: "Proposed connections: loading…" then "none" / "failed" (or the proposals).
