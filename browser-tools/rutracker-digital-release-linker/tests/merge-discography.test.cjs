@@ -6,10 +6,11 @@ const vm = require('node:vm');
 
 const scriptPath = path.join(__dirname, '..', 'RuTracker_Digital_Release_Linker.user.js');
 const script = fs.readFileSync(scriptPath, 'utf8');
-const sandbox = {};
+// The MusicBrainz retry layer at the top needs these at load time.
+const sandbox = { window: { fetch() {} }, location: { href: 'https://rutracker.org/' } };
 const instrumented = script.replace(
-    /\n    init\(\);\s*\}\)\(\);\s*$/,
-    '\n    globalThis.mergeDiscographyForTest = mergeDiscography;\n})();'
+    /\r?\n    init\(\);\s*\}\)\(\);(\s*\}[^\n]*)?\s*$/,
+    '\n    globalThis.mergeDiscographyForTest = mergeDiscography;\n})();$1\n'
 );
 assert.notEqual(instrumented, script, 'Test must execute the actual merge function');
 vm.runInNewContext(instrumented, sandbox);

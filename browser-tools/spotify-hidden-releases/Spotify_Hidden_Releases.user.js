@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Spotify Hidden Releases
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      0.3.6
+// @version      0.3.7
 // @description  Finds hidden Spotify releases, checks MusicBrainz linkage, and opens unlinked releases in Harmony.
 // @author       karpuzikov
 // @match        https://open.spotify.com/artist/*
@@ -16,9 +16,69 @@
 // @run-at       document-idle
 // ==/UserScript==
 
+// RULE (never change): every request to MusicBrainz is retried every second,
+// with no limit, until MusicBrainz answers. Network errors, timeouts, 429 and
+// 5xx are not answers; nothing may show "failed"/"error" for them. All code
+// below runs inside this block, so its fetch and GM_xmlhttpRequest are these.
+const __mbtbPageFetch = (typeof unsafeWindow !== 'undefined' && typeof unsafeWindow.fetch === 'function')
+    ? unsafeWindow.fetch.bind(unsafeWindow) : window.fetch.bind(window);
+const __mbtbNativeGm = typeof GM_xmlhttpRequest === 'function' ? GM_xmlhttpRequest : null;
+function __mbtbIsMusicBrainz(input) {
+    try {
+        const host = new URL(typeof input === 'string' ? input : (input?.url || String(input || '')), location.href)
+            .hostname.toLowerCase();
+        return host === 'musicbrainz.org' || host.endsWith('.musicbrainz.org');
+    } catch { return false; }
+}
+const __mbtbNoAnswer = status => !status || status === 429 || status >= 500;
+async function __mbtbRetryFetch(input, init) {
+    if (!__mbtbIsMusicBrainz(input)) return __mbtbPageFetch(input, init);
+    let requestInit = init;
+    for (let attempt = 1; ; attempt++) {
+        try {
+            const response = await __mbtbPageFetch(input instanceof Request ? input.clone() : input, requestInit);
+            if (!__mbtbNoAnswer(response.status)) return response;
+            console.warn(`[Spotify Hidden Releases] MusicBrainz ${response.status}; retry ${attempt} in 1 s.`);
+        } catch (error) {
+            console.warn(`[Spotify Hidden Releases] MusicBrainz request failed (${error?.message || error}); retry ${attempt} in 1 s.`);
+        }
+        // A one-shot timeout signal must not end the retries.
+        if (requestInit?.signal) { requestInit = { ...requestInit }; delete requestInit.signal; }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+}
+function __mbtbRetryGm(details) {
+    if (!__mbtbNativeGm) throw new Error('GM_xmlhttpRequest unavailable');
+    if (!__mbtbIsMusicBrainz(details?.url)) return __mbtbNativeGm(details);
+    let current = null, timer = null, aborted = false, attempt = 0;
+    const again = why => {
+        attempt++;
+        console.warn(`[Spotify Hidden Releases] MusicBrainz ${why}; retry ${attempt} in 1 s.`);
+        timer = setTimeout(issue, 1000);
+    };
+    const issue = () => {
+        if (aborted) return;
+        current = __mbtbNativeGm({
+            ...details,
+            onload(response) {
+                if (aborted) return;
+                if (__mbtbNoAnswer(response.status)) return again(response.status);
+                details.onload?.(response);
+            },
+            onerror() { if (!aborted) again('request failed'); },
+            ontimeout() { if (!aborted) again('timed out'); },
+        });
+    };
+    issue();
+    return { abort() { aborted = true; clearTimeout(timer); current?.abort?.(); } };
+}
+{
+const fetch = __mbtbRetryFetch;
+const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
+
 (() => {
 'use strict';
-const V='0.3.6',BTN='kz-shr-btn',MOD='kz-shr-mod',CACHE_MS=12*3600000;
+const V='0.3.7',BTN='kz-shr-btn',MOD='kz-shr-mod',CACHE_MS=12*3600000;
 const HARMONY_LOGO_SVG='<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><linearGradient id="kz-shr-harmony-gradient" x1="-51.64" y1="190.18" x2="287.01" y2="-2.23" gradientUnits="userSpaceOnUse"><stop offset=".29" stop-color="#ffb92c"/><stop offset="1" stop-color="#c45555"/></linearGradient></defs><path fill="#c45555" d="M68.08 122.59c4.17 2.66 9.11 4.23 14.42 4.23 14.82 0 26.84-12.02 26.84-26.84S97.32 73.14 82.5 73.14c-5.35 0-10.31 1.58-14.5 4.28-.31.02-.63.02-.94.02-2.42 0-4.85-.49-6.9-1.86-2.99-1.99-4.29-6.45-4.77-11.01V21.54L7.74 48.87v102.25l47.64 27.34v-43.03c.49-4.57 1.78-9.02 4.77-11.01 2.06-1.37 4.48-1.86 6.9-1.86.34 0 .68 0 1.02.03Z"/><path fill="url(#kz-shr-harmony-gradient)" d="M63.67 175.1v-39.19c.38-3.11 1.04-4.35 1.25-4.68.26-.13.6-.23 1-.29 5.1 2.74 10.78 4.18 16.58 4.18 19.37 0 35.13-15.76 35.13-35.13S101.87 64.86 82.5 64.86c-5.83 0-11.53 1.45-16.64 4.21-.38-.06-.69-.16-.94-.28-.21-.33-.87-1.57-1.25-4.68V24.9L107.08 0l85.18 48.87v102.25L107.08 200l-43.4-24.9Z"/></svg>';
 let state=null,lastPath=location.pathname,mbLast=0;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -61,3 +121,4 @@ async function saveManual(){const id=aid(),inp=modal().querySelector('#kz-m'),x=
 function inject(){if(lastPath!==location.pathname){lastPath=location.pathname;state=null}const id=aid();if(!id){document.getElementById(BTN)?.remove();return}if(document.getElementById(BTN))return;css();const b=document.createElement('button');b.id=BTN;b.textContent='Show hidden releases';b.onclick=e=>{e.preventDefault();e.stopPropagation();scan(false)};(document.querySelector('main h1,h1')?.parentElement||document.querySelector('main')||document.body).appendChild(b)}
 new MutationObserver(inject).observe(document.documentElement,{childList:true,subtree:true});setInterval(inject,1200);inject();
 })();
+} // end of the MusicBrainz retry block

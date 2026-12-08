@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Harmony ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.13
+// @version      1.0.14
 // @description  Combines Harmony ISRC copying and one-click MusicBrainz external-ID linking.
 // @author       karpuzikov
 // @license      MIT
@@ -45,7 +45,6 @@ async function __mbtbRetryFetch(input, init) {
             if (!__mbtbNoAnswer(response.status)) return response;
             console.warn(`[Harmony ToolBox] MusicBrainz ${response.status}; retry ${attempt} in 1 s.`);
         } catch (error) {
-            if (error?.name === 'AbortError' && attempt === 1 && !requestInit?.signal?.aborted) throw error;
             console.warn(`[Harmony ToolBox] MusicBrainz request failed (${error?.message || error}); retry ${attempt} in 1 s.`);
         }
         // A one-shot timeout signal must not end the retries.
@@ -80,13 +79,13 @@ function __mbtbRetryGm(details) {
 }
 {
 const fetch = __mbtbRetryFetch;
-const GM_xmlhttpRequest = __mbtbRetryGm;
+const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
 
 // Reliable update fallback
 (() => {
     'use strict';
 
-    const CURRENT_VERSION = '1.0.13';
+    const CURRENT_VERSION = '1.0.14';
     const CHECK_KEY = 'harmony-toolbox-self-update-check-v1';
     const CHECK_INTERVAL = 10 * 60 * 1000;
     const META_API =
