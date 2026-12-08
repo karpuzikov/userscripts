@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Harmony ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.12
+// @version      1.0.13
 // @description  Combines Harmony ISRC copying and one-click MusicBrainz external-ID linking.
 // @author       karpuzikov
 // @license      MIT
@@ -21,11 +21,72 @@
 // @run-at       document-idle
 // ==/UserScript==
 
+// RULE (never change): every request to MusicBrainz is retried every second,
+// with no limit, until MusicBrainz answers. Network errors, timeouts, 429 and
+// 5xx are not answers; nothing may show "failed"/"error" for them. All code
+// below runs inside this block, so its fetch and GM_xmlhttpRequest are these.
+const __mbtbPageFetch = (typeof unsafeWindow !== 'undefined' && typeof unsafeWindow.fetch === 'function')
+    ? unsafeWindow.fetch.bind(unsafeWindow) : window.fetch.bind(window);
+const __mbtbNativeGm = typeof GM_xmlhttpRequest === 'function' ? GM_xmlhttpRequest : null;
+function __mbtbIsMusicBrainz(input) {
+    try {
+        const host = new URL(typeof input === 'string' ? input : (input?.url || String(input || '')), location.href)
+            .hostname.toLowerCase();
+        return host === 'musicbrainz.org' || host.endsWith('.musicbrainz.org');
+    } catch { return false; }
+}
+const __mbtbNoAnswer = status => !status || status === 429 || status >= 500;
+async function __mbtbRetryFetch(input, init) {
+    if (!__mbtbIsMusicBrainz(input)) return __mbtbPageFetch(input, init);
+    let requestInit = init;
+    for (let attempt = 1; ; attempt++) {
+        try {
+            const response = await __mbtbPageFetch(input instanceof Request ? input.clone() : input, requestInit);
+            if (!__mbtbNoAnswer(response.status)) return response;
+            console.warn(`[Harmony ToolBox] MusicBrainz ${response.status}; retry ${attempt} in 1 s.`);
+        } catch (error) {
+            if (error?.name === 'AbortError' && attempt === 1 && !requestInit?.signal?.aborted) throw error;
+            console.warn(`[Harmony ToolBox] MusicBrainz request failed (${error?.message || error}); retry ${attempt} in 1 s.`);
+        }
+        // A one-shot timeout signal must not end the retries.
+        if (requestInit?.signal) { requestInit = { ...requestInit }; delete requestInit.signal; }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+}
+function __mbtbRetryGm(details) {
+    if (!__mbtbNativeGm) throw new Error('GM_xmlhttpRequest unavailable');
+    if (!__mbtbIsMusicBrainz(details?.url)) return __mbtbNativeGm(details);
+    let current = null, timer = null, aborted = false, attempt = 0;
+    const again = why => {
+        attempt++;
+        console.warn(`[Harmony ToolBox] MusicBrainz ${why}; retry ${attempt} in 1 s.`);
+        timer = setTimeout(issue, 1000);
+    };
+    const issue = () => {
+        if (aborted) return;
+        current = __mbtbNativeGm({
+            ...details,
+            onload(response) {
+                if (aborted) return;
+                if (__mbtbNoAnswer(response.status)) return again(response.status);
+                details.onload?.(response);
+            },
+            onerror() { if (!aborted) again('request failed'); },
+            ontimeout() { if (!aborted) again('timed out'); },
+        });
+    };
+    issue();
+    return { abort() { aborted = true; clearTimeout(timer); current?.abort?.(); } };
+}
+{
+const fetch = __mbtbRetryFetch;
+const GM_xmlhttpRequest = __mbtbRetryGm;
+
 // Reliable update fallback
 (() => {
     'use strict';
 
-    const CURRENT_VERSION = '1.0.12';
+    const CURRENT_VERSION = '1.0.13';
     const CHECK_KEY = 'harmony-toolbox-self-update-check-v1';
     const CHECK_INTERVAL = 10 * 60 * 1000;
     const META_API =
@@ -1508,3 +1569,4 @@
     fix();
     new MutationObserver(fix).observe(document.body, { childList: true, subtree: true });
 })();
+} // end of the MusicBrainz retry block

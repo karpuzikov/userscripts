@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.125
+// @version      1.0.126
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -42,6 +42,66 @@
 // @connect      qobuz.com
 // @run-at       document-idle
 // ==/UserScript==
+
+// RULE (never change): every request to MusicBrainz is retried every second,
+// with no limit, until MusicBrainz answers. Network errors, timeouts, 429 and
+// 5xx are not answers; nothing may show "failed"/"error" for them. All code
+// below runs inside this block, so its fetch and GM_xmlhttpRequest are these.
+const __mbtbPageFetch = (typeof unsafeWindow !== 'undefined' && typeof unsafeWindow.fetch === 'function')
+    ? unsafeWindow.fetch.bind(unsafeWindow) : window.fetch.bind(window);
+const __mbtbNativeGm = typeof GM_xmlhttpRequest === 'function' ? GM_xmlhttpRequest : null;
+function __mbtbIsMusicBrainz(input) {
+    try {
+        const host = new URL(typeof input === 'string' ? input : (input?.url || String(input || '')), location.href)
+            .hostname.toLowerCase();
+        return host === 'musicbrainz.org' || host.endsWith('.musicbrainz.org');
+    } catch { return false; }
+}
+const __mbtbNoAnswer = status => !status || status === 429 || status >= 500;
+async function __mbtbRetryFetch(input, init) {
+    if (!__mbtbIsMusicBrainz(input)) return __mbtbPageFetch(input, init);
+    let requestInit = init;
+    for (let attempt = 1; ; attempt++) {
+        try {
+            const response = await __mbtbPageFetch(input instanceof Request ? input.clone() : input, requestInit);
+            if (!__mbtbNoAnswer(response.status)) return response;
+            console.warn(`[MusicBrainz ToolBox] MusicBrainz ${response.status}; retry ${attempt} in 1 s.`);
+        } catch (error) {
+            console.warn(`[MusicBrainz ToolBox] MusicBrainz request failed (${error?.message || error}); retry ${attempt} in 1 s.`);
+        }
+        // A one-shot timeout signal must not end the retries.
+        if (requestInit?.signal) { requestInit = { ...requestInit }; delete requestInit.signal; }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+}
+function __mbtbRetryGm(details) {
+    if (!__mbtbNativeGm) throw new Error('GM_xmlhttpRequest unavailable');
+    if (!__mbtbIsMusicBrainz(details?.url)) return __mbtbNativeGm(details);
+    let current = null, timer = null, aborted = false, attempt = 0;
+    const again = why => {
+        attempt++;
+        console.warn(`[MusicBrainz ToolBox] MusicBrainz ${why}; retry ${attempt} in 1 s.`);
+        timer = setTimeout(issue, 1000);
+    };
+    const issue = () => {
+        if (aborted) return;
+        current = __mbtbNativeGm({
+            ...details,
+            onload(response) {
+                if (aborted) return;
+                if (__mbtbNoAnswer(response.status)) return again(response.status);
+                details.onload?.(response);
+            },
+            onerror() { if (!aborted) again('request failed'); },
+            ontimeout() { if (!aborted) again('timed out'); },
+        });
+    };
+    issue();
+    return { abort() { aborted = true; clearTimeout(timer); current?.abort?.(); } };
+}
+{
+const fetch = __mbtbRetryFetch;
+const GM_xmlhttpRequest = __mbtbRetryGm;
 
 // Adds "what this action did" to an edit note, with the script link once.
 function mbtbNote(current, what, url) {
@@ -157,101 +217,13 @@ function mbtbNote(current, what, url) {
         );
     }
 
-    async function __mbToolBoxFetch(input, init) {
-        if (!__mbToolBoxIsMusicBrainzUrl(input)) {
-            return __mbToolBoxNativeFetch(input, init);
-        }
-
-        let requestInit = init;
-        let saw503 = false;
-
-        for (;;) {
-            const response = await __mbToolBoxNativeFetch(
-                input,
-                requestInit
-            );
-            if (response.status !== 503) {
-                return response;
-            }
-
-            const delay = __mbToolBox503Delay(
-                response.headers?.get?.('Retry-After')
-            );
-            console.warn(
-                '[MusicBrainz ToolBox] MusicBrainz HTTP 503; retrying in ' +
-                Math.ceil(delay / 1000) +
-                's.'
-            );
-
-            /*
-             * Some older feature-local request code uses a short AbortController
-             * timeout. Once MusicBrainz has explicitly returned 503, that
-             * one-shot timeout must not terminate the required unlimited retry
-             * cycle. Later retries therefore run without the old signal.
-             */
-            if (!saw503 && requestInit?.signal) {
-                requestInit = {...requestInit};
-                delete requestInit.signal;
-            }
-            saw503 = true;
-
-            await __mbToolBoxSleep(delay);
-        }
+    // MusicBrainz requests retry every second until answered (see the top).
+    function __mbToolBoxFetch(input, init) {
+        return __mbtbRetryFetch(input, init);
     }
 
     function __mbToolBoxGmXmlhttpRequest(details) {
-        if (!__mbToolBoxIsMusicBrainzUrl(details?.url)) {
-            return __mbToolBoxNativeGmXmlhttpRequest(details);
-        }
-
-        let currentRequest = null;
-        let retryTimer = null;
-        let aborted = false;
-
-        const issue = () => {
-            if (aborted) return;
-
-            const originalOnload = details.onload;
-            currentRequest = __mbToolBoxNativeGmXmlhttpRequest({
-                ...details,
-                onload(response) {
-                    if (aborted) return;
-
-                    if (response.status === 503) {
-                        const delay = __mbToolBox503Delay(
-                            __mbToolBoxRawHeader(
-                                response.responseHeaders,
-                                'Retry-After'
-                            )
-                        );
-                        console.warn(
-                            '[MusicBrainz ToolBox] MusicBrainz HTTP 503; retrying in ' +
-                            Math.ceil(delay / 1000) +
-                            's.'
-                        );
-                        retryTimer = setTimeout(issue, delay);
-                        return;
-                    }
-
-                    if (typeof originalOnload === 'function') {
-                        originalOnload(response);
-                    }
-                },
-            });
-        };
-
-        issue();
-
-        return {
-            abort() {
-                aborted = true;
-                if (retryTimer !== null) {
-                    clearTimeout(retryTimer);
-                    retryTimer = null;
-                }
-                currentRequest?.abort?.();
-            },
-        };
+        return __mbtbRetryGm(details);
     }
 
 
@@ -22568,7 +22540,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         body.append(row);
     }
     // In the page's own row, "none" just ends the loading note.
-    const finish = text => (nativeTh && text !== 'failed' ? td.remove() : status(text));
+    const finish = text => (nativeTh ? td.remove() : status(text));
     function status(text) {
         td.replaceChildren();
         const note = document.createElement('span');
@@ -22664,7 +22636,8 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         }
         render([...proposals.values()]);
     })().catch(error => {
-        status('failed');
+        // Not a MusicBrainz failure (those are retried until answered): a bug; no status.
+        if (nativeTh) td.remove(); else row.remove();
         console.warn('[MusicBrainz ToolBox] proposed connections failed:', error);
     });
 })();
@@ -23419,3 +23392,4 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     if (seeded || query.toString().match(/isrc\d/i)) open().catch(error => { status.textContent = `ISRC import: ${error.message}`; });
 })();
 })();
+} // end of the MusicBrainz retry block
