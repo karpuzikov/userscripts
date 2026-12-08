@@ -1,7 +1,7 @@
 # Discogs - Full Size Image - Continuity
 
 ## Product and state
-- Userscript `Discogs_Full_Size_Image.user.js`, version 0.2.0 - Under construction ⚠️.
+- Userscript `Discogs_Full_Size_Image.user.js`, version 0.3.0 - Under construction ⚠️.
 - Repo `karpuzikov/userscripts`, branch `main`, folder `browser-tools/discogs-full-size-image/`.
 
 ## How it works
@@ -14,6 +14,12 @@
 - Verified in Chrome on release 39040307: page data (`dsdata`, Apollo `Image.fullsize`) only holds signed URLs up to 600px, though it lists the original as 2268x2250. So 0.1.0's link opened the same 600px image. Page-data harvesting was dropped.
 - Public API now returns 401 without auth for any release. 0.2.0 calls `api.discogs.com/{releases|masters}/{id}` via GM_xmlhttpRequest with the user's personal token (stored with GM_setValue; set via the Tampermonkey menu or by clicking "Full size" when no token is set). Results are cached per page in sessionStorage.
 - Unknown: whether the API `uri` is larger than 600px. If it is not, full size is unreachable without Discogs signing a larger URL.
+
+## 0.3.0 (2026-12-08)
+- User reported no visible link in 0.2.0: hover-only overlay (opacity 0) on PICTURE, also added to every thumbnail. Replaced with native UI:
+  - Release/master page: inline ` · Full size` appended to the cover's native "More images" caption (`[class*=more_] [class*=moreImages_]`); click opens the largest API image (or asks for the token).
+  - Gallery (`/image/...`): "Full size" button inserted before "Edit Images", cloning its classes and the icon class (`[class*=nav_] > a[class*=button_]`); opens the largest API version of the biggest visible image.
+- Verified in Chrome via injection with stubbed GM functions (no token): both render in Discogs style, gallery button click triggers token prompt path. Real API response with token: NOT RUN.
 
 ## Tests
 - URL regex/parse unit check in Node: PASS.
