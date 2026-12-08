@@ -1,7 +1,7 @@
-# Rozetka - Price per unit - Continuity
+# Price per unit - Continuity
 
 ## Product
-- Version: 0.14.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.14.1 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -84,3 +84,6 @@
 
 ## Next
 - User installs, tests a few categories (SSD, water, toilet paper); then drop `Under construction ⚠️`.
+
+## Rename (0.14.1, 2026-12-08)
+- Shown name is now "Price per unit". Folder, file name, update URLs and storage keys keep "rozetka" so installed copies keep updating and keep saved units.
