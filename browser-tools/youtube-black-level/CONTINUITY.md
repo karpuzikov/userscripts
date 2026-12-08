@@ -1,6 +1,6 @@
 # YouTube - Black Level
 
-Version: 1.2.1 - Under construction ⚠️
+Version: 1.2.2 - Under construction ⚠️
 Branch: main. Canonical source: `YouTube_Black_Level.user.js` in this directory.
 
 ## Purpose and behavior
@@ -17,6 +17,7 @@ Standalone Tampermonkey userscript, `@grant GM_getValue/GM_setValue`, `@sandbox 
 2026-12-08, in-app Chromium, logged out, desktop watch page (delhi-modern player): item renders natively; IDs resolve; value persists across reload; survives submenu → back; click/wheel/arrow keys/wrap verified; menu stays open; filter applied. Screenshots inspected. 1.1.0 GM storage and 1.2.0 −/+ buttons: tested in browser pane by page injection (localStorage fallback); Tampermonkey run NOT RUN. NOT RUN: Tampermonkey install, fullscreen, theater, miniplayer, Shorts, embeds, HDR videos, light theme, signed-in account, real OLED visual tuning.
 
 ## Known limitations / failed approaches
+- Do not set display:flex on `.ytp-menuitem-content`: the settings menu is a CSS table, and flex breaks the cell's vertical centring (controls rendered above the label in 1.2.0/1.2.1). Use an inner inline-flex wrapper.
 - Inserting only on Settings-button click is insufficient (item lost after submenu) → observer added.
 - Not applied to Shorts player or ambient-mode glow (glow is a canvas copy; unaffected, acceptable).
 
