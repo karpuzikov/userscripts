@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.113
+// @version      1.0.114
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22398,14 +22398,31 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 })();
 
 
-// Release link in "Release group:": pasting or typing a release URL/MBID
-// there selects that release's release group instead.
+// Release link in a release group field: pasting or typing a release URL into
+// a field that wants a release group (release editor "Release group:",
+// relationship dialogs such as "single from", series, merges...) uses that
+// release's release group instead.
 (() => {
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
-    if (!/^\/release\/(?:add|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const RELEASE = /musicbrainz\.org\/release\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
     let busy = '';
+
+    // Which field wants a release group: the release editor's own field, or an
+    // autocomplete whose label (or dialog row heading) says "Release group".
+    function wantsReleaseGroup(input) {
+        if (!(input instanceof HTMLInputElement)) return false;
+        if (input.id === 'release-group') return true;
+        if (input.getAttribute('aria-autocomplete') !== 'list') return false;
+        const label = document.getElementById(input.getAttribute('aria-labelledby') || '')?.textContent || '';
+        const heading = input.closest('tr')?.querySelector(':scope > td.section, :scope > th')?.textContent || '';
+        return /release[\s_-]*group/i.test(`${label} ${heading}`);
+    }
+
+    function typeInto(input, value) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
 
     async function useReleaseGroupOf(input, releaseId) {
         if (busy === releaseId) return;
@@ -22415,12 +22432,17 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
             if (!response.ok) throw new Error(`MusicBrainz ${response.status}`);
             const groupId = (await response.json())['release-group']?.id;
             if (!groupId) throw new Error('release has no release group');
-            // Show the release group link while it loads.
-            input.value = `${location.origin}/release-group/${groupId}`;
-            const entity = await fetch(`/ws/js/entity/${groupId}`, { credentials: 'same-origin' });
-            if (!entity.ok) throw new Error(`MusicBrainz ${entity.status}`);
-            const editor = page.MB.releaseEditor;
-            editor.rootField.release().releaseGroup(new editor.fields.ReleaseGroup(await entity.json()));
+            const groupUrl = `${location.origin}/release-group/${groupId}`;
+            const editor = page.MB?.releaseEditor;
+            if (input.id === 'release-group' && editor?.fields?.ReleaseGroup) {
+                input.value = groupUrl;
+                const entity = await fetch(`/ws/js/entity/${groupId}`, { credentials: 'same-origin' });
+                if (!entity.ok) throw new Error(`MusicBrainz ${entity.status}`);
+                editor.rootField.release().releaseGroup(new editor.fields.ReleaseGroup(await entity.json()));
+            } else {
+                // Autocomplete fields look up a pasted MBID link themselves.
+                typeInto(input, groupUrl);
+            }
         } catch (error) {
             console.warn('[MusicBrainz ToolBox] release link to release group failed:', error);
         } finally {
@@ -22430,7 +22452,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 
     document.addEventListener('paste', event => {
         const input = event.target;
-        if (input?.id !== 'release-group') return;
+        if (!wantsReleaseGroup(input)) return;
         const id = (event.clipboardData?.getData('text') || '').match(RELEASE)?.[1];
         if (!id) return;
         event.preventDefault();
@@ -22441,7 +22463,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     // Typed or dropped instead of pasted.
     document.addEventListener('input', event => {
         const input = event.target;
-        if (input?.id !== 'release-group') return;
+        if (!wantsReleaseGroup(input)) return;
         const id = input.value.match(RELEASE)?.[1];
         if (id) useReleaseGroupOf(input, id);
     }, true);
