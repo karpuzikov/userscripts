@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.124
+// @version      1.0.125
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -22543,21 +22543,32 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         return table.tBodies[0] || table.appendChild(document.createElement('tbody'));
     }
 
-    // The proposals row shows progress while loading, then the result. Its
-    // label is the relationship's own phrase, from the page's release type.
+    // The proposals show progress while loading, then the result. They go in
+    // the page's own row for the relationship (its phrase, from the page's
+    // release type), or in a new row with that label if there is none.
     const pageType = document.querySelector('#sidebar dd.type')?.textContent.trim() || '';
     const phrase = ['Single', 'EP'].includes(pageType.split(' + ')[0]) ? 'single/EP which was taken from' : 'associated singles/EPs';
     const body = relationshipsTable();
     if (!body) return;
-    const row = document.createElement('tr');
-    row.className = 'mbtb-proposed-connections';
-    const th = document.createElement('th');
-    th.textContent = `${phrase}:`;
-    th.title = 'Proposed by MusicBrainz ToolBox: release groups that share a recording with this one ' +
+    const nativeTh = [...body.querySelectorAll(':scope > tr > th')]
+        .find(cell => cell.textContent.trim() === `${phrase}:` && cell.nextElementSibling?.matches('td'));
+    let row = nativeTh?.parentElement;
+    const td = document.createElement('span');
+    td.className = 'mbtb-proposed-connections';
+    td.title = 'Proposed by MusicBrainz ToolBox: release groups that share a recording with this one ' +
         'but are not linked yet.';
-    const td = document.createElement('td');
-    row.append(th, td);
-    body.append(row);
+    if (nativeTh) nativeTh.nextElementSibling.append(td);
+    else {
+        row = document.createElement('tr');
+        const th = document.createElement('th');
+        th.textContent = `${phrase}:`;
+        const cell = document.createElement('td');
+        cell.append(td);
+        row.append(th, cell);
+        body.append(row);
+    }
+    // In the page's own row, "none" just ends the loading note.
+    const finish = text => (nativeTh && text !== 'failed' ? td.remove() : status(text));
     function status(text) {
         td.replaceChildren();
         const note = document.createElement('span');
@@ -22589,7 +22600,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     (async () => {
         const group = await ws(`release-group/${groupId}?inc=release-group-rels`);
         const fromSingle = isSingle(group);
-        if (!fromSingle && group['primary-type'] !== 'Album') return row.remove();
+        if (!fromSingle && group['primary-type'] !== 'Album') return nativeTh ? td.remove() : row.remove();
         const linked = new Set((group.relations || [])
             .filter(rel => rel['release_group']).map(rel => rel['release_group'].id));
 
@@ -22602,7 +22613,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
             }
         }
         const ids = [...recordings.keys()].slice(0, 100);
-        if (!ids.length) return status('none');
+        if (!ids.length) return finish('none');
 
         // Other release groups with those recordings: lookups for a few,
         // a batched search for many.
@@ -22634,7 +22645,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
                 proposals.get(other.id).recordings.add(recordings.get(id) || release.title);
             }
         }
-        if (!proposals.size) return status('none');
+        if (!proposals.size) return finish('none');
 
         for (const proposal of proposals.values()) {
             const single = fromSingle ? group : proposal.group;
