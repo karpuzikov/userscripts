@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube - Black Level Control
 // @namespace    youtube-black-level
-// @version      1.3.0
-// @description  Adds Black level and Deband items to the YouTube player settings menu: fix washed-out blacks (remembered per video, channel default) and smooth colour banding.
+// @version      1.4.0
+// @description  Adds Black level and Deband items to the YouTube player settings menu: fix washed-out blacks (remembered per video, channel default) and smooth colour banding (remembered per video, channel default).
 // @match        https://www.youtube.com/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/youtube-black-level/YouTube_Black_Level.user.js
 // @downloadURL  https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/youtube-black-level/YouTube_Black_Level.user.js
@@ -67,6 +67,8 @@
         const saved = get(`v:${next.v}`) ?? (next.c ? get(`c:${next.c}`) : null);
         level = clamp(parseInt(saved, 10) || 0);
         apply();
+        const db = get(`dv:${next.v}`) ?? (next.c ? get(`dc:${next.c}`) : null);
+        showDeband(String(db) === '1');
     }
 
     function set(n) {
@@ -87,7 +89,7 @@
     // ---- Deband: each video frame goes through a WebGL pass (mpv-style deband + dither) drawn on a canvas
     // placed exactly over the video. The black-level filter above also applies to the canvas, after debanding.
     const DEBAND = 'ybl-deband', DITEM = 'ybl-deband-item';
-    let deband = String(store.get(`${KEY}deband`)) === '1';
+    let deband = false;
     let gl = null, canvas = null, uPx = null, uSeed = null, raf = 0, dirty = true, hooked = null;
     const VERT = 'attribute vec2 pos;varying vec2 uv;void main(){uv=vec2(pos.x*.5+.5,.5-pos.y*.5);gl_Position=vec4(pos,0.,1.);}';
     // 3 iterations of 4 random samples within 16 px; a sample average replaces the pixel only where it differs by
@@ -204,11 +206,20 @@ void main(){
         gl = canvas = hooked = null;
     }
 
-    function setDeband(on) {
-        deband = on;
-        store.set(`${KEY}deband`, on ? 1 : 0);
-        if (on) startDeband(); else stopDeband();
+    function showDeband(on) {
+        if (on !== deband) {
+            deband = on;
+            if (on) startDeband(); else stopDeband();
+        }
         document.getElementById(DITEM)?.setAttribute('aria-checked', String(on));
+    }
+
+    // Remembered per video; the channel keeps the last choice as its default.
+    function setDeband(on) {
+        load();
+        if (current.v) store.set(`${KEY}dv:${current.v}`, on ? 1 : 0);
+        if (current.c) store.set(`${KEY}dc:${current.c}`, on ? 1 : 0);
+        showDeband(on);
     }
 
     function debandItem() {
@@ -310,5 +321,4 @@ void main(){
     }, true);
     for (const ev of ['yt-navigate-finish', 'yt-player-updated']) document.addEventListener(ev, () => setTimeout(load, 0));
     load();
-    if (deband) startDeband();
 })();
