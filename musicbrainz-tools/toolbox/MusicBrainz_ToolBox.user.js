@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.135
+// @version      1.0.136
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -29,6 +29,9 @@
 // @grant        GM_info
 // @grant        GM_registerMenuCommand
 // @connect      api.github.com
+// @connect      coverartarchive.org
+// @connect      eventartarchive.org
+// @connect      archive.org
 // @connect      musicbrainz.org
 // @connect      harmony.pulsewidth.org.uk
 // @connect      music.apple.com
@@ -111,6 +114,204 @@ function mbtbNote(current, what, url) {
     const addition = note.includes(url) ? what : `${what}\nScript: ${url}`;
     return note ? `${note}\n\n${addition}` : addition;
 }
+
+// ToolBox UI: two lines of tabs under the page title. The first line is the
+// site's own: its tabs, then (at the right) its Editing, Subscriptions and
+// ListenBrainz links, as tabs. The second line ("ToolBox:") holds every
+// function a script adds: ToolBox's own and other scripts' boxes. Both use
+// the site's own tab markup (div.tabs > ul.tabs > li > a), so they take its
+// look and theme. A tab's panel opens as a dropdown under it; its status
+// shows inline after it. Nothing else of a script's UI takes a row.
+function mbtbEl(tag, props = {}, ...children) {
+    const element = document.createElement(tag);
+    for (const [key, value] of Object.entries(props)) {
+        if (value == null || value === false) continue;
+        if (key === 'style') element.style.cssText = value;
+        else if (key === 'dataset') Object.assign(element.dataset, value);
+        else if (key.startsWith('on')) element.addEventListener(key.slice(2), value);
+        else if (key in element && key !== 'list') element[key] = value;
+        else element.setAttribute(key, value === true ? '' : value);
+    }
+    element.append(...children.flat().filter(child => child != null && child !== false));
+    return element;
+}
+const MBTB_ON_MB = /^(?:beta\.)?musicbrainz\.(?:org|eu)$/i.test(location.hostname);
+const mbtbUi = (() => {
+    let list = null;
+    function addStyle() {
+        const style = document.createElement('style');
+        style.textContent = `
+            .mbtb-hidden { display: none !important; }
+            div.tabs > ul.tabs { overflow: visible; height: auto; }
+            div.tabs.mbtb-tools { padding-top: 3px; }
+            div.tabs.mbtb-tools > ul.tabs { display: flex; flex-wrap: wrap; align-items: flex-end; }
+            div.tabs.mbtb-tools > ul.tabs > li { float: none; position: relative; display: flex; align-items: center; }
+            div.tabs.mbtb-tools > ul.tabs > li.mbtb-tools-label { padding: 3px 6px 3px 0; opacity: .7; font-size: 12px; }
+            div.tabs.mbtb-tools > ul.tabs > li[hidden] { display: none; }
+            ul.tabs .mbtb-status { padding: 0 6px 0 2px; font-size: 11px; white-space: nowrap; }
+            ul.tabs .mbtb-status:empty { display: none; }
+            ul.tabs .mbtb-status.mbtb-ok { color: #080; }
+            ul.tabs .mbtb-status.mbtb-warn { color: #c60; }
+            ul.tabs .mbtb-status.mbtb-bad { color: #c00; }
+            /* Panels: dropdowns under their tab, in the page's own colours. */
+            ul.tabs .mbtb-panel { position: absolute; left: 0; top: 100%; z-index: 100; min-width: 340px;
+                max-width: 560px; max-height: 70vh; overflow: auto; margin-top: 1px; padding: 8px;
+                border: 1px solid #ccc; background: var(--mbtb-page-bg, #fff); text-align: left;
+                font-size: 12px; font-weight: normal; white-space: normal; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+            ul.tabs .mbtb-panel[hidden] { display: none; }
+            ul.tabs .mbtb-panel.mbtb-right { left: auto; right: 0; }
+            ul.tabs .mbtb-panel p { margin: 0 0 6px; }
+            ul.tabs .mbtb-panel textarea, ul.tabs .mbtb-panel input[type="text"] { width: 100%; box-sizing: border-box; }
+            ul.tabs .mbtb-panel .buttons { margin: 6px 0 0; }
+            /* Links inside a panel are plain links, not tabs (also under the open, orange tab). */
+            div.tabs ul.tabs li .mbtb-panel a { display: inline !important; padding: 0 !important; margin: 0 !important;
+                background: none !important; border: 0 !important; border-radius: 0 !important;
+                color: var(--mbtb-link, LinkText) !important; font-weight: normal !important; }
+            div.tabs ul.tabs li .mbtb-panel table.tbl { width: 100%; }
+            /* A menu tab ("Add ▾"): its links as a list under it. */
+            ul.tabs .mbtb-menu > ul { display: none; position: absolute; right: 0; top: 100%; z-index: 100;
+                margin: 1px 0 0; padding: 4px 0; list-style: none; border: 1px solid #ccc;
+                background: var(--mbtb-page-bg, #fff); box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+            ul.tabs .mbtb-menu:hover > ul, ul.tabs .mbtb-menu:focus-within > ul { display: block; }
+            ul.tabs .mbtb-menu > ul > li { float: none; display: block; }
+            ul.tabs .mbtb-menu > ul > li > a { background: none; border-radius: 0; margin: 0; padding: 3px 10px;
+                white-space: nowrap; }
+            ul.tabs .mbtb-menu > ul > li > a:hover { text-decoration: underline; }`;
+        document.head.append(style);
+        const pageLink = document.querySelector('#content p.subheader a, #content table.tbl a[href^="/"]');
+        if (pageLink) document.documentElement.style.setProperty('--mbtb-link', getComputedStyle(pageLink).color);
+        // Dropdowns take the page's own background (set on body, html or #page).
+        const pageBg = [document.body, document.documentElement, document.querySelector('#page')]
+            .map(node => node && getComputedStyle(node).backgroundColor)
+            .find(color => color && !/^(?:transparent|rgba[(]0, 0, 0, 0[)])$/.test(color)) || '#fff';
+        document.documentElement.style.setProperty('--mbtb-page-bg', pageBg);
+    }
+    const hooks = new WeakMap(); // item -> { onOpen, onClose }
+    function close(item) {
+        const panel = item.querySelector(':scope > .mbtb-panel');
+        if (!panel || panel.hidden) return;
+        item.classList.remove('sel');
+        panel.hidden = true;
+        hooks.get(item)?.onClose?.();
+    }
+    function line() {
+        if (list) return list;
+        addStyle();
+        list = mbtbEl('ul', { className: 'tabs' }, mbtbEl('li', { className: 'mbtb-tools-label' }, 'ToolBox:'));
+        const holder = mbtbEl('div', { className: 'tabs mbtb-tools' }, list);
+        const tabs = document.querySelector('#content > div.tabs:not(.mbtb-tools), #page div.tabs:not(.mbtb-tools)');
+        // Pages without tabs (edits, merges, ...): under the page heading.
+        const heading = document.querySelector('#content > .releaseheader, #content > [class$="header"], ' +
+            '.edit-header, #content > h1, #page h1');
+        if (tabs) tabs.after(holder);
+        else if (heading) heading.after(holder);
+        else (document.querySelector('#content, #page') || document.body).prepend(holder);
+        document.addEventListener('click', event => {
+            // Panels that work with the page (ticks in the tracklist) stay open.
+            for (const open of list.querySelectorAll(':scope > li.sel:not([data-sticky])')) {
+                if (!open.contains(event.target)) close(open);
+            }
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape') list.querySelectorAll(':scope > li.sel').forEach(close);
+        });
+        return list;
+    }
+    // One script function: a tab, with an inline status and an optional
+    // dropdown panel. Lower `order` comes first. A `sticky` panel stays open
+    // while the page is used; onOpen/onClose run when it opens and closes.
+    function tool({ label, title = '', order = 50, onClick = null, panel = false, sticky = false, onOpen = null, onClose = null }) {
+        const ul = line();
+        const link = mbtbEl('a', { href: '#', title }, label);
+        const status = mbtbEl('span', { className: 'mbtb-status', role: 'status' });
+        const item = mbtbEl('li', { dataset: sticky ? { order, sticky: '1' } : { order } }, link, status);
+        hooks.set(item, { onOpen, onClose });
+        const box = panel ? mbtbEl('div', { className: 'mbtb-panel', hidden: true }) : null;
+        if (box) item.append(box);
+        const api = {
+            item, link, status, panel: box,
+            setLabel(text) { link.textContent = text; },
+            setStatus(text, kind = '') {
+                status.textContent = text || '';
+                status.className = `mbtb-status${kind ? ` mbtb-${kind}` : ''}`;
+            },
+            open() {
+                if (!box || !box.hidden) return;
+                ul.querySelectorAll(':scope > li.sel').forEach(other => other !== item && close(other));
+                item.classList.add('sel');
+                box.hidden = false;
+                onOpen?.();
+                // Keep it on screen: open to the left when it would overflow.
+                box.classList.remove('mbtb-right');
+                if (box.getBoundingClientRect().right > document.documentElement.clientWidth) box.classList.add('mbtb-right');
+            },
+            close() { close(item); },
+            remove() { item.remove(); },
+        };
+        link.addEventListener('click', event => {
+            event.preventDefault();
+            if (box) { if (box.hidden) api.open(); else api.close(); }
+            onClick?.(event, api);
+        });
+        const next = [...ul.children].find(li => Number(li.dataset.order) > order);
+        ul.insertBefore(item, next || null);
+        return api;
+    }
+    // A panel's controls, in the site's own form markup.
+    const button = (text, onClick, props = {}) => mbtbEl('button', { type: 'button', onclick: onClick, ...props }, text);
+    const buttons = (...children) => mbtbEl('div', { className: 'buttons' }, ...children);
+    const check = (text, props = {}) => {
+        const input = mbtbEl('input', { type: 'checkbox', ...props });
+        return { input, label: mbtbEl('label', {}, input, ' ', text) };
+    };
+    // Edit note box that remembers the last note for this function.
+    function editNote(key, placeholder = 'Edit note') {
+        const area = mbtbEl('textarea', { rows: 3, placeholder });
+        area.value = GM_getValue(`note:${key}`, '');
+        area.addEventListener('change', () => GM_setValue(`note:${key}`, area.value));
+        return area;
+    }
+    return { tool, line, button, buttons, check, editNote };
+})();
+
+// Edits through the site's own edit API (as its release editor does): many
+// edits in one request, one edit note. Throws with the site's own message.
+async function mbtbCreateEdits(edits, note, votable = false) {
+    const response = await fetch('/ws/js/edit/create', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ edits, editNote: note, makeVotable: Boolean(votable) }),
+    });
+    const text = await response.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch { /* not JSON */ }
+    if (!response.ok) throw new Error(data?.error?.message || data?.error || `MusicBrainz ${response.status}`);
+    return data;
+}
+// Row ID ("#12345") of an entity, from its MBID.
+const __mbtbRowIds = new Map();
+async function mbtbRowId(gid) {
+    if (!__mbtbRowIds.has(gid)) {
+        __mbtbRowIds.set(gid, fetch(`/ws/js/entity/${gid}`, { credentials: 'same-origin' })
+            .then(response => response.json()).then(entity => entity.id));
+    }
+    return __mbtbRowIds.get(gid);
+}
+// MusicBrainz web service JSON (retried until it answers, like every MB request).
+async function mbtbWs(path) {
+    const response = await fetch(`/ws/2/${path}${path.includes('?') ? '&' : '?'}fmt=json`,
+        { headers: { Accept: 'application/json' } });
+    if (!response.ok) throw new Error(`MusicBrainz ${response.status}`);
+    return response.json();
+}
+const mbtbLoggedIn = () => Boolean(document.querySelector('.header .account, li.account, a[href^="/logout"]'));
+const mbtbClock = ms => {
+    if (typeof ms !== 'number' || !Number.isFinite(ms)) return '?:??';
+    const s = Math.round(ms / 1000);
+    return s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+        : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
 
 (() => {
     'use strict';
@@ -6149,9 +6350,10 @@ function mbtbNote(current, what, url) {
                 hasCorrection(result.correction) || result.correction.ambiguous
             );
     
-            resultButton.textContent = hasProblems ? '⚠️' : '✅';
+            resultButton.textContent = hasProblems ? 'Check results: review needed' : 'Check results: all passed';
             resultButton.title = hasProblems ? 'Open barcode/link check results - review needed' : 'Open barcode/link check results - all passed';
             resultButton.style.display = '';
+            resultButton.closest('li').hidden = false;
             resultButton.onclick = () => {
                 if (lastCheckResults) showResults(lastCheckResults);
             };
@@ -6162,6 +6364,7 @@ function mbtbNote(current, what, url) {
             const resultButton = document.getElementById('mb-barcode-checker-results-button');
             if (!button) return;
             button.disabled = true;
+            button.dataset.busy = '1';
             if (resultButton) resultButton.style.display = 'none';
     
             try {
@@ -6198,20 +6401,21 @@ function mbtbNote(current, what, url) {
                 console.error(`[${SCRIPT_NAME}]`, error);
                 setSidebarStatus(error.message, 'bad');
             } finally {
-                button.disabled = false;
+                button.disabled = false; delete button.dataset.busy;
             }
         }
     
-        function makeReleaseTableBlock(releaseTable, barcodeHeader) {
-            const block = document.createElement('span');
-            block.id = 'mb-barcode-checker-block';
-            block.innerHTML = `
-                <button type="button" class="styled-button" id="mb-barcode-checker-button">Check barcodes against links</button>
-                <button type="button" class="styled-button" id="mb-barcode-checker-results-button" title="Open check results" style="display:none">✅</button>
-                <span id="mb-barcode-checker-status" class="mb-toolbox-native-status"></span>
-            `;
-            block.querySelector('#mb-barcode-checker-button').addEventListener('click', runCheck);
-            return block;
+        function makeReleaseTableBlock() {
+            const check = mbtbUi.tool({ label: 'Check barcodes', order: 15,
+                title: 'Check the digital releases\' barcodes against their store links',
+                onClick: () => { if (!check.link.dataset.busy) runCheck(); } });
+            check.item.id = 'mb-barcode-checker-block';
+            check.link.id = 'mb-barcode-checker-button';
+            check.status.id = 'mb-barcode-checker-status';
+            const results = mbtbUi.tool({ label: 'Check results', order: 16, title: 'Open the barcode check results' });
+            results.link.id = 'mb-barcode-checker-results-button';
+            results.link.style.display = 'none';
+            results.item.hidden = true;
         }
     
         function insertReleaseGroupButton() {
@@ -6235,8 +6439,7 @@ function mbtbNote(current, what, url) {
             // Inline at the end of the list's own heading ("Album"); without one,
             // inline in the barcode column's header cell.
             const holder = releaseTable.closest('form') || releaseTable;
-            const heading = holder.previousElementSibling?.matches('h2, h3') ? holder.previousElementSibling : null;
-            (heading || barcodeHeader).append(makeReleaseTableBlock(releaseTable, barcodeHeader));
+            makeReleaseTableBlock();
         }
     
         cleanupExpiredTasks();
@@ -21534,28 +21737,18 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         location.assign(target.href);
     }
 
-    const button = document.createElement('button');
-    button.type = 'button';
-    // Static markup only; MusicBrainz styles buttons inside ".buttons".
-    button.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
-        'stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ' +
-        'style="vertical-align:-2px;margin-right:5px"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/>' +
-        '<path d="M21 3v5h-5"/></svg>Repeat edit';
-    button.addEventListener('click', async () => {
-        button.disabled = true;
-        try {
-            await (isMedium ? repeatMedium() : repeat());
-        } catch (error) {
-            alert('Repeat edit: ' + error.message);
-        }
-        button.disabled = false;
-    });
-    const wrapper = document.createElement('span');
-    wrapper.className = 'buttons';
-    wrapper.style.cssText = 'display:inline-block;margin-left:10px;vertical-align:middle';
-    button.style.margin = '0';
-    wrapper.append(button);
-    (header.querySelector('h1') || header).append(wrapper);
+    const repeatTool = mbtbUi.tool({ label: 'Repeat edit', order: 10,
+        title: 'Open this failed or cancelled edit again as a prefilled edit form',
+        onClick: async () => {
+            if (repeatTool.busy) return;
+            repeatTool.busy = true;
+            try {
+                await (isMedium ? repeatMedium() : repeat());
+            } catch (error) {
+                repeatTool.setStatus(error.message, 'bad');
+            }
+            repeatTool.busy = false;
+        } });
 })();
 
 // Repeat Edit for "Edit medium": restore track titles, numbers, lengths and
@@ -22199,21 +22392,16 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         style.textContent = '@keyframes mbtb-flash { 50% { background: #ffd24d; } }' +
             '.mbtb-flash { animation: mbtb-flash 1s infinite; }';
         document.head.append(style);
-        const button = document.createElement('a');
-        button.className = 'styled-button listenbrainz-button';
-        button.href = '#';
-        button.textContent = '🔧 Fix wrong recordings';
-        const status = document.createElement('small');
-        status.setAttribute('role', 'status');
-        const listen = heading.querySelector('a.listenbrainz-button');
-        if (listen) listen.after(button, status);
-        else heading.prepend(button, status);
+        const fixTool = mbtbUi.tool({ label: 'Fix wrong recordings', order: 11,
+            title: 'Find the right recording for the tracks wrongly linked to this one' });
+        const button = fixTool.link;
+        const status = fixTool.status;
 
         const queue = new Map(); // item -> new recording gid, or null for a new one
         let state = 'idle';
         const ready = () => {
             const releases = new Set([...queue.keys()].map(item => item.release)).size;
-            button.textContent = queue.size ? '📝 Open edits' : 'Nothing queued';
+            button.textContent = queue.size ? 'Open edits' : 'Nothing queued';
             button.classList.toggle('mbtb-flash', queue.size > 0);
             button.title = queue.size ? `Submits ${queue.size} change(s) in ${releases} release edit(s)` : '';
             status.textContent = `${queue.size} queued, in ${releases} release(s).`;
@@ -22237,7 +22425,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                         if (queue.delete(item)) create.textContent = 'New recording';
                         else {
                             queue.set(item, null);
-                            create.textContent = '✔ New recording queued';
+                            create.textContent = 'New recording queued';
                         }
                         ready();
                     });
@@ -22292,14 +22480,10 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             if (group) group.push(item);
             else groups.push([item]);
         }
-        let last = button;
         for (const group of groups.sort((x, y) => y.length - x.length)) {
             const [shortest, longest] = [clock(group[0].track.length), clock(group[group.length - 1].track.length)];
             const name = `${group[0].track.title} ${shortest === longest ? shortest : `${shortest}–${longest}`}`;
-            const choice = document.createElement('a');
-            choice.className = 'styled-button listenbrainz-button';
-            choice.href = '#';
-            choice.textContent = `🔗 ${name} (${group.length})`;
+            const choice = mbtbUi.tool({ label: `${name} (${group.length})`, order: 12 }).link;
             choice.title = `Set one recording for these ${group.length} track(s)`;
             choice.addEventListener('click', event => {
                 event.preventDefault();
@@ -22308,8 +22492,6 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
                         .catch(error => { status.textContent = `Could not load it: ${error.message}`; });
                 }
             });
-            last.after(choice);
-            last = choice;
         }
 
         function submit() {
@@ -22353,18 +22535,11 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
             }
         });
     }
-    const label = '🔍 Scan wrong recordings';
-    // Sidebar, below "Play on ListenBrainz", like on recording pages.
-    const sidebar = document.querySelector('#sidebar');
-    const button = document.createElement('a');
-    button.className = 'styled-button listenbrainz-button';
-    button.href = '#';
-    button.textContent = label;
-    const status = document.createElement('small');
-    status.setAttribute('role', 'status');
-    const listen = sidebar?.querySelector('a.listenbrainz-button');
-    if (listen) listen.after(button, status);
-    else (sidebar || heading).prepend(button, status);
+    const label = 'Scan wrong recordings';
+    const scanTool = mbtbUi.tool({ label, order: 10,
+        title: 'Find tracks linked to a recording of another song (title or length too far apart)' });
+    const button = scanTool.link;
+    const status = scanTool.status;
     let running = false;
     let stop = false;
     button.addEventListener('click', event => {
@@ -22376,7 +22551,7 @@ if (/(^|\.)setlist\.fm$/i.test(location.hostname) && /^\/setlist\//i.test(locati
         running = true;
         stop = false;
         document.querySelectorAll('.mbtb-wrong-recording').forEach(element => element.remove());
-        button.textContent = '⏹ Stop';
+        button.textContent = 'Stop scan';
         status.textContent = 'Scanning...';
         (artistPage ? scanArtist() : scanRelease())
             .catch(error => { status.textContent = `Scan failed: ${error.message}`; })
@@ -23285,20 +23460,16 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
     const release = location.pathname.match(/^\/release\/([0-9a-f-]{36})\/?$/i)?.[1];
-    const sidebar = document.querySelector('#sidebar');
-    if (!release || !sidebar) return;
+    if (!release) return;
     const query = new URLSearchParams(location.search);
     const seeded = query.get('mbtb-isrc') === '1';
     const deezerAlbum = [...document.querySelectorAll('#sidebar a[href*="deezer.com"], .external_links a[href*="deezer.com"]')]
         .map(a => a.href.match(/deezer\.com\/(?:[a-z]{2}\/)?album\/(\d+)/i)?.[1]).find(Boolean);
 
-    const button = document.createElement('a');
-    button.className = 'styled-button listenbrainz-button';
-    button.href = '#';
-    button.textContent = '🎵 Submit ISRCs';
-    const panel = document.createElement('div');
-    panel.className = 'mbtb-dropdown';
-    panel.hidden = true;
+    const isrcTool = mbtbUi.tool({ label: 'Submit ISRCs', order: 35, panel: true, sticky: true,
+        title: 'Add ISRCs to this release\'s recordings (from Deezer, or pasted)',
+        onOpen: () => open().catch(error => { status.textContent = `ISRC import: ${error.message}`; }) });
+    const panel = isrcTool.panel;
     const area = document.createElement('textarea');
     area.style.cssText = 'width:100%;box-sizing:border-box;font-family:monospace;white-space:pre';
     area.placeholder = 'Paste ISRCs, one per track';
@@ -23306,14 +23477,8 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     status.setAttribute('role', 'status');
     status.style.whiteSpace = 'pre-line';
     status.style.display = 'block';
-    const submit = document.createElement('a');
-    submit.className = 'styled-button listenbrainz-button';
-    submit.href = '#';
-    submit.hidden = true;
-    panel.append(area, status, submit);
-    const listen = sidebar.querySelector('a.listenbrainz-button');
-    if (listen) listen.after(button, panel);
-    else sidebar.prepend(button, panel);
+    const submit = mbtbEl('button', { type: 'button', hidden: true });
+    panel.append(area, status, mbtbUi.buttons(submit));
 
     let tracks = null; // flat list: { medium, position, title, gid, isrcs }
     const load = async () => {
@@ -23391,7 +23556,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         plan = [...perRecording];
         status.textContent = report.join('\n');
         submit.hidden = !plan.length;
-        submit.textContent = `✅ Submit ${plan.length} edit${plan.length === 1 ? '' : 's'}`;
+        submit.textContent = `Submit ${plan.length} edit${plan.length === 1 ? '' : 's'}`;
     }
 
     async function open() {
@@ -23463,11 +23628,6 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         }
     }
 
-    button.addEventListener('click', event => {
-        event.preventDefault();
-        if (panel.hidden) open().catch(error => { status.textContent = `ISRC import: ${error.message}`; });
-        else panel.hidden = true;
-    });
     area.addEventListener('input', () => tracks && refresh());
     submit.addEventListener('click', async event => {
         event.preventDefault();
@@ -23492,7 +23652,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         busy = false;
     });
 
-    if (seeded || query.toString().match(/isrc\d/i)) open().catch(error => { status.textContent = `ISRC import: ${error.message}`; });
+    if (seeded || query.toString().match(/isrc\d/i)) isrcTool.open();
 })();
 })();
 // Page layout settings: the userscript manager's menu lists them with ☑/☐
@@ -23505,9 +23665,9 @@ const MBTB_LAYOUT_SETTINGS = [
     ['pencils', 'Edit pencil next to entities (not artists, labels, countries)', true],
     ['wikipedia', 'Wikipedia extract', false],
     ['link-icons', 'External links as site icons in Relationships', true],
-    ['sidebar:buttons', 'Buttons (ListenBrainz, ToolBox): on the tabs line', true, true],
-    ['sidebar:editing', 'Editing: on the tabs line', true, true],
-    ['sidebar:subscriptions', 'Subscriptions: on the tabs line', true, true],
+    ['sidebar:buttons', 'Play on ListenBrainz (tabs line) and other scripts\' boxes (ToolBox line)', true, true],
+    ['sidebar:editing', 'Editing links as tabs', true, true],
+    ['sidebar:subscriptions', 'Subscriptions links as tabs', true, true],
     ['sidebar:cover-art', 'Sidebar: Cover art', false, true],
     ['sidebar:information', 'Sidebar: Information', false, true],
     ['sidebar:additional-details', 'Sidebar: Additional details', false, true],
@@ -23577,74 +23737,32 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     document.head.append(style);
 }
 
-// Right sidebar: every section can be shown or hidden. Buttons, Editing and
-// Subscriptions move onto the tabs line, at its right end; when nothing is
-// left in the sidebar, the main content takes the full page width. Every
-// item there looks the same: plain links, panels open as dropdowns.
+// Right sidebar: every section can be shown or hidden. The site's own
+// Editing, Subscriptions and ListenBrainz links become tabs on its tabs line,
+// at the right (a tab that is already there is not repeated); other scripts'
+// boxes and buttons go to the ToolBox line under it. When nothing is left in
+// the sidebar, the main content takes the full page width.
 (() => {
-    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    if (!MBTB_ON_MB) return;
     const sidebar = document.querySelector('#sidebar');
     if (!sidebar) return;
-    const MMR = 'MMR2099userjs120382'; // mb. MASS MERGE RECORDINGS (jesus2099)
     const MOVED = new Set(['buttons', 'editing', 'subscriptions']);
     const KNOWN = new Set(['additional-details', 'labels', 'release-events', 'rating', 'reviews',
         'external-links', 'editing', 'subscriptions', 'collections']);
+    // Scripts whose functions ToolBox has now (their boxes would repeat them).
+    const REPLACED = ['#MMR2099userjs120382'];
+    const tabs = document.querySelector('#content > div.tabs:not(.mbtb-tools)');
+    const tabList = tabs?.querySelector(':scope > ul.tabs');
 
     const style = document.createElement('style');
     style.textContent = `
         .mbtb-hidden { display: none !important; }
-        /* At the right end of the tabs line; the tabs' own link styles are undone. */
-        #content > div.tabs { position: relative; }
-        div.tabs > .mbtb-topbar { position: absolute; right: 0; bottom: 4px; z-index: 5; max-width: 60%;
-            text-align: right; }
-        div.tabs .mbtb-topbar ul { overflow: visible; width: auto; position: static; top: 0; }
-        div.tabs .mbtb-topbar ul li { float: none; }
-        div.tabs .mbtb-topbar a, div.tabs .mbtb-topbar ul li a { display: inline; padding: 0; margin: 0; border: 0;
-            border-radius: 0; background: none; color: var(--mbtb-link, LinkText); text-decoration: none; font-weight: normal; }
-        div.tabs .mbtb-topbar a:hover { text-decoration: underline; }
-        .mbtb-topbar ul.links { display: inline; margin: 0; padding: 0; list-style: none; }
-        .mbtb-topbar ul.links li { display: inline; margin: 0; padding: 0; }
-        .mbtb-topbar ul.links li.separator { display: none; }
-        .mbtb-topbar ul.links > li + li:not(.separator)::before { content: ' | '; }
-        .mbtb-topbar .mbtb-topbar-section { position: relative; }
-        .mbtb-topbar .mbtb-topbar-section + .mbtb-topbar-section::before { content: ' · '; }
-        .mbtb-topbar .mbtb-topbar-section > * + *::before { content: ' | '; }
-        .mbtb-topbar .mbtb-topbar-section > ul.links::before,
-        .mbtb-topbar .mbtb-topbar-section > .mbtb-dropdown::before,
-        .mbtb-topbar .mbtb-topbar-section > small::before,
-        .mbtb-topbar .mbtb-topbar-section > div#${MMR}::before { content: none; }
-        /* Buttons look like the Editing links next to them. */
-        .mbtb-topbar a.styled-button, .mbtb-topbar button.styled-button {
-            display: inline; float: none; width: auto; margin: 0; padding: 0; border: 0; box-shadow: none;
-            background: none; color: var(--mbtb-link, LinkText); font: inherit; cursor: pointer; }
-        .mbtb-topbar a.styled-button:hover { text-decoration: underline; }
-        .mbtb-topbar a.styled-button img { display: none; }
-        .mbtb-topbar small[role="status"] { margin-left: .4em; white-space: normal; }
-        .mbtb-topbar small[role="status"]:empty { display: none; }
-        /* Panels open as a dropdown below the line, never as a row of their own. */
-        .mbtb-topbar .mbtb-dropdown[hidden] { display: none; }
-        .mbtb-topbar .mbtb-dropdown:not([hidden]), body.${MMR} .mbtb-topbar div#${MMR} {
-            display: block; position: absolute; right: 0; top: 100%; z-index: 100; width: 320px;
-            margin: 2px 0 0; padding: 6px; border: 1px solid #ccc; background: var(--mbtb-page-bg, #fff);
-            white-space: normal; text-align: left; }
-        body:not(.${MMR}) .mbtb-topbar div#${MMR} {
-            display: inline; margin: 0; padding: 0; border: 0; background: none; text-shadow: none; }
-        body:not(.${MMR}) .mbtb-topbar div#${MMR} > h2 {
-            display: inline; margin: 0; font: inherit; color: var(--mbtb-link, LinkText); text-shadow: none; text-transform: none; cursor: pointer; }
-        body:not(.${MMR}) .mbtb-topbar div#${MMR} > .main-shortcut { display: none; }
-        /* "Add ▾" menu, like the site's own menus at the top of the page. */
-        .mbtb-topbar li.mbtb-add-menu { position: relative; }
-        .mbtb-topbar li.mbtb-add-menu > ul { display: none; position: absolute; right: 0; top: 100%; z-index: 100;
-            margin: 0; padding: 4px 0; list-style: none; background: var(--mbtb-page-bg, #fff); border: 1px solid #ccc; }
-        .mbtb-topbar li.mbtb-add-menu:hover > ul, .mbtb-topbar li.mbtb-add-menu:focus-within > ul { display: block; }
-        div.tabs .mbtb-topbar li.mbtb-add-menu > ul > li { display: block; padding: 2px 10px; text-align: left; white-space: nowrap; }
-        .mbtb-topbar li.mbtb-add-menu > ul > li::before { content: none !important; }`;
+        #content > div.tabs > ul.tabs { display: flex; flex-wrap: wrap; align-items: flex-end; overflow: visible; height: auto; }
+        #content > div.tabs > ul.tabs > li { float: none; position: relative; }
+        #content > div.tabs > ul.tabs > li.mbtb-native-start { margin-left: auto; }
+        #content > div.tabs > ul.tabs > li.mbtb-native > a { white-space: nowrap; }
+        #content > div.tabs > ul.tabs > li.mbtb-native > a img { display: none; }`;
     document.head.append(style);
-    // Dropdowns get the page's own background (set on body or html).
-    const pageBg = [document.body, document.documentElement, document.querySelector('#page')]
-        .map(node => node && getComputedStyle(node).backgroundColor)
-        .find(color => color && !/^(?:transparent|rgba[(]0, 0, 0, 0[)])$/.test(color)) || '#fff';
-    document.documentElement.style.setProperty('--mbtb-page-bg', pageBg);
 
     // Section start: its key; null for an element that continues the section.
     function startOf(element) {
@@ -23657,72 +23775,58 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         return KNOWN.has(name) ? name : 'other';
     }
 
-    const tabs = document.querySelector('#content > div.tabs');
-    const bar = document.createElement('span');
-    bar.className = 'mbtb-topbar';
-    if (tabs) tabs.append(bar);
-    const pageLink = document.querySelector('#content p.subheader a, #content a[href^="/"]');
-    if (pageLink) document.documentElement.style.setProperty('--mbtb-link', getComputedStyle(pageLink).color);
-    const barSections = new Map();
-    const ORDER = ['editing', 'subscriptions', 'buttons', 'mmr'];
-    function barSection(key, title) {
-        if (!barSections.has(key)) {
-            const span = document.createElement('span');
-            span.className = 'mbtb-topbar-section';
-            if (title) span.append(`${title}: `);
-            barSections.set(key, span);
-            const next = [...barSections.entries()]
-                .filter(([other]) => ORDER.indexOf(other) > ORDER.indexOf(key)).map(([, node]) => node)
-                .find(node => node.isConnected);
-            if (next) next.before(span); else bar.append(span);
+    // The site's own link as a tab of its tabs line, in section order.
+    const ORDER = { editing: 1, add: 2, subscriptions: 3, buttons: 4 };
+    const tabPaths = new Set([...(tabList?.querySelectorAll('a[href]') || [])]
+        .map(a => new URL(a.href, location.href).pathname.replace(/\/$/, '')));
+    function nativeTab(link, group) {
+        let path = '';
+        try { path = new URL(link.href, location.href).pathname.replace(/\/$/, ''); } catch { /* keep */ }
+        if (path && tabPaths.has(path) && link.getAttribute('href') !== '#') return null;
+        tabPaths.add(path);
+        link.classList.remove('styled-button');
+        const item = mbtbEl('li', { className: 'mbtb-native', dataset: { group: ORDER[group] || 9 } }, link);
+        const after = [...tabList.children].find(li => Number(li.dataset.group) > ORDER[group]);
+        tabList.insertBefore(item, after || null);
+        tabList.querySelectorAll(':scope > li.mbtb-native-start').forEach(li => li.classList.remove('mbtb-native-start'));
+        tabList.querySelector(':scope > li.mbtb-native')?.classList.add('mbtb-native-start');
+        return item;
+    }
+    // "Add release group", "Add release", ...: one "Add ▾" menu tab.
+    function addMenu(links) {
+        const sub = mbtbEl('ul', {}, links.map(link => mbtbEl('li', {}, link)));
+        const label = mbtbEl('a', { href: '#', onclick: event => event.preventDefault() }, 'Add ▾');
+        const item = mbtbEl('li', { className: 'mbtb-native mbtb-menu', dataset: { group: ORDER.add } }, label, sub);
+        const after = [...tabList.children].find(li => Number(li.dataset.group) > ORDER.add);
+        tabList.insertBefore(item, after || null);
+        tabList.querySelectorAll(':scope > li.mbtb-native-start').forEach(li => li.classList.remove('mbtb-native-start'));
+        tabList.querySelector(':scope > li.mbtb-native')?.classList.add('mbtb-native-start');
+    }
+    function moveLinks(list, key) {
+        const links = [...list.querySelectorAll(':scope > li > a[href]')];
+        const adds = links.filter(link => /^Add /.test(link.textContent.trim())
+            && /[/](?:create|add)(?:[?#]|$)/.test(link.getAttribute('href') || ''));
+        if (adds.length >= 2) addMenu(adds);
+        for (const link of links) if (!adds.includes(link) || adds.length < 2) nativeTab(link, key);
+        list.classList.add('mbtb-hidden');
+    }
+
+    // Another script's box or button: one tab on the ToolBox line.
+    function foreign(element) {
+        if (REPLACED.some(selector => element.matches(selector))) {
+            element.classList.add('mbtb-hidden');
+            return;
         }
-        return barSections.get(key);
-    }
-
-    // Editing: the "Add …" links (Add release group, Add release, ...) go
-    // into one "Add ▾" menu when there are several.
-    function addMenu(list) {
-        if (list.querySelector('li.mbtb-add-menu')) return;
-        const adds = [...list.children].filter(li => {
-            const href = li.querySelector('a')?.getAttribute('href') || '';
-            return /^Add /.test(li.textContent.trim()) && /[/](?:create|add)(?:[?#]|$)/.test(href);
-        });
-        if (adds.length < 2) return;
-        const menu = document.createElement('li');
-        menu.className = 'mbtb-add-menu';
-        const label = document.createElement('a');
-        label.href = '#';
-        label.textContent = 'Add ▾';
-        label.addEventListener('click', event => event.preventDefault());
-        const sub = document.createElement('ul');
-        sub.append(...adds);
-        menu.append(label, sub);
-        list.prepend(menu);
-    }
-
-    // Another script's box: one link (its heading) that opens it as a dropdown.
-    function compactForeign(element) {
-        if (element.tagName !== 'DIV' || element.id === MMR || element.classList.contains('mbtb-dropdown')) return;
-        const title = (element.querySelector('h1, h2, h3, h4, strong, b')?.textContent || element.textContent)
-            .trim().split('\n')[0].trim().slice(0, 40) || 'tools';
-        const toggle = document.createElement('a');
-        toggle.href = '#';
-        toggle.textContent = `${title} ▾`;
-        toggle.addEventListener('click', event => {
-            event.preventDefault();
-            element.hidden = !element.hidden;
-        });
-        element.classList.add('mbtb-dropdown');
-        element.hidden = true;
-        element.before(toggle);
-    }
-
-    // Leading emoji of ToolBox's own buttons ("🎵 Submit ISRCs") go, so the
-    // line reads like the site's links.
-    function plainButton(element) {
-        if (!element.matches?.('a.styled-button')) return;
-        const text = [...element.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.data.trim());
-        if (text) text.data = text.data.replace(/^[^\p{L}\p{N}]+/u, '');
+        const text = (element.querySelector('h1, h2, h3, h4, strong, b')?.textContent || element.textContent || '')
+            .trim().split('\n')[0].trim().replace(/^[^\p{L}\p{N}]+/u, '').slice(0, 40) || 'Script';
+        if (element.matches('a, button, input[type="button"]')) {
+            mbtbUi.tool({ label: text || element.value, title: element.title, order: 90,
+                onClick: () => element.click() });
+            element.classList.add('mbtb-hidden');
+            return;
+        }
+        const tool = mbtbUi.tool({ label: `${text} ▾`, order: 90, panel: true });
+        tool.panel.append(element);
     }
 
     const sectionOf = new WeakMap();
@@ -23730,12 +23834,6 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         let current = null;
         for (const element of [...sidebar.children]) {
             if (element.tagName === 'SCRIPT' || element.tagName === 'STYLE') continue;
-            // mb. MASS MERGE RECORDINGS: on release pages only, one link on the tabs line.
-            if (element.id === MMR) {
-                if (!MBTB_IS_RELEASE_PAGE || !tabs) element.classList.add('mbtb-hidden');
-                else barSection('mmr', '').append(element);
-                continue;
-            }
             let key = sectionOf.get(element);
             if (!key) {
                 key = startOf(element) || (current === null || current === 'cover-art' ? 'buttons'
@@ -23744,19 +23842,12 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
             }
             current = key;
             if (!mbtbLayoutSetting(`sidebar:${key}`)) { element.classList.add('mbtb-hidden'); continue; }
-            if (!MOVED.has(key) || !tabs) continue;
-            if (element.tagName === 'H2') {
-                element.classList.add('mbtb-hidden');
-                barSection(key, element.textContent.trim());
-                continue;
-            }
-            barSection(key, key === 'buttons' ? '' : sidebar.querySelector(`h2.${key}`)?.textContent.trim())
-                .append(element);
-            if (element.matches('ul.links') && key === 'editing') addMenu(element);
-            plainButton(element);
-            compactForeign(element);
+            if (!MOVED.has(key) || !tabList || element.classList.contains('mbtb-hidden')) continue;
+            if (element.tagName === 'H2') { element.classList.add('mbtb-hidden'); continue; }
+            if (element.matches('ul.links')) moveLinks(element, key);
+            else if (element.matches('a.listenbrainz-button')) nativeTab(element, 'buttons');
+            else foreign(element);
         }
-        bar.hidden = !bar.querySelector('.mbtb-topbar-section > *');
         const visible = [...sidebar.children].some(element => !element.classList.contains('mbtb-hidden')
             && element.tagName !== 'SCRIPT' && element.tagName !== 'STYLE');
         sidebar.classList.toggle('mbtb-hidden', !visible);
@@ -23837,7 +23928,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         for (const link of document.querySelectorAll('#page a[href]')) {
             if (done.has(link)) continue;
             done.add(link);
-            if (link.closest('ul.tabs, .mbtb-topbar, #sidebar, table.details, [id$="-relationships"]') || link.classList.contains('icon')) continue;
+            if (link.closest('ul.tabs, .mbtb-tools, .mbtb-mmr, #sidebar, table.details, [id$="-relationships"]') || link.classList.contains('icon')) continue;
             if (!link.textContent.trim()) continue;
             let url;
             try { url = new URL(link.href, location.href); } catch { continue; }
@@ -23861,6 +23952,768 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         queued = true;
         requestAnimationFrame(() => { queued = false; add(); });
     }).observe(document.querySelector('#page') || document.body, { childList: true, subtree: true });
+})();
+
+
+// ---------------------------------------------------------------------------
+// Release page helpers shared by the tracklist tools below.
+const MBTB_RELEASE_ID = MBTB_ON_MB
+    ? (location.pathname.match(/^\/release\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/disc\/\d+)?\/?$/i)?.[1] || '').toLowerCase()
+    : '';
+// Track rows shown in the tracklist: { row, track, recording, cell }.
+function mbtbTrackRows() {
+    return [...document.querySelectorAll('#content table.tbl.medium > tbody > tr[id]')].map(row => {
+        const link = row.querySelector('td.title a[href^="/recording/"], td a[href^="/recording/"]');
+        const recording = link?.getAttribute('href').match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i)?.[0];
+        return recording ? { row, track: row.id, recording: recording.toLowerCase(), cell: link.closest('td'), link } : null;
+    }).filter(Boolean);
+}
+// Calls back for every track row now shown and every one shown later
+// (collapsed mediums load their rows when opened). Returns a stop function.
+function mbtbEachTrackRow(callback) {
+    const seen = new WeakSet();
+    const run = () => mbtbTrackRows().forEach(item => {
+        if (seen.has(item.row)) return;
+        seen.add(item.row);
+        callback(item);
+    });
+    run();
+    const observer = new MutationObserver(run);
+    observer.observe(document.querySelector('#content') || document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+}
+const __mbtbReleaseData = new Map();
+function mbtbReleaseData(gid, inc = 'recordings+artist-credits+release-groups') {
+    const key = `${gid}?${inc}`;
+    if (!__mbtbReleaseData.has(key)) __mbtbReleaseData.set(key, mbtbWs(`release/${gid}?inc=${inc}`));
+    return __mbtbReleaseData.get(key);
+}
+const mbtbCredit = credit => (credit || []).map(name => `${name.name}${name.joinphrase || ''}`).join('');
+const mbtbLoose = text => String(text || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/[‘’´`]/g, "'").replace(/[“”„]/g, '"').replace(/[‐-―]/g, '-').replace(/\s+/g, ' ').trim();
+
+// ---------------------------------------------------------------------------
+// Sortable tables (after loujine's "Display sort button on table columns"):
+// a click on a column heading of a list sorts its rows by that column, a
+// second click the other way. Lengths, numbers and dates sort by value, empty
+// cells go last, and rows stay inside their group (medium, release type, ...).
+(() => {
+    if (!MBTB_ON_MB) return;
+    const style = document.createElement('style');
+    style.textContent = `
+        th.mbtb-sortable { cursor: pointer; }
+        th.mbtb-sortable::after { content: ' ↕'; opacity: .35; font-weight: normal; }
+        th.mbtb-sortable[data-mbtb-dir="asc"]::after { content: ' ▲'; opacity: .8; }
+        th.mbtb-sortable[data-mbtb-dir="desc"]::after { content: ' ▼'; opacity: .8; }`;
+    document.head.append(style);
+    const valueOf = cell => {
+        const text = (cell?.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!text || text === '?:??' || text === '-') return null;
+        let match = text.match(/^(?:(\d+):)?(\d+):(\d\d)$/);
+        if (match) return (Number(match[1] || 0) * 60 + Number(match[2])) * 60 + Number(match[3]);
+        if (/^\d{4}(?:-\d\d){0,2}\b/.test(text)) return text; // dates sort as text
+        if (/^[-+]?[\d\s,.]+%?$/.test(text)) return Number(text.replace(/[\s,%]/g, ''));
+        return text;
+    };
+    const compare = (a, b) => typeof a === 'number' && typeof b === 'number' ? a - b
+        : String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+    function sort(table, th) {
+        const index = [...th.parentElement.children].indexOf(th);
+        const dir = th.dataset.mbtbDir === 'asc' ? 'desc' : 'asc';
+        th.parentElement.querySelectorAll('th[data-mbtb-dir]').forEach(other => delete other.dataset.mbtbDir);
+        th.dataset.mbtbDir = dir;
+        for (const body of table.tBodies) {
+            // Runs of data rows between group headings sort on their own.
+            const runs = [[]];
+            for (const row of body.rows) {
+                if (row.classList.contains('subh') || row.cells.length < th.parentElement.children.length) runs.push([row], []);
+                else runs[runs.length - 1].push(row);
+            }
+            for (const run of runs) {
+                if (run.length < 2 || run[0].classList.contains('subh')) continue;
+                const anchor = run[run.length - 1].nextSibling;
+                const sorted = run.map((row, position) => ({ row, position, value: valueOf(row.cells[index]) }))
+                    .sort((x, y) => x.value === null ? (y.value === null ? x.position - y.position : 1)
+                        : y.value === null ? -1
+                            : (dir === 'asc' ? 1 : -1) * compare(x.value, y.value) || x.position - y.position);
+                sorted.forEach(({ row }, i) => {
+                    body.insertBefore(row, anchor);
+                    if (row.classList.contains('odd') || row.classList.contains('even')) {
+                        row.classList.toggle('odd', i % 2 === 0);
+                        row.classList.toggle('even', i % 2 === 1);
+                    }
+                });
+            }
+        }
+    }
+    function enable(table) {
+        if (table.dataset.mbtbSortable || table.matches('.medium, .details') || !table.tHead || !table.tBodies.length) return;
+        const header = table.tHead.rows[table.tHead.rows.length - 1];
+        if (!header || [...header.cells].some(cell => cell.colSpan > 1)) return;
+        if (table.tBodies[0].rows.length < 2) return;
+        table.dataset.mbtbSortable = '1';
+        for (const th of header.cells) {
+            // Headings that are links (the site's own sorting) or checkboxes stay as they are.
+            if (th.querySelector('a, input, button') || !th.textContent.trim()) continue;
+            th.classList.add('mbtb-sortable');
+            th.title = th.title || 'Sort by this column';
+            th.addEventListener('click', () => sort(table, th));
+        }
+    }
+    const run = () => document.querySelectorAll('#content table.tbl').forEach(enable);
+    run();
+    let queued = false;
+    new MutationObserver(() => {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(() => { queued = false; run(); });
+    }).observe(document.querySelector('#content') || document.body, { childList: true, subtree: true });
+})();
+
+// ---------------------------------------------------------------------------
+// Mark recordings as video (after loujine's "Mark recordings as video"):
+// release pages; ticks in the tracklist, one request for all edits.
+(() => {
+    if (!MBTB_RELEASE_ID || !mbtbLoggedIn()) return;
+    const boxes = new Map(); // recording gid -> checkbox
+    let stop = null, last = null;
+    const note = mbtbUi.editNote('video', 'Edit note (why these recordings are videos)');
+    const votable = mbtbUi.check('Make all edits votable');
+    const submit = mbtbUi.button('Mark ticked as video', () => send().catch(error => tool.setStatus(error.message, 'bad')));
+    const tool = mbtbUi.tool({
+        label: 'Mark as video', order: 30, panel: true, sticky: true,
+        title: 'Tick the recordings of this release that are videos and mark them in one go',
+        onOpen: () => show().catch(error => tool.setStatus(error.message, 'bad')), onClose: () => hide(),
+    });
+    tool.panel.append(
+        mbtbEl('p', {}, 'Tick the video recordings in the tracklist (Shift+click ticks a range).'),
+        mbtbUi.buttons(mbtbUi.button('Tick all', () => boxes.forEach(box => { if (!box.disabled) box.checked = true; })),
+            ' ', mbtbUi.button('Untick all', () => boxes.forEach(box => { if (!box.disabled) box.checked = false; }))),
+        note, votable.label, mbtbUi.buttons(submit));
+    async function show() {
+        const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
+        const video = new Set(release.media.flatMap(medium => medium.tracks || [])
+            .filter(track => track.recording.video).map(track => track.recording.id));
+        stop = mbtbEachTrackRow(({ recording, cell }) => {
+            if (boxes.has(recording)) return;
+            const box = mbtbEl('input', { type: 'checkbox', className: 'mbtb-video-box',
+                title: video.has(recording) ? 'Already a video' : 'Mark as video' });
+            box.checked = box.disabled = video.has(recording);
+            box.addEventListener('click', event => {
+                const all = [...boxes.values()].filter(other => !other.disabled);
+                if (event.shiftKey && last && all.includes(last)) {
+                    const [from, to] = [all.indexOf(last), all.indexOf(box)].sort((a, b) => a - b);
+                    all.slice(from, to + 1).forEach(other => { other.checked = box.checked; });
+                }
+                last = box;
+            });
+            boxes.set(recording, box);
+            cell.prepend(box, ' ');
+        });
+        boxes.forEach(box => box.classList.remove('mbtb-hidden'));
+    }
+    function hide() {
+        stop?.();
+        boxes.forEach(box => box.classList.add('mbtb-hidden'));
+    }
+    async function send() {
+        const chosen = [...boxes].filter(([, box]) => box.checked && !box.disabled);
+        if (!chosen.length) return tool.setStatus('Nothing ticked.', 'warn');
+        submit.disabled = true;
+        tool.setStatus(`Submitting ${chosen.length} edit(s)...`);
+        try {
+            await mbtbCreateEdits(chosen.map(([gid]) => ({ edit_type: 72, to_edit: gid, video: true })),
+                mbtbNote(note.value, `Marked ${chosen.length} recording(s) of ${location.origin}/release/${MBTB_RELEASE_ID} as video.`, MBTB_SCRIPT_URL),
+                votable.input.checked);
+            chosen.forEach(([, box]) => { box.disabled = true; box.title = 'Marked as video'; });
+            tool.setStatus(`${chosen.length} edit(s) submitted.`, 'ok');
+        } finally {
+            submit.disabled = false;
+        }
+    }
+})();
+
+// ---------------------------------------------------------------------------
+// Recording comments (after murdos's "Set recording comments for a release"):
+// release pages; a box after each recording, changed ones go in one request.
+(() => {
+    if (!MBTB_RELEASE_ID || !mbtbLoggedIn()) return;
+    const style = document.createElement('style');
+    style.textContent = `
+        input.mbtb-recording-comment { margin-left: .5em; width: 22em; max-width: 45%; font-size: 11px; padding: 0 3px;
+            background: inherit; color: inherit; border: 1px solid #999; }
+        input.mbtb-recording-comment.mbtb-changed { border-color: #c00; }`;
+    document.head.append(style);
+    const inputs = new Map(); // recording gid -> input
+    let stop = null;
+    const all = mbtbEl('input', { type: 'text', placeholder: 'Set every comment to...' });
+    const note = mbtbUi.editNote('recording-comments');
+    const votable = mbtbUi.check('Make all edits votable');
+    const submit = mbtbUi.button('Submit changed comments', () => send().catch(error => tool.setStatus(error.message, 'bad')));
+    const tool = mbtbUi.tool({
+        label: 'Recording comments', order: 31, panel: true, sticky: true,
+        title: 'Edit the disambiguation comments of this release\'s recordings in place',
+        onOpen: () => show().catch(error => tool.setStatus(error.message, 'bad')), onClose: () => hide(),
+    });
+    tool.panel.append(mbtbEl('p', {}, 'Edit the comments in the tracklist; changed ones are marked red.'),
+        all, note, votable.label, mbtbUi.buttons(submit));
+    const mark = input => input.classList.toggle('mbtb-changed', input.value !== input.dataset.old);
+    all.addEventListener('input', () => inputs.forEach(input => { input.value = all.value; mark(input); }));
+    async function show() {
+        const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings');
+        const comments = new Map(release.media.flatMap(medium => medium.tracks || [])
+            .map(track => [track.recording.id, track.recording.disambiguation || '']));
+        stop = mbtbEachTrackRow(({ recording, link }) => {
+            if (inputs.has(recording)) return;
+            const input = mbtbEl('input', { type: 'text', className: 'mbtb-recording-comment', placeholder: 'comment' });
+            input.value = input.dataset.old = comments.get(recording) ?? '';
+            input.addEventListener('input', () => mark(input));
+            inputs.set(recording, input);
+            (link.parentElement.matches('span.mp, span.name-variation') ? link.parentElement : link).after(input);
+        });
+        inputs.forEach(input => input.classList.remove('mbtb-hidden'));
+    }
+    function hide() {
+        stop?.();
+        inputs.forEach(input => input.classList.add('mbtb-hidden'));
+    }
+    async function send() {
+        const changed = [...inputs].filter(([, input]) => input.value.trim() !== input.dataset.old);
+        if (!changed.length) return tool.setStatus('No comment changed.', 'warn');
+        submit.disabled = true;
+        tool.setStatus(`Submitting ${changed.length} edit(s)...`);
+        try {
+            await mbtbCreateEdits(changed.map(([gid, input]) => ({ edit_type: 72, to_edit: gid, comment: input.value.trim() })),
+                mbtbNote(note.value, `Set the comments of ${changed.length} recording(s) from ${location.origin}/release/${MBTB_RELEASE_ID}.`, MBTB_SCRIPT_URL),
+                votable.input.checked);
+            changed.forEach(([, input]) => { input.value = input.dataset.old = input.value.trim(); mark(input); });
+            tool.setStatus(`${changed.length} edit(s) submitted.`, 'ok');
+        } finally {
+            submit.disabled = false;
+        }
+    }
+})();
+
+// ---------------------------------------------------------------------------
+// Merge recordings (after jesus2099's "mb. MASS MERGE RECORDINGS").
+// Release pages: another release's recordings are matched to this release's
+// tracks (in order, by title, or by title and artist); each pair is merged
+// with one click or all at once, into the older recording by default. The
+// edit note says why the two are the same. Release group pages: every
+// recording of the group in one list, alike titles next to each other.
+(() => {
+    if (!MBTB_ON_MB || !mbtbLoggedIn()) return;
+    const style = document.createElement('style');
+    style.textContent = `
+        .mbtb-mmr { margin-left: .5em; font-size: 11px; white-space: nowrap; }
+        .mbtb-mmr select, .mbtb-mmr button { font-size: 11px; padding: 0 3px; margin-left: 3px; }
+        .mbtb-mmr .mbtb-far { color: #c00; font-weight: bold; }
+        .mbtb-mmr.mbtb-done { color: #080; }
+        table.mbtb-rg-recordings tr.mbtb-alike > td:first-child { border-left: 2px solid #c60; }`;
+    document.head.append(style);
+    const rgMatch = location.pathname.match(/^\/release-group\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i);
+    if (rgMatch) return releaseGroupList(rgMatch[1].toLowerCase());
+    if (!MBTB_RELEASE_ID) return;
+
+    const remoteInput = mbtbEl('input', { type: 'text', placeholder: 'Other release: link or MBID (…/disc/2 for one medium)' });
+    const mode = mbtbEl('select', {},
+        mbtbEl('option', { value: 'order' }, 'In track order'),
+        mbtbEl('option', { value: 'title' }, 'Same titles'),
+        mbtbEl('option', { value: 'title-ac' }, 'Same titles and artists'));
+    const offset = mbtbEl('select', { title: 'Their first track lines up with this track of ours' });
+    const note = mbtbUi.editNote('merge-recordings', 'Edit note: why are these the same recordings? (required)');
+    const mergeAll = mbtbUi.button('Merge all', () => runAll());
+    const tool = mbtbUi.tool({ label: 'Merge recordings', order: 20, panel: true, sticky: true,
+        title: 'Merge this release\'s recordings with another release\'s' });
+    tool.panel.append(remoteInput, mbtbEl('p', { style: 'margin:6px 0' }, 'Match: ', mode, ' starting at our track ', offset),
+        note, mbtbUi.buttons(mergeAll));
+
+    let local = null, remote = null, remoteDisc = 0, stopRows = null;
+    const pairs = new Map(); // local track gid -> pair
+    const queue = [];
+    let busy = false;
+
+    const flatTracks = release => release.media.flatMap((medium, m) => (medium.tracks || []).map(track => ({
+        medium: m + 1, position: track.position, title: track.title, length: track.length ?? track.recording.length,
+        recording: track.recording.id, recordingTitle: track.recording.title,
+        credit: mbtbCredit(track['artist-credit'] || track.recording['artist-credit']), track: track.id,
+    })));
+
+    remoteInput.addEventListener('input', () => {
+        const match = remoteInput.value.match(/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/disc\/(\d+))?/i);
+        if (match) load(match[1].toLowerCase(), Number(match[2] || 0)).catch(error => tool.setStatus(error.message, 'bad'));
+    });
+    mode.addEventListener('change', () => remote && pair());
+    offset.addEventListener('change', () => remote && pair());
+
+    async function load(gid, disc) {
+        tool.setStatus('Loading...');
+        [local, remote] = await Promise.all([mbtbReleaseData(MBTB_RELEASE_ID), mbtbReleaseData(gid)]);
+        remoteDisc = disc;
+        const localTracks = flatTracks(local);
+        offset.replaceChildren(...localTracks.map((track, i) =>
+            mbtbEl('option', { value: i }, `${local.media.length > 1 ? `${track.medium}.` : ''}${track.position}. ${track.title}`)));
+        tool.setStatus(`${remote.title} (${remote.media.length} medium${remote.media.length > 1 ? 's' : ''})`);
+        pair();
+    }
+
+    function pair() {
+        let theirs = flatTracks(remote);
+        if (remoteDisc) theirs = theirs.filter(track => track.medium === remoteDisc);
+        const ours = flatTracks(local);
+        document.querySelectorAll('.mbtb-mmr').forEach(node => node.remove());
+        stopRows?.();
+        pairs.clear();
+        const used = new Set();
+        ours.forEach((track, i) => {
+            let other = null;
+            if (mode.value === 'order') other = theirs[i - Number(offset.value || 0)] || null;
+            else {
+                other = theirs.find(candidate => !used.has(candidate) && mbtbLoose(candidate.title) === mbtbLoose(track.title)
+                    && (mode.value === 'title' || mbtbLoose(candidate.credit) === mbtbLoose(track.credit))) || null;
+            }
+            if (!other) return;
+            used.add(other);
+            pairs.set(track.track, { ours: track, theirs: other });
+        });
+        offset.disabled = mode.value !== 'order';
+        stopRows = mbtbEachTrackRow(({ track, cell }) => {
+            const entry = pairs.get(track);
+            if (entry) cell.append(widget(entry));
+        });
+        mergeAll.textContent = `Merge all (${[...pairs.values()].filter(entry => entry.ours.recording !== entry.theirs.recording).length})`;
+    }
+
+    function widget(entry) {
+        const { ours, theirs } = entry;
+        const span = mbtbEl('span', { className: 'mbtb-mmr' });
+        entry.span = span;
+        const where = `${remote.media.length > 1 ? `${theirs.medium}.` : ''}${theirs.position}`;
+        const link = mbtbEl('a', { href: `/recording/${theirs.recording}`, title: theirs.credit }, `${where}. ${theirs.title}`);
+        const delta = Math.abs((ours.length ?? NaN) - (theirs.length ?? NaN)) / 1000;
+        const length = mbtbEl('span', { className: delta > 15 ? 'mbtb-far' : '',
+            title: Number.isFinite(delta) ? `${delta.toFixed(1)} s apart` : 'length unknown' }, ` (${mbtbClock(theirs.length)})`);
+        if (ours.recording === theirs.recording) {
+            span.append('= ', link, ' (same recording)');
+            span.classList.add('mbtb-done');
+            return span;
+        }
+        entry.keep = mbtbEl('select', { title: 'Which recording stays' },
+            mbtbEl('option', { value: 'oldest' }, 'keep older'),
+            mbtbEl('option', { value: 'ours' }, 'keep ours'),
+            mbtbEl('option', { value: 'theirs' }, 'keep theirs'));
+        entry.button = mbtbUi.button('Merge', () => enqueue(entry));
+        entry.state = mbtbEl('span');
+        span.append('↔ ', link, length, entry.keep, entry.button, entry.state);
+        return span;
+    }
+
+    function enqueue(entry) {
+        if (!note.value.trim()) {
+            tool.open();
+            note.focus();
+            tool.setStatus('Write an edit note first: merges cannot be undone.', 'warn');
+            return;
+        }
+        if (entry.queued || entry.done) return;
+        entry.queued = true;
+        entry.button.disabled = true;
+        entry.state.textContent = ' queued';
+        queue.push(entry);
+        next();
+    }
+    function runAll() {
+        for (const entry of pairs.values()) if (entry.button && !entry.done) enqueue(entry);
+    }
+
+    async function next() {
+        if (busy || !queue.length) return;
+        busy = true;
+        const entry = queue.shift();
+        entry.state.textContent = ' merging...';
+        try {
+            await merge(entry);
+            entry.done = true;
+            entry.state.textContent = ' merged';
+            entry.span.classList.add('mbtb-done');
+        } catch (error) {
+            entry.queued = false;
+            entry.button.disabled = false;
+            entry.state.textContent = ` not merged: ${error.message}`;
+        }
+        const left = queue.length;
+        tool.setStatus(left ? `${left} merge(s) queued` : 'Merges done.', left ? '' : 'ok');
+        busy = false;
+        next();
+    }
+
+    async function merge({ ours, theirs, keep }) {
+        const [ourId, theirId] = await Promise.all([mbtbRowId(ours.recording), mbtbRowId(theirs.recording)]);
+        const keepOurs = keep.value === 'ours' || (keep.value === 'oldest' && ourId < theirId);
+        const [target, source] = keepOurs ? [ours, theirs] : [theirs, ours];
+        const [targetId, sourceId] = keepOurs ? [ourId, theirId] : [theirId, ourId];
+        const [targetRelease, sourceRelease] = keepOurs ? [local, remote] : [remote, local];
+        const where = (release, track) => `${location.origin}/release/${release.id} track ${track.medium}.${track.position}` +
+            ` “${release.title}” by ${mbtbCredit(release['artist-credit'])}`;
+        const lines = [`Source: ${where(sourceRelease, source)}`, `Target: ${where(targetRelease, target)}`];
+        if (targetId < sourceId) lines.push(`Target is the oldest recording (#${targetId} ← #${sourceId}).`);
+        if (target.title === source.title) lines.push(`Same track title “${target.title}”.`);
+        else if (mbtbLoose(target.title) === mbtbLoose(source.title)) lines.push('Same track title (ignoring case and punctuation).');
+        if (mbtbLoose(target.credit) === mbtbLoose(source.credit)) lines.push(`Same track artist “${target.credit}”.`);
+        const gap = Math.abs((target.length ?? NaN) - (source.length ?? NaN));
+        if (gap <= 4000) lines.push(`Track lengths ${gap < 1000 ? 'the same' : 'within 4 s'} (${mbtbClock(target.length)} / ${mbtbClock(source.length)}).`);
+        if (local['release-group']?.id && local['release-group'].id === remote['release-group']?.id) {
+            lines.push(`Same release group: ${location.origin}/release-group/${local['release-group'].id}`);
+        }
+        const what = `Merged recordings matched ${mode.selectedOptions[0].textContent.toLowerCase()} between two releases:\n${lines.join('\n')}`;
+        // The site's merge: queue both, then submit its merge form for them.
+        const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
+        const queued = new URLSearchParams([['add-to-merge', targetId], ['add-to-merge', sourceId]]);
+        await fetch('/recording/merge_queue', { method: 'POST', credentials: 'same-origin', headers, body: queued });
+        const body = new URLSearchParams([['merge.merging.0', targetId], ['merge.merging.1', sourceId],
+            ['merge.target', targetId], ['merge.edit_note', mbtbNote(note.value, what, MBTB_SCRIPT_URL)]]);
+        const response = await fetch('/recording/merge', { method: 'POST', credentials: 'same-origin', headers, body });
+        if (/\/merge(?:_queue)?\/?$/.test(new URL(response.url).pathname)) {
+            const html = await response.text();
+            const reason = new DOMParser().parseFromString(html, 'text/html')
+                .querySelector('#content .error, #page .error, .errors li')?.textContent.trim();
+            throw new Error(reason || 'MusicBrainz did not accept the merge');
+        }
+    }
+
+    // Every recording of a release group, alike titles together.
+    function releaseGroupList(rg) {
+        const listTool = mbtbUi.tool({ label: 'All recordings', order: 20, panel: true,
+            title: 'Every recording on this release group\'s releases, to find the ones to merge',
+            onClick: () => listTool.panel.childElementCount || build().catch(error => listTool.setStatus(error.message, 'bad')) });
+        listTool.panel.style.maxWidth = '90vw';
+        listTool.panel.style.width = 'min(1100px, 90vw)';
+        async function build() {
+            listTool.setStatus('Loading...');
+            const recordings = new Map();
+            for (let offsetNo = 0, total = 1; offsetNo < total; offsetNo += 25) {
+                const page = await mbtbWs(`release?release-group=${rg}&inc=recordings+isrcs+artist-credits&limit=25&offset=${offsetNo}`);
+                total = page['release-count'];
+                for (const release of page.releases) {
+                    for (const track of release.media.flatMap(medium => medium.tracks || [])) {
+                        const entry = recordings.get(track.recording.id) || { ...track.recording, releases: new Map() };
+                        entry.releases.set(release.id, release.title + (release.disambiguation ? ` (${release.disambiguation})` : ''));
+                        recordings.set(track.recording.id, entry);
+                    }
+                }
+                listTool.setStatus(`Loading... ${Math.min(offsetNo + 25, total)}/${total} releases`);
+            }
+            const rows = [...recordings.values()].sort((a, b) => mbtbLoose(a.title).localeCompare(mbtbLoose(b.title))
+                || (a.length ?? 0) - (b.length ?? 0));
+            const counts = new Map();
+            rows.forEach(row => counts.set(mbtbLoose(row.title), (counts.get(mbtbLoose(row.title)) || 0) + 1));
+            const boxes = [];
+            const table = mbtbEl('table', { className: 'tbl mbtb-rg-recordings' },
+                mbtbEl('thead', {}, mbtbEl('tr', {}, mbtbEl('th', {}, ''), mbtbEl('th', {}, 'Recording'),
+                    mbtbEl('th', {}, 'Artist'), mbtbEl('th', {}, 'Length'), mbtbEl('th', {}, 'ISRCs'), mbtbEl('th', {}, 'Releases'))),
+                mbtbEl('tbody', {}, rows.map((recording, i) => {
+                    const box = mbtbEl('input', { type: 'checkbox', value: recording.id });
+                    boxes.push(box);
+                    return mbtbEl('tr', { className: `${i % 2 ? 'even' : 'odd'}${counts.get(mbtbLoose(recording.title)) > 1 ? ' mbtb-alike' : ''}` },
+                        mbtbEl('td', {}, box),
+                        mbtbEl('td', {}, mbtbEl('a', { href: `/recording/${recording.id}` }, recording.title),
+                            recording.disambiguation ? mbtbEl('span', { className: 'comment' }, ` (${recording.disambiguation})`) : null),
+                        mbtbEl('td', {}, mbtbCredit(recording['artist-credit'])),
+                        mbtbEl('td', {}, mbtbClock(recording.length)),
+                        mbtbEl('td', {}, (recording.isrcs || []).join(', ')),
+                        mbtbEl('td', { title: [...recording.releases.values()].join('\n') }, String(recording.releases.size)));
+                })));
+            const queueSelected = mbtbUi.button('Merge ticked', async () => {
+                const ids = await Promise.all(boxes.filter(box => box.checked).map(box => mbtbRowId(box.value)));
+                if (ids.length < 2) return listTool.setStatus('Tick at least two recordings.', 'warn');
+                location.assign(`/recording/merge_queue?${ids.map(id => `add-to-merge=${id}`).join('&')}`);
+            });
+            listTool.panel.append(mbtbEl('p', {}, `${rows.length} recordings; same titles are marked at the left.`),
+                table, mbtbUi.buttons(queueSelected));
+            listTool.setStatus('');
+            listTool.open();
+        }
+    }
+})();
+
+// ---------------------------------------------------------------------------
+// Merge helper (after jesus2099's "mb. MERGE HELPOR 2").
+(() => {
+    if (!MBTB_ON_MB) return;
+    const mergePage = location.pathname.match(/^\/(artist|release|release-group|recording|work|label|place|series|event|area|instrument)\/merge\/?$/);
+    // Merge page: each row's ID (age), the oldest chosen as target, and for
+    // artists, releases and release groups a few facts to tell them apart.
+    if (mergePage) {
+        const type = mergePage[1];
+        const form = document.querySelector('#content form[method="post"]');
+        const table = form?.querySelector('table.tbl');
+        if (!table) return;
+        const rows = [...table.tBodies[0].rows].map(row => ({
+            row, radio: row.querySelector('input[type="radio"][name="merge.target"]'),
+            gid: row.querySelector(`a[href^="/${type}/"]`)?.getAttribute('href').match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/)?.[0],
+        })).filter(entry => entry.radio && entry.gid);
+        if (rows.length < 2) return;
+        const facts = ['artist', 'release', 'release-group'].includes(type);
+        const head = table.tHead.rows[0];
+        if (facts) head.append(mbtbEl('th', {}, 'Information'));
+        head.append(mbtbEl('th', { title: 'Lower is older' }, 'ID'));
+        const oldest = rows.reduce((a, b) => (Number(a.radio.value) <= Number(b.radio.value) ? a : b));
+        for (const entry of rows) {
+            if (facts) entry.row.append(entry.facts = mbtbEl('td', {}, '…'));
+            const id = Number(entry.radio.value);
+            entry.row.append(mbtbEl('td', { style: 'text-align:right' }, entry === oldest ? '(oldest) ' : '',
+                mbtbEl('a', { href: `/search/edits?order=asc&conditions.0.operator=%3D&conditions.0.field=${type.replace('-', '_')}` +
+                    `&conditions.0.name=${id}&conditions.0.args.0=${id}`, title: 'This entity\'s edits' }, id.toLocaleString())));
+            // The entity the merge was started from (last clicked) stands out.
+            if (document.referrer.includes(entry.gid)) entry.row.style.outline = '1px dashed currentColor';
+        }
+        if (!form.querySelector('input[name="merge.target"]:checked') || !sessionStorage.getItem(`mbtb-merge-target:${location.pathname}`)) {
+            oldest.radio.checked = true;
+        }
+        form.addEventListener('change', event => {
+            if (event.target.name === 'merge.target') sessionStorage.setItem(`mbtb-merge-target:${location.pathname}`, '1');
+        });
+        form.addEventListener('submit', event => {
+            const note = form.querySelector('textarea[name="merge.edit_note"]');
+            const target = rows.find(entry => entry.radio.checked);
+            if (!note || event.submitter?.classList.contains('negative') || target !== oldest) return;
+            const others = rows.filter(entry => entry !== target).map(entry => `#${entry.radio.value}`);
+            note.value = mbtbNote(note.value, `Merging into the oldest ${type.replace('-', ' ')} (#${target.radio.value} ← ${others.join(' + ')}).`, MBTB_SCRIPT_URL);
+        });
+        if (facts) {
+            (async () => {
+                for (const entry of rows) {
+                    const inc = { artist: 'release-groups+works+recordings', release: 'release-groups', 'release-group': 'releases' }[type];
+                    const data = await mbtbWs(`${type}/${entry.gid}?inc=${inc}`);
+                    const bits = type === 'artist'
+                        ? [data.country, data.type, data['life-span']?.begin && `born/founded ${data['life-span'].begin}`,
+                            `${data['release-groups']?.length ?? 0}${data['release-groups']?.length === 25 ? '+' : ''} release groups`,
+                            `${data.recordings?.length ?? 0}${data.recordings?.length === 25 ? '+' : ''} recordings`]
+                        : type === 'release'
+                            ? [data.status, data.date, data.country, data['text-representation']?.language, data['text-representation']?.script,
+                                data['release-group'] && `in “${data['release-group'].title}”`]
+                            : [data['first-release-date'], data['primary-type'], `${data.releases?.length ?? 0} releases`];
+                    entry.facts.textContent = bits.filter(Boolean).join(', ') || '—';
+                }
+            })().catch(error => console.warn('[MusicBrainz ToolBox] merge facts', error));
+        }
+        return;
+    }
+    // Lists with "Add selected to merge": with nothing ticked it adds all, and
+    // "Replace merge queue" empties the queue first.
+    const addButton = document.querySelector('form[action*="/merge_queue"] button[type="submit"]');
+    if (addButton) {
+        const form = addButton.closest('form');
+        const none = () => !form.querySelector('input[name="add-to-merge"]:checked');
+        const label = addButton.textContent;
+        const relabel = () => { addButton.textContent = none() ? label.replace(/selected/i, 'all') : label; };
+        relabel();
+        form.addEventListener('change', relabel);
+        form.addEventListener('submit', () => {
+            if (none()) form.querySelectorAll('input[name="add-to-merge"]').forEach(box => { box.checked = true; });
+        });
+        const cancel = form.getAttribute('action').replace(/_queue.*$/, '?submit=cancel');
+        const replace = mbtbUi.tool({ label: 'Replace merge queue', order: 25,
+            title: 'Empties the merge queue, then adds the ticked entries (all when none is ticked)',
+            onClick: async () => {
+                replace.setStatus('...');
+                await fetch(cancel, { credentials: 'same-origin' });
+                if (none()) form.querySelectorAll('input[name="add-to-merge"]').forEach(box => { box.checked = true; });
+                (form.requestSubmit ? form.requestSubmit(addButton) : addButton.click());
+            } });
+    }
+    // The merge box at the bottom of pages: remove and cancel without reloading.
+    const current = document.querySelector('#current-editing form[action*="/merge"]');
+    if (current) {
+        const base = current.getAttribute('action').replace(/(\/merge).*$/, '$1');
+        current.querySelector('button[value="remove"]')?.addEventListener('click', event => {
+            const ticked = [...current.querySelectorAll('input[type="checkbox"][id^="remove."]:checked')];
+            if (!ticked.length) return;
+            event.preventDefault();
+            fetch(`${base}?submit=remove&${ticked.map(box => `remove=${box.value}`).join('&')}`, { credentials: 'same-origin' });
+            ticked.forEach(box => box.closest('li')?.remove());
+        });
+        current.querySelector('button[value="cancel"]')?.addEventListener('click', event => {
+            event.preventDefault();
+            fetch(`${base}?submit=cancel`, { credentials: 'same-origin' });
+            current.parentElement.remove();
+        });
+    }
+})();
+
+// ---------------------------------------------------------------------------
+// Track lengths from the disc ID (after "MB Auto Track Lengths from CD TOC"):
+// release pages check each medium's disc ID against its track lengths; the
+// "Disc IDs" tab says how they compare, and when a medium has a single disc
+// ID that fits (or no lengths yet), "Set track lengths" sets them, for every
+// such medium in one click. Nothing is submitted without that click.
+(() => {
+    if (!MBTB_ON_MB) return;
+    const seconds = text => text ? text.split(':').reduce((total, part) => total * 60 + Number(part), 0) : NaN;
+    // How far the disc ID's lengths are from the track lengths: average delta
+    // in seconds, and whether that is close enough to use it.
+    function judge(deltas) {
+        const known = deltas.filter(delta => Number.isFinite(delta));
+        const average = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 0;
+        const far = limit => known.filter(delta => delta >= limit + 0.5).length;
+        const fits = average <= 5.5 && !(far(15) >= known.length / 3 && known.length) && !(far(5) >= known.length * 2 / 3 && known.length);
+        return { average, fits };
+    }
+    // The "Set track lengths" confirmation page: the average delta, inline.
+    if (/^\/cdtoc\/[^/]+\/set-durations\/?$/.test(location.pathname)) {
+        const deltas = [...document.querySelectorAll('#page table.details')].map(table =>
+            Math.abs(seconds(table.querySelector('td.new')?.textContent.trim()) - seconds(table.querySelector('td.old')?.textContent.trim())));
+        if (!deltas.length) return;
+        const { average, fits } = judge(deltas);
+        mbtbUi.tool({ label: 'Disc ID vs track lengths', order: 40 })
+            .setStatus(`average delta ${average.toFixed(2)} s`, fits ? 'ok' : 'bad');
+        return;
+    }
+    if (!MBTB_RELEASE_ID) return;
+    const tab = document.querySelector(`#content ul.tabs a[href$="/release/${MBTB_RELEASE_ID}/discids"]`);
+    if (!tab || tab.closest('li')?.classList.contains('disabled')) return;
+    (async () => {
+        const release = await mbtbReleaseData(MBTB_RELEASE_ID, 'recordings+discids');
+        const media = release.media.map((medium, index) => {
+            const discs = medium.discs || [];
+            const tracks = medium.tracks || [];
+            if (!discs.length) return { index, text: 'no disc ID' };
+            const checks = discs.map(disc => {
+                if (disc.offsets.length !== tracks.length) return { disc, fits: false, average: NaN, same: false };
+                const toc = tracks.map((track, i) => Math.floor(((disc.offsets[i + 1] ?? disc.sectors) - disc.offsets[i]) * 1000 / 75));
+                const same = tracks.every((track, i) => track.length === toc[i]);
+                return { disc, same, toc, ...judge(tracks.map((track, i) => Math.abs((track.length ?? NaN) - toc[i]) / 1000)) };
+            });
+            if (checks.every(check => check.same)) return { index, text: 'track lengths match the disc ID' };
+            if (checks.length > 1) return { index, text: `${checks.length} disc IDs, set lengths from the Disc IDs tab` };
+            const [check] = checks;
+            return check.fits
+                ? { index, disc: check.disc.id, text: `disc ID fits (average delta ${check.average.toFixed(1)} s): lengths can be set` }
+                : { index, text: `disc ID does not fit (average delta ${check.average.toFixed(1)} s)` };
+        });
+        tab.title = media.map(medium => `Medium ${medium.index + 1}: ${medium.text}`).join('\n');
+        const settable = media.filter(medium => medium.disc);
+        if (!settable.length || !mbtbLoggedIn()) return;
+        const tool = mbtbUi.tool({ label: `Set track lengths (${settable.length})`, order: 40, title: tab.title,
+            onClick: () => set(settable, tool).catch(error => tool.setStatus(error.message, 'bad')) });
+    })().catch(error => console.warn('[MusicBrainz ToolBox] disc ID lengths', error));
+
+    async function set(settable, tool) {
+        if (tool.busy) return;
+        tool.busy = true;
+        tool.setStatus('...');
+        // The site's own "Set track lengths" links, per medium, on the Disc IDs tab.
+        const page = new DOMParser().parseFromString(
+            await (await fetch(`/release/${MBTB_RELEASE_ID}/discids`, { credentials: 'same-origin' })).text(), 'text/html');
+        const sections = [];
+        for (const row of page.querySelectorAll('table.tbl > tbody > tr')) {
+            if (row.classList.contains('subh')) sections.push([]);
+            else sections[sections.length - 1]?.push(row);
+        }
+        let done = 0;
+        for (const medium of settable) {
+            const link = sections[medium.index]?.map(row => row.querySelector(`a[href*="/cdtoc/${medium.disc}/set-durations"]`)).find(Boolean);
+            if (!link) continue;
+            const body = new URLSearchParams({ 'confirm.edit_note': mbtbNote('', `Set the track lengths of medium ${medium.index + 1} from its only disc ID ${medium.disc}, which fits them.`, MBTB_SCRIPT_URL) });
+            const response = await fetch(link.getAttribute('href'), { method: 'POST', credentials: 'same-origin', body,
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+            if (!/set-durations/.test(new URL(response.url).pathname)) done++;
+        }
+        tool.busy = false;
+        tool.setStatus(`${done} of ${settable.length} medium(s) set.`, done === settable.length ? 'ok' : 'warn');
+    }
+})();
+
+// ---------------------------------------------------------------------------
+// Cover art dimensions (after ROpdebee's "Display CAA image dimensions"):
+// under every Cover Art Archive image, its size, file size and type. Only the
+// start of each file is read (up to 64 kB), not the whole image; results are
+// remembered.
+(() => {
+    if (!MBTB_ON_MB) return;
+    const style = document.createElement('style');
+    style.textContent = '.mbtb-caa-dims { display: block; font-size: 11px; opacity: .8; text-align: center; }';
+    document.head.append(style);
+    const memory = GM_getValue('caa-dims', {});
+    const pending = [];
+    let running = 0;
+    function parse(bytes) {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const ascii = (at, n) => String.fromCharCode(...bytes.slice(at, at + n));
+        if (bytes[0] === 0x89 && ascii(1, 3) === 'PNG') return { type: 'PNG', width: view.getUint32(16), height: view.getUint32(20) };
+        if (ascii(0, 3) === 'GIF') return { type: 'GIF', width: view.getUint16(6, true), height: view.getUint16(8, true) };
+        if (ascii(0, 4) === '%PDF') return { type: 'PDF' };
+        if (ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'WEBP') {
+            const kind = ascii(12, 4);
+            if (kind === 'VP8X') return { type: 'WebP', width: 1 + (view.getUint32(24, true) & 0xffffff), height: 1 + (view.getUint32(27, true) & 0xffffff) };
+            if (kind === 'VP8L') { const bits = view.getUint32(21, true); return { type: 'WebP', width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 }; }
+            return { type: 'WebP', width: view.getUint16(26, true) & 0x3fff, height: view.getUint16(28, true) & 0x3fff };
+        }
+        if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+            for (let at = 2; at + 9 < bytes.length;) {
+                if (bytes[at] !== 0xff) { at++; continue; }
+                const marker = bytes[at + 1];
+                if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+                    return { type: 'JPEG', height: view.getUint16(at + 5), width: view.getUint16(at + 7) };
+                }
+                at += 2 + view.getUint16(at + 2);
+            }
+            return { type: 'JPEG' };
+        }
+        return { type: '' };
+    }
+    function head(url, size) {
+        return new Promise((resolve, reject) => GM_xmlhttpRequest({
+            method: 'GET', url, responseType: 'arraybuffer', headers: { Range: `bytes=0-${size - 1}` },
+            onload: response => {
+                if (response.status >= 400) return reject(new Error(`HTTP ${response.status}`));
+                const total = Number((response.responseHeaders.match(/content-range:[^\n]*\/(\d+)/i) || [])[1])
+                    // A server that ignored the range sent the whole file.
+                    || (response.status === 200 ? response.response?.byteLength || 0 : 0);
+                resolve({ bytes: new Uint8Array(response.response || new ArrayBuffer(0)), total });
+            },
+            onerror: () => reject(new Error('network error')), ontimeout: () => reject(new Error('timeout')),
+        }));
+    }
+    async function info(url) {
+        if (memory[url]) return memory[url];
+        const start = await head(url, 65536);
+        let result = parse(start.bytes);
+        // A JPEG with a large header (EXIF, ICC profile): read further.
+        if (result.type === 'JPEG' && !result.width && start.total > start.bytes.length) result = parse((await head(url, 1048576)).bytes);
+        result.size = start.total;
+        memory[url] = result;
+        const keys = Object.keys(memory);
+        if (keys.length > 3000) keys.slice(0, keys.length - 3000).forEach(key => delete memory[key]);
+        GM_setValue('caa-dims', memory);
+        return result;
+    }
+    const fileSize = bytes => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} kB`;
+    function pump() {
+        while (running < 4 && pending.length) {
+            const { anchor, url } = pending.shift();
+            running++;
+            info(url).then(result => {
+                const parts = [result.width ? `${result.width}×${result.height}` : '', result.size ? fileSize(result.size) : '', result.type];
+                // Inside the image's link, under the image (its box may be a flex row).
+                anchor.append(mbtbEl('span', { className: 'mbtb-caa-dims' }, parts.filter(Boolean).join(', ')));
+            }).catch(error => console.warn('[MusicBrainz ToolBox] cover art dimensions', url, error))
+                .finally(() => { running--; pump(); });
+        }
+    }
+    const seen = new WeakSet();
+    function scan() {
+        for (const anchor of document.querySelectorAll('a.artwork-image[href*="coverartarchive.org/"], a.artwork-image[href*="eventartarchive.org/"]')) {
+            if (seen.has(anchor)) continue;
+            seen.add(anchor);
+            // The original script, if still installed, already shows it.
+            if (anchor.parentElement.querySelector('.ROpdebee_dimensions')) continue;
+            pending.push({ anchor, url: new URL(anchor.getAttribute('href'), 'https://musicbrainz.org').href.replace(/^http:/, 'https:') });
+        }
+        pump();
+    }
+    scan();
+    new MutationObserver(scan).observe(document.querySelector('#page') || document.body, { childList: true, subtree: true });
 })();
 
 } // end of the MusicBrainz retry block
