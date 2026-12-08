@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.9
+// @version      1.5.10
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -694,7 +694,15 @@ function __bpMbGmXmlhttpRequest(details) {
             if (wait) await sleep(wait);
             nextMbRequestAt = Date.now() + MB_REQUEST_GAP_MS;
 
-            const response = await mbHttpGet(url);
+            let response;
+            try {
+                response = await mbHttpGet(url);
+            } catch (error) {
+                // Network-level failures (connection reset, timeout) are usually transient: retry.
+                if (attempt === 2) throw error;
+                await sleep(1500 * (attempt + 1));
+                continue;
+            }
 
             if (response.status === 429 || response.status === 503) {
                 if (attempt === 2) {
