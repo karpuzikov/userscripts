@@ -232,3 +232,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.117: Tidal covers fetched through Harmony are marked Front, like ECAU does for seeded images.
 - 1.0.118: Releases (and release groups) without a Front image get MusicBrainz's artwork icon with a plus, linking to Add cover art.
 - 1.0.119: The add cover art "+" is a small badge inside the icon's frame (no longer over the title), green in dark mode too.
+- 1.0.120: On release pages without a Front image, the "Cover art (N)" tab becomes "Add cover art" and opens the Add cover art page.
