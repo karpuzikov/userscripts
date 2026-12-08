@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.137
+// @version      1.0.138
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -21448,6 +21448,8 @@ if (/(^|\.)musicbrainz\.org$/i.test(location.hostname)) {
     const linkCategoryPattern = /^(?:purchase\b|stream\b|streaming\b|download\b|mail[\s-]?order\b|discography\b|license\b|get the music\b|production\b|crowdfunding\b|show notes\b|other databases\b|discogs\b|vgmdb\b|secondhandsongs\b|allmusic\b|bookbrainz\b|lyrics\b|official\b|music video\b)/i;
 
     function enhanceReleaseRelationshipLinks() {
+        // Release pages: the whole Credits section has one show button instead.
+        if (isReleasePage) return;
         // MusicBrainz has rendered these rows in different wrappers over time.
         // Identify the URL relationship rows by their visible phrase instead
         // of relying on one container ID or a specific table nesting.
@@ -23672,6 +23674,8 @@ const MBTB_LAYOUT_SETTINGS = [
     // [key, label, default, default on release pages]
     ['pencils', 'Edit pencil next to entities (not artists, labels, countries)', true],
     ['wikipedia', 'Wikipedia extract', false],
+    ['compact-header', 'Compact header: logo icon, menus on one line, language menu on the main page only', true],
+    ['compact-release', 'Release pages: no Rating column, Credits behind one show button', true],
     ['hide-tabs', 'Hide the Tags, Change data quality, View annotation history and Play on ListenBrainz tabs', true],
     ['link-icons', 'External links as site icons in Relationships', true],
     ['sidebar:buttons', 'Play on ListenBrainz (tabs line) and other scripts\' boxes (ToolBox line)', true, true],
@@ -23945,13 +23949,16 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         for (const link of document.querySelectorAll('#page a[href]')) {
             if (done.has(link)) continue;
             done.add(link);
-            if (link.closest('ul.tabs, .mbtb-tools, .mbtb-mmr, #sidebar, table.details, [id$="-relationships"]') || link.classList.contains('icon')) continue;
+            // Not in the page heading (the Edit tab edits this entity) or its subheader.
+            if (link.closest('ul.tabs, .mbtb-tools, .mbtb-mmr, #sidebar, table.details, [id$="-relationships"], h1, p.subheader') || link.classList.contains('icon')) continue;
             if (!link.textContent.trim()) continue;
             let url;
             try { url = new URL(link.href, location.href); } catch { continue; }
             if (url.host !== location.host || url.search || url.hash) continue;
             const match = url.pathname.match(ENTITY);
             if (!match) continue;
+            // A link to the page's own entity: the Edit tab is already there.
+            if (location.pathname.toLowerCase().startsWith(`/${match[1].toLowerCase()}/${match[2].toLowerCase()}`)) continue;
             const pencil = document.createElement('a');
             pencil.className = 'icon edit-item mbtb-edit-pencil';
             pencil.href = `/${match[1].toLowerCase()}/${match[2].toLowerCase()}/edit`;
@@ -23969,6 +23976,93 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         queued = true;
         requestAnimationFrame(() => { queued = false; add(); });
     }).observe(document.querySelector('#page') || document.body, { childList: true, subtree: true });
+})();
+
+// Compact header: the logo without its text, the site menus (About us,
+// Products, Search, Editing, Documentation) on the account menu's line, the
+// language menu only on the main page. Table cells centred vertically.
+(() => {
+    if (!MBTB_ON_MB || !mbtbLayoutSetting('compact-header')) return;
+    const style = document.createElement('style');
+    style.textContent = `
+        .header a.logo { display: inline-block; width: 26px; overflow: hidden; vertical-align: top; }
+        .header img.logo { max-width: none; margin-top: 5px; }
+        .header .right { width: calc(100% - 52px); }
+        .header .right .top ul.menu > li.mbtb-site-menu { font-size: .9rem; }
+        #content table.tbl > tbody > tr > td, #content table.tbl > thead > tr > th { vertical-align: middle; }`;
+    document.head.append(style);
+    const accountMenu = document.querySelector('.header .right .top .links-container ul.menu');
+    const siteMenu = document.querySelector('.header .right .bottom ul.menu');
+    if (!accountMenu || !siteMenu) return;
+    const mainPage = location.pathname === '/';
+    for (const item of [...siteMenu.children]) {
+        if (item.classList.contains('language-selector')) {
+            if (!mainPage) item.classList.add('mbtb-hidden');
+            continue;
+        }
+        item.classList.add('mbtb-site-menu');
+        accountMenu.append(item);
+    }
+    if (!mainPage) siteMenu.closest('.bottom').classList.add('mbtb-hidden');
+})();
+
+// Release page: no Rating column; the Credits section behind one show button,
+// except release-group links (singles/EPs, included in) and manufacturing.
+(() => {
+    if (!MBTB_ON_MB || !MBTB_IS_RELEASE_PAGE || !mbtbLayoutSetting('compact-release')) return;
+    const style = document.createElement('style');
+    style.textContent = `
+        table.tbl.medium th.rating, table.tbl.medium td.rating { display: none; }
+        .mbtb-credit-hidden { display: none !important; }
+        button.mbtb-credits-toggle { font-size: 12px; font-weight: normal; margin-left: .5em; vertical-align: middle; }`;
+    document.head.append(style);
+    const KEEP = /^(?:associated singles\/EPs|single\/EP which was taken from|included in|.*manufactur)/i;
+    let expanded = false;
+    let toggle = null;
+    function apply() {
+        const heading = [...document.querySelectorAll('#content h2')].find(h2 => /^Credits\b/.test(h2.firstChild?.textContent?.trim() || ''));
+        if (!heading) return;
+        if (!toggle || !toggle.isConnected) {
+            toggle = mbtbEl('button', { type: 'button', className: 'btn-link mbtb-credits-toggle',
+                onclick: () => { expanded = !expanded; apply(); } });
+            heading.append(toggle);
+        }
+        let hidden = 0;
+        const sections = heading.parentElement.querySelectorAll(':scope > .bottom-credits, :scope > [id$="-relationships"]');
+        for (const section of sections) {
+            for (const table of section.querySelectorAll(':scope > table')) {
+                let shown = 0;
+                for (const row of table.querySelectorAll(':scope > tbody > tr')) {
+                    const label = row.querySelector(':scope > th')?.textContent.replace(/\s+/g, ' ').trim() || '';
+                    const hide = !expanded && !KEEP.test(label);
+                    row.classList.toggle('mbtb-credit-hidden', hide);
+                    if (hide && !row.classList.contains('mbtb-hidden')) hidden++;
+                    if (!hide && !row.classList.contains('mbtb-hidden')) shown++;
+                }
+                table.classList.toggle('mbtb-credit-hidden', !shown);
+            }
+            // A heading ("Medium 1 (CD)", "Release group") without visible rows under it.
+            for (const title of section.querySelectorAll(':scope > h3')) {
+                let next = title.nextElementSibling;
+                let any = false;
+                while (next && next.tagName !== 'H3') {
+                    if (!next.classList.contains('mbtb-credit-hidden')) any = true;
+                    next = next.nextElementSibling;
+                }
+                title.classList.toggle('mbtb-credit-hidden', !any);
+            }
+        }
+        const text = expanded ? 'hide' : `show all (${hidden})`;
+        if (toggle.textContent !== text) toggle.textContent = text;
+        toggle.hidden = !expanded && !hidden;
+    }
+    apply();
+    let queued = false;
+    new MutationObserver(() => {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(() => { queued = false; apply(); });
+    }).observe(document.querySelector('#content') || document.body, { childList: true, subtree: true });
 })();
 
 
