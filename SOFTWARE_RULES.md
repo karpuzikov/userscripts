@@ -249,15 +249,12 @@ A first-time user must be able to understand every core UI element without prior
 
 This is a mandatory global rule for **all current and future MusicBrainz-related software**, including userscripts, desktop tools, importers, matchers, lookup utilities, and any other software that sends requests to MusicBrainz.
 
-- Any MusicBrainz HTTP request that receives **HTTP 503 Service Unavailable** must automatically retry.
-- 503 retries are **unlimited**. Do not stop after a fixed attempt count.
-- Continue retrying until MusicBrainz returns a response whose status is not 503.
-- Respect the `Retry-After` response header when MusicBrainz provides one.
-- When `Retry-After` is absent or invalid, wait at least 5 seconds before retrying to avoid hammering the service.
-- Once a non-503 response is received, resume the software's normal handling for that status. Do not turn permanent 404/400/etc. responses into infinite retry loops.
-- A timeout, network failure, 429, or other status may use its own existing policy, but **503 must never fail permanently because an attempt limit was reached**.
+- **Never give up on a MusicBrainz request.** (User's explicit, permanent order, 2026-12-08: "you repeat it in one second until you get an answer".) Any MusicBrainz request that does not get an answer is retried **every 1 second**, with **no attempt limit**, until MusicBrainz answers.
+- "No answer" means: network failure, timeout, HTTP 429, HTTP 503, or any other 5xx. None of these may ever end in a failure.
+- Never show the user "failed", "error", "not found", "busy" or similar status for a MusicBrainz request that went unanswered; keep the loading state until the answer arrives.
+- A real answer (2xx, or a 4xx such as 404 meaning the entity does not exist) is handled as data, silently; it is not a reason to show an error.
 - This rule applies to every MusicBrainz request path, not only primary API calls. It includes Web Service requests, same-origin MusicBrainz helper endpoints, edit-preview/data requests, URL lookups, artist/recording/release lookups, and MusicBrainz requests made through `fetch`, XHR, `GM_xmlhttpRequest`, or equivalent clients.
-- New MusicBrainz-related code must use a shared 503-retry helper or equivalent centralized mechanism wherever practical so individual features cannot silently omit this behavior.
+- All MusicBrainz-related code must go through one shared retry layer (in a userscript: a top-of-file wrapper that shadows `fetch` and `GM_xmlhttpRequest` for MusicBrainz URLs), so no feature can omit this behavior.
 
 ## Userscript distribution and update integrity
 
