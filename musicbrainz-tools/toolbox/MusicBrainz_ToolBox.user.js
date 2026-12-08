@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.128
+// @version      1.0.129
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -10332,8 +10332,9 @@ function mbtbNote(current, what, url) {
                     'th.' + HEAD_CLASS + ' { white-space: nowrap; }',
                     'td.' + CELL_CLASS + ' { white-space: normal; min-width: 20px; }',
                     // At most 4 logos on a line; more wrap onto the next one.
-                    'td.' + CELL_CLASS + ' .mbtb-rel-grid { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; }',
+                    'td.' + CELL_CLASS + ' .mbtb-rel-grid { display: grid; grid-template-columns: repeat(4, 20px); justify-content: start; }',
                     'td.' + CELL_CLASS + ' a { display: inline-block; margin: 2px; vertical-align: middle; }',
+                    'td.' + CELL_CLASS + ' .mbtb-rel-grid a { margin: 2px 4px 2px 0; }',
                     'td.' + CELL_CLASS + ' span.favicon { display: inline-block; width: 16px; height: 16px; vertical-align: middle; }',
                     'td.' + CELL_CLASS + ' .mbtb-rel-ended { opacity: .28; }',
                     'td.' + CELL_CLASS + ' .mbtb-rel-generic {',
@@ -10360,7 +10361,6 @@ function mbtbNote(current, what, url) {
                 if (type === 'amazon asin') return 'amazon';
                 if (type === 'discogs') return 'discogs';
                 if (type === 'imdb') return 'imdb';
-                if (type === 'lyrics') return 'lyrics';
                 if (type === 'secondhandsongs') return 'secondhandsongs';
                 if (type === 'vgmdb') return 'vgmdb';
                 if (type === 'wikidata') return 'wikidata';
@@ -10551,6 +10551,36 @@ function mbtbNote(current, what, url) {
                 return cellsByMbid;
             }
 
+            // Whether MusicBrainz's icon stylesheet has "<name>-favicon".
+            const faviconKnown = new Map();
+            function faviconExists(name) {
+                if (!faviconKnown.has(name)) {
+                    const probe = document.createElement('span');
+                    probe.className = name + '-favicon';
+                    probe.style.cssText = 'position:absolute;visibility:hidden';
+                    document.body.appendChild(probe);
+                    faviconKnown.set(name, getComputedStyle(probe).backgroundImage !== 'none');
+                    probe.remove();
+                }
+                return faviconKnown.get(name);
+            }
+
+            // The site's MusicBrainz icon from its host name (musik-sammler.de
+            // -> musiksammler, offiziellecharts.de -> offiziellecharts, ...).
+            function siteFavicon(targetUrl) {
+                let host = '';
+                try { host = new URL(targetUrl).hostname.toLowerCase().replace(/^www[.]/, ''); } catch { return ''; }
+                const special = { 'x.com': 'twitter', 'last.fm': 'lastfm', 'setlist.fm': 'setlistfm',
+                    'store.steampowered.com': 'steamdb', 'itunes.apple.com': 'itunes' };
+                if (special[host] && faviconExists(special[host])) return special[host];
+                const labels = host.split('.');
+                for (let i = labels.length - 2; i >= 0; i--) {
+                    const name = labels[i].replace(/-/g, '');
+                    if (name && faviconExists(name)) return name;
+                }
+                return '';
+            }
+
             function addUrlRelationship(cell, relation) {
                 const targetUrl = relation?.url?.resource;
                 if (!targetUrl) return;
@@ -10563,7 +10593,9 @@ function mbtbNote(current, what, url) {
                     ': ' + targetUrl;
                 link.setAttribute('aria-label', link.title);
 
-                const iconClass = relationIconClass(relation, targetUrl);
+                let iconClass = relationIconClass(relation, targetUrl);
+                // Sites without their own icon get MusicBrainz's generic one, as in the sidebar.
+                if (!iconClass || !faviconExists(iconClass)) iconClass = siteFavicon(targetUrl) || 'no';
                 if (iconClass) {
                     const icon = document.createElement('span');
                     icon.className =
@@ -10578,7 +10610,35 @@ function mbtbNote(current, what, url) {
                 cell.appendChild(link);
             }
 
-            function addMusicBrainzRelationship(cell, relation) {
+            // One MusicBrainz icon per relationship type ("single from",
+            // "remaster"): its title lists every target; with several targets
+            // it opens the row's own page, where all of them are listed.
+            function addMusicBrainzRelationship(cell, relation, entity) {
+                const targetType = String(relation?.['target-type'] || '');
+                const target = relation?.[targetType];
+                const allowed =
+                    (targetType === 'release_group' && relation.type === 'single from') ||
+                    (targetType === 'release' && relation.type === 'remaster');
+                if (!allowed || !target?.id) return;
+                const existing = [...cell.querySelectorAll('a.mbtb-rel-mb')]
+                    .find(link => link.dataset.relType === relation.type);
+                if (!existing) {
+                    addOneMusicBrainzRelationship(cell, relation);
+                    const added = cell.lastElementChild;
+                    added.dataset.relType = relation.type;
+                    added.dataset.names = String(target.title || target.name || target.id);
+                    added.title = relation.type + ': ' + added.dataset.names;
+                    added.setAttribute('aria-label', added.title);
+                    return;
+                }
+                existing.dataset.names += '\n' + String(target.title || target.name || target.id);
+                existing.title = relation.type + ':\n' + existing.dataset.names;
+                existing.setAttribute('aria-label', existing.title);
+                // Release groups carry "primary-type"; releases do not.
+                if (entity?.id) existing.href = '/' + ('primary-type' in entity ? 'release-group' : 'release') + '/' + entity.id;
+            }
+
+            function addOneMusicBrainzRelationship(cell, relation) {
                 const targetType = String(relation?.['target-type'] || '');
                 const normalizedType = targetType.replace('_', '-');
                 const allowed =
@@ -10642,7 +10702,7 @@ function mbtbNote(current, what, url) {
                             seen.add(key);
                             addUrlRelationship(grid, relation);
                         } else {
-                            addMusicBrainzRelationship(grid, relation);
+                            addMusicBrainzRelationship(grid, relation, entity);
                         }
                     }
                     if (grid.childElementCount) cell.appendChild(grid);
