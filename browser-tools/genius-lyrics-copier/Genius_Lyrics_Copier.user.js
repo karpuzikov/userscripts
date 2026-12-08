@@ -1,6 +1,7 @@
 // ==UserScript==
 // @name         Genius Lyrics Copier
-// @version      1.9
+// @version      1.9.1
+// @description  Copies clean lyrics from Genius with one click.
 // @match        https://genius.com/*
 // @grant        GM_setClipboard
 // ==/UserScript==
