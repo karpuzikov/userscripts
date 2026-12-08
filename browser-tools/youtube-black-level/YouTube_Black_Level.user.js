@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube - Black Level
 // @namespace    youtube-black-level
-// @version      1.1.0
+// @version      1.2.0
 // @description  Adds a Black level item to the YouTube player settings menu to fix washed-out blacks; remembered per video, with the channel's last value as default.
 // @match        https://www.youtube.com/*
 // @run-at       document-idle
@@ -12,10 +12,17 @@
 
 (() => {
     'use strict';
-    const ITEM = 'ybl-item', KEY = 'ybl:', MAX = 20, STEP = 2;
+    const ITEM = 'ybl-item', KEY = 'ybl:', MAX = 20;
     const SVG = 'http://www.w3.org/2000/svg';
     const style = document.createElement('style');
     document.head.append(style);
+    const ui = document.createElement('style');
+    ui.textContent = `#ybl-item .ytp-menuitem-content{display:flex;align-items:center;justify-content:flex-end;gap:2px}
+#ybl-item .ybl-btn{width:24px;height:24px;padding:0;border:0;border-radius:50%;background:none;color:inherit;font:inherit;font-size:18px;line-height:24px;cursor:pointer}
+#ybl-item .ybl-btn:hover{background:rgba(255,255,255,.1)}
+#ybl-item .ybl-btn:disabled{opacity:.3;cursor:default;background:none}
+#ybl-item .ybl-val{min-width:3.2em;text-align:center}`;
+    document.head.append(ui);
     // Tampermonkey storage survives clearing the browser cache and site data; localStorage is the fallback.
     const store = typeof GM_getValue === 'function'
         ? { get: k => GM_getValue(k, null), set: (k, v) => GM_setValue(k, v) }
@@ -35,7 +42,9 @@
         } else style.textContent = '';
         const item = document.getElementById(ITEM);
         if (item) {
-            item.querySelector('.ytp-menuitem-content').textContent = text();
+            item.querySelector('.ybl-val').textContent = text();
+            item.querySelector('.ybl-dec').disabled = level <= 0;
+            item.querySelector('.ybl-inc').disabled = level >= MAX;
             item.setAttribute('aria-label', `Black level ${text()}`);
         }
     }
@@ -90,12 +99,19 @@
         path.setAttribute('fill', 'white');
         svg.append(path);
         icon.append(svg);
-        item.append(icon, el('div', 'ytp-menuitem-label', 'Black level'), el('div', 'ytp-menuitem-content', text()));
-        item.title = 'Click: +2%  ·  Scroll / ←→: ±1%';
-        item.addEventListener('click', e => {
-            e.stopPropagation();
-            set(level >= MAX ? 0 : level + STEP);
-        });
+        const content = el('div', 'ytp-menuitem-content');
+        const button = (cls, label, d) => {
+            const b = el('button', `ybl-btn ${cls}`, label === 'Decrease' ? '−' : '+');
+            b.type = 'button';
+            b.tabIndex = -1;
+            b.setAttribute('aria-label', `${label} black level`);
+            b.addEventListener('click', () => set(level + d));
+            return b;
+        };
+        content.append(button('ybl-dec', 'Decrease', -1), el('span', 'ybl-val', text()), button('ybl-inc', 'Increase', 1));
+        item.append(icon, el('div', 'ytp-menuitem-label', 'Black level'), content);
+        item.title = 'Scroll / ←→: ±1%';
+        item.addEventListener('click', e => e.stopPropagation());
         item.addEventListener('wheel', e => {
             e.preventDefault();
             e.stopPropagation();
