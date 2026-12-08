@@ -393,3 +393,7 @@ This rule applies to all current and future ComfyUI workflows created or updated
 ## MusicBrainz edit notes - mandatory
 
 Every MusicBrainz script must say in the edit note what it did, in plain words, so other editors understand the edit. A script link alone is not enough.
+
+## No full-row elements
+
+No added element may ever take a whole row by itself: no button, panel, box, status line or anything else, in any project (MusicBrainz-related or not), unless the user explicitly asks otherwise. Place it inline beside existing content; a large panel opens as a dropdown/popover, never as a new row.
