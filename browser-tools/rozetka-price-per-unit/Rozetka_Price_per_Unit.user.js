@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Price Per Unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.14.2
+// @version      0.15.0
 // @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki, Sinsay, Reserved, Cropp, House and New Yorker catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
@@ -164,8 +164,8 @@
     const EVA_OPTION_ATTRIBUTE = 'data-price-per-unit-option';
     const EVA_SORT_LABEL_ATTRIBUTE = 'data-price-per-unit-sorted';
     const TEXTS = {
-        uk: { pricePer: 'Ціна за', cheapestPer: 'Дешевші за', placeholder: 'GB, л, кг, шт, рулон' },
-        ru: { pricePer: 'Цена за', cheapestPer: 'Дешевле за', placeholder: 'GB, л, кг, шт, рулон' },
+        uk: { pricePer: 'Ціна за', cheapestPer: 'Дешевші за', placeholder: 'л, кг, шт…' },
+        ru: { pricePer: 'Цена за', cheapestPer: 'Дешевле за', placeholder: 'л, кг, шт…' },
     };
     // Ukrainian pages live under /ua/ (Rozetka, EVA) or /ukr/ (Brain). Read live: the language switch does not reload.
     const pageLanguage = () => {
@@ -226,69 +226,59 @@
 
     const style = document.createElement('style');
     style.textContent = `
+        /* One inline control beside the shop's own sort; its look comes from the shop (see applyNativeLook). */
         #${PRICE_PER_UNIT_INPUT_ID}-row {
-            display: flex;
-            flex-wrap: wrap;
+            display: inline-flex;
+            flex: none;
             align-items: center;
             gap: 8px;
-            margin: 8px 0;
-            padding: 8px;
-            background: #1E2329;
-            border-radius: 8px;
-            font-family: Inter, -apple-system, "Segoe UI", Roboto, sans-serif;
-            font-size: 14px;
-            font-weight: 600;
-            color: #FFFFFF;
-        }
-        #${PRICE_PER_UNIT_INPUT_ID}-row label { display: flex; align-items: center; gap: 8px; width: 100%; }
-        #${PRICE_PER_UNIT_INPUT_ID} {
-            flex: 1;
-            min-width: 0;
-            height: 32px;
-            padding: 0 8px;
-            background: #2B3139;
-            border: 1px solid #474D57;
-            border-radius: 6px;
-            color: #EAECEF;
-            font: inherit;
+            margin: 0 12px;
+            font-family: var(--ppu-font, inherit);
+            font-size: var(--ppu-size, 14px);
             font-weight: 400;
+            line-height: 1.2;
+            color: var(--ppu-color, inherit);
+            white-space: nowrap;
+            vertical-align: middle;
         }
-        #${PRICE_PER_UNIT_INPUT_ID}::placeholder { color: #848E9C; }
-        #${PRICE_PER_UNIT_INPUT_ID}:focus { outline: none; box-shadow: 0 0 0 2px rgba(59,130,246,.5); }
+        #${PRICE_PER_UNIT_INPUT_ID}-row label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font: inherit; color: inherit; text-transform: none; }
+        #${PRICE_PER_UNIT_INPUT_ID},
+        #${PRICE_PER_UNIT_INPUT_ID}-units button {
+            box-sizing: border-box;
+            height: var(--ppu-height, 32px);
+            margin: 0;
+            background: transparent;
+            border: 1px solid var(--ppu-line, #ccc);
+            border-radius: var(--ppu-radius, 4px);
+            color: inherit;
+            font: inherit;
+        }
+        #${PRICE_PER_UNIT_INPUT_ID} { width: 9ch; padding: 0 8px; }
+        #${PRICE_PER_UNIT_INPUT_ID}::placeholder { color: inherit; opacity: .45; }
+        #${PRICE_PER_UNIT_INPUT_ID}:focus { outline: none; border-color: currentColor; }
+        #${PRICE_PER_UNIT_INPUT_ID}-units,
+        #${PRICE_PER_UNIT_INPUT_ID}-units > div { display: inline-flex; align-items: center; gap: 4px; }
+        #${PRICE_PER_UNIT_INPUT_ID}-units { gap: 8px; }
+        #${PRICE_PER_UNIT_INPUT_ID}-units:empty { display: none; }
+        #${PRICE_PER_UNIT_INPUT_ID}-units button { min-width: var(--ppu-height, 32px); padding: 0 8px; cursor: pointer; }
+        #${PRICE_PER_UNIT_INPUT_ID}-units button[aria-pressed="true"] { border-color: currentColor; font-weight: 600; }
+        #${PRICE_PER_UNIT_INPUT_ID}-units button:focus-visible { outline: 1px solid currentColor; outline-offset: 1px; }
+        /* The badge reads as the shop's own small print under the price. */
         [${PRICE_PER_UNIT_BADGE_ATTRIBUTE}]::after {
             content: attr(${PRICE_PER_UNIT_BADGE_ATTRIBUTE});
             display: table;
-            margin-top: 4px;
-            padding: 4px 6px;
-            background: #1E2329;
-            border-radius: 4px;
-            color: #C6F432;
-            font-family: "JetBrains Mono", ui-monospace, Consolas, monospace;
+            margin-top: 2px;
+            color: #6f6f6f;
+            font-family: inherit;
             font-size: 12px;
-            font-weight: 500;
-            line-height: 1.2;
+            font-weight: 400;
+            line-height: 1.3;
+            letter-spacing: normal;
+            text-decoration: none;
+            text-transform: none;
             font-variant-numeric: tabular-nums;
             white-space: nowrap;
         }
-        #${PRICE_PER_UNIT_INPUT_ID}-units { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
-        #${PRICE_PER_UNIT_INPUT_ID}-units > div { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
-        #${PRICE_PER_UNIT_INPUT_ID}-units:empty { display: none; }
-        #${PRICE_PER_UNIT_INPUT_ID}-units button {
-            min-height: 32px;
-            padding: 0 12px;
-            background: #2B3139;
-            border: 1px solid #474D57;
-            border-radius: 6px;
-            color: #EAECEF;
-            font: inherit;
-            cursor: pointer;
-        }
-        #${PRICE_PER_UNIT_INPUT_ID}-units button[aria-pressed="true"] { border-color: #C6F432; color: #C6F432; }
-        #${PRICE_PER_UNIT_INPUT_ID}-units button:focus-visible { outline: 2px solid #3B82F6; }
-        #${PRICE_PER_UNIT_INPUT_ID}-row:has(+ #categoryProducts),
-        #${PRICE_PER_UNIT_INPUT_ID}-row:has(+ [class*="algolia-products-container"]),
-        #${PRICE_PER_UNIT_INPUT_ID}-row:has(+ [class*="_grid-container_"]),
-        .product-list #${PRICE_PER_UNIT_INPUT_ID}-row { max-width: 360px; margin: 8px 16px; }
         /* Reserved's search tiles have fixed text heights; the badge needs room. */
         [class*="algolia-products-container"] figcaption,
         [class*="algolia-products-container"] figcaption [class*="Wrapper"],
@@ -316,25 +306,65 @@
         return area && Object.keys(area).some((key) => key.startsWith('__react')) ? area : null;
     }
 
-    function mountPricePerUnitInput() {
-        const filters = document.querySelector('nav[data-testid="catalog_sidebar"] rz-filter-stack');
-        const hydratedFilters = filters?.hasAttribute('ngh') ? null : filters;
-        const otherAnchor = IS_BRAIN ? document.querySelector('.br-sidebar .filters-lg') : hydratedFilters;
-        const siteAnchor = IS_EVA ? findEvaFilters() : otherAnchor;
-        const clothingAnchor = IS_LPP ? findHydrated('#categoryProducts') : findHydrated('.product-list__content-area');
-        const shopAnchor = IS_LCW || IS_LPP ? clothingAnchor : siteAnchor;
-        const anchor = IS_NEWYORKER ? document.querySelector('[class*="_grid-container_"]') : shopAnchor;
-        const searchGrid = IS_LPP ? document.querySelector(LPP_SEARCH_GRID) : null;
-        const mounted = document.getElementById(`${PRICE_PER_UNIT_INPUT_ID}-row`);
-        // Search opens over any page, so the field follows it there and back.
-        if (mounted && IS_LPP && (searchGrid || anchor) && mounted.nextElementSibling !== (searchGrid || anchor)) {
-            (searchGrid || anchor).before(mounted);
+    // Where the field goes on each shop: right beside its own sort control, and which control it imitates.
+    function findPlacement() {
+        const find = (selector) => document.querySelector(selector);
+        if (IS_NEWYORKER) {
+            const settings = find('[class*="_header-inner-container-desktop_"] > [class*="_settings_"]');
+            return settings && { anchor: settings, before: true, look: find('[class*="_desktop_"] [class*="_filter_"]') || settings };
         }
-        // Same rule as Rozetka - Only in stock: never insert DOM before the framework hydrates the filters.
-        if (!(searchGrid || anchor) || mounted) return;
+        if (IS_LPP) {
+            const searchSort = find(LPP_SEARCH_GRID) && find('[data-testid="sorting"]');
+            if (searchSort) return { anchor: searchSort, before: true, look: searchSort.querySelector('.ds-dropdown-text') || searchSort };
+            if (!findHydrated('#categoryProducts')) return null;
+            const toggle = find('[data-testid="sort-toggle"]');
+            if (toggle) {
+                // Sinsay: after the sort, styled like the filter pills next to it.
+                const group = toggle.closest('[class*="StyledGroupWrapper"] > *');
+                return group && { anchor: group, before: false, look: find('[data-testid^="quick-filter-"]') || toggle };
+            }
+            const filters = find('#categoryFilters');
+            return filters && { anchor: filters, before: false, look: filters.querySelector('label') || filters };
+        }
+        if (IS_LCW) {
+            const toggle = findHydrated('.product-list__content-area') && find('.product-list__top-bar .filter-area__toggle-button');
+            return toggle && { anchor: toggle, before: true, look: toggle };
+        }
+        if (IS_BRAIN) {
+            const menu = [...document.querySelectorAll('.sort-menu')].find((element) => element.offsetWidth);
+            return menu && { anchor: menu, before: true, look: menu.querySelector('.sort-button-prev') || menu };
+        }
+        if (IS_EVA) {
+            const sort = findEvaFilters() && find('[data-testid="sort-select-desktop"]');
+            return sort && { anchor: sort, before: true, look: sort.querySelector('[data-part="trigger"]') || sort };
+        }
+        // Same rule as Rozetka - Only in stock: never insert DOM before Angular hydrates the page.
+        const select = find('select#sort');
+        if (!select || select.closest('[ngh]')) return null;
+        return { anchor: select.closest('.settings-item') || select.parentElement, before: true, look: select };
+    }
 
+    // Copies the shop's font, colour, border and height from the control the field sits next to.
+    function applyNativeLook(row, look) {
+        const style = getComputedStyle(look);
+        const hasBorder = parseFloat(style.borderTopWidth) > 0;
+        const height = Math.min(40, Math.max(28, look.offsetHeight || 0));
+        const text = [
+            `--ppu-font: ${style.fontFamily}`,
+            `--ppu-size: ${style.fontSize}`,
+            `--ppu-color: ${style.color}`,
+            `--ppu-line: ${hasBorder ? style.borderTopColor : 'color-mix(in srgb, currentColor 30%, transparent)'}`,
+            `--ppu-radius: ${parseFloat(style.borderTopLeftRadius) > 0 ? style.borderTopLeftRadius : '4px'}`,
+            `--ppu-height: ${height}px`,
+        ].join('; ');
+        if (row.getAttribute('style') !== text) row.setAttribute('style', text);
+    }
+
+    function createPricePerUnitRow() {
         const row = document.createElement('div');
         row.id = `${PRICE_PER_UNIT_INPUT_ID}-row`;
+        // New Yorker's header is one big button; clicks in the field must not reach it.
+        row.addEventListener('click', (event) => event.stopPropagation());
         const unitLabel = document.createElement('label');
         unitLabel.textContent = texts().pricePer;
         const input = document.createElement('input');
@@ -355,8 +385,21 @@
             saveTypedUnit(unit);
         });
         row.append(unitLabel, suggestions);
-        // Stay outside Angular's own filter stack, which it controls on updates.
-        (searchGrid || anchor).before(row);
+        return row;
+    }
+
+    function mountPricePerUnitInput() {
+        const placement = findPlacement();
+        if (!placement) return;
+        const row = document.getElementById(`${PRICE_PER_UNIT_INPUT_ID}-row`) || createPricePerUnitRow();
+        const { anchor, before, look } = placement;
+        // Move only when out of place (Reserved's search opens over the page); every move wakes the observer.
+        const neighbour = before ? anchor.previousElementSibling : anchor.nextElementSibling;
+        if (neighbour !== row) {
+            if (before) anchor.before(row);
+            else anchor.after(row);
+        }
+        applyNativeLook(row, look);
     }
 
     const detailsById = new Map();

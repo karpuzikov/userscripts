@@ -1,7 +1,7 @@
 # Price Per Unit - Continuity
 
 ## Product
-- Version: 0.14.2 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.15.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -87,3 +87,9 @@
 
 ## Rename (0.14.1, 2026-12-08)
 - Shown name is now "Price Per Unit" (0.14.2). Folder, file name, update URLs and storage keys keep "rozetka" so installed copies keep updating and keep saved units.
+
+## Native look (0.15.0, 2026-12-08)
+- The field is one inline control right beside each shop's own sort (findPlacement); it never takes a full line.
+- applyNativeLook copies font, colour, border colour, radius and height from the shop control next to it (Sinsay: its quick-filter pills, radius 999px).
+- Badges are small grey text under the price, in the page font.
+- Live-checked at 1400px: Rozetka, Brain, LC Waikiki, Sinsay, Cropp, Reserved category and search, New Yorker. EVA (Cloudflare) and House (same code as Reserved) not seen.
