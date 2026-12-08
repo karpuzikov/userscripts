@@ -229,3 +229,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.114: a release link pasted into any release group field (relationship dialogs, series, etc.) is swapped for its release group.
 - 1.0.115: release group pages propose "single from" connections (singles/EPs <-> albums sharing a recording) with a prefilled edit link and edit note.
 - 1.0.116: Add cover art gets Tidal covers through Harmony (seeded links, ECAU "Import from Tidal", pasted links) when tidal.com is blocked.
+- 1.0.117: Tidal covers fetched through Harmony are marked Front, like ECAU does for seeded images.
