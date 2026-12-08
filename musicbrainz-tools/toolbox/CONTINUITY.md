@@ -225,3 +225,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.110: censored titles (F**k = Fuck) are not flagged as wrong links.
 - 1.0.111: release editor adds a short Beatport release link (https://www.beatport.com/release/-/<id>) next to a full one, with an edit note.
 - 1.0.112: Add release copies the artist credit of a chosen release group to the release (MusicBrainz only did this for an empty artist), with an edit note.
+- 1.0.113: pasting a release link into the release editor's "Release group:" field selects that release's release group.
