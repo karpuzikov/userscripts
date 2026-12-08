@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.131
+// @version      1.0.132
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23625,7 +23625,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_regist
         for (const link of document.querySelectorAll('#page a[href]')) {
             if (done.has(link)) continue;
             done.add(link);
-            if (link.closest('ul.tabs, .mbtb-topbar, #sidebar') || link.classList.contains('icon')) continue;
+            if (link.closest('ul.tabs, .mbtb-topbar, #sidebar, table.details, [id$="-relationships"]') || link.classList.contains('icon')) continue;
             if (!link.textContent.trim()) continue;
             let url;
             try { url = new URL(link.href, location.href); } catch { continue; }
