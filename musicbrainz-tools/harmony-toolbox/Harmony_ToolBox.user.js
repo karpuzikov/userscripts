@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Harmony ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.11
+// @version      1.0.12
 // @description  Combines Harmony ISRC copying and one-click MusicBrainz external-ID linking.
 // @author       karpuzikov
 // @license      MIT
@@ -25,7 +25,7 @@
 (() => {
     'use strict';
 
-    const CURRENT_VERSION = '1.0.11';
+    const CURRENT_VERSION = '1.0.12';
     const CHECK_KEY = 'harmony-toolbox-self-update-check-v1';
     const CHECK_INTERVAL = 10 * 60 * 1000;
     const META_API =
@@ -1470,4 +1470,41 @@
         log('failed', error);
         say(`Recording lookup by ISRC failed: ${error.message}. Tracks will be imported as new recordings.`);
     }).finally(() => { done = true; log('done'); });
+})();
+
+// Tidal covers for Enhanced Cover Art Uploads (ECAU): its "+ Add Cover Art"
+// link seeds the Tidal album page, which ECAU reads through Tidal's API (blocked
+// in some countries). Seed the cover image itself (resources.tidal.com) instead.
+(() => {
+    'use strict';
+    if (location.hostname !== 'harmony.pulsewidth.org.uk' && location.hostname !== 'harmony.mybrainz.dev') return;
+    const TIDAL_ALBUM = /^https?:\/\/(?:www\.|listen\.|store\.)?tidal\.com\/(?:browse\/)?album\/\d+/i;
+
+    function fix() {
+        for (const link of document.querySelectorAll('figure.cover-image a.label[href*="/add-cover-art"]')) {
+            const url = new URL(link.href);
+            const figure = link.closest('figure');
+            const image = [figure.querySelector('a[href*="resources.tidal.com/images/"]')?.href,
+                figure.querySelector('img[src*="resources.tidal.com/images/"]')?.src].find(Boolean);
+            if (!image) continue;
+            let changed = false;
+            for (const [key, value] of [...url.searchParams]) {
+                if (/^x_seed\.image\.\d+\.url$/.test(key) && TIDAL_ALBUM.test(value)) {
+                    url.searchParams.set(key, image.replace(/\/\d+x\d+\.(?:jpg|png)$/, '/origin.jpg'));
+                    if (!url.searchParams.has(key.replace(/url$/, 'types'))) {
+                        url.searchParams.set(key.replace(/url$/, 'types'), '[1]');
+                    }
+                    changed = true;
+                }
+            }
+            if (changed) {
+                link.href = url.href;
+                link.title = 'Seeds the Tidal image file directly (Harmony ToolBox), ' +
+                    'so Enhanced Cover Art Uploads does not need tidal.com.';
+            }
+        }
+    }
+
+    fix();
+    new MutationObserver(fix).observe(document.body, { childList: true, subtree: true });
 })();
