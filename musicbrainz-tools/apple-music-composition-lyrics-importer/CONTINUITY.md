@@ -136,3 +136,4 @@
 
 - Edit notes say what the script did.
 - 2.3.25 (2026-12-08): every MusicBrainz request goes through one retry layer and is retried every 1 s, with no limit, until MusicBrainz answers (network error, timeout, 429, 5xx are not answers); never show "failed"/"error" for one. See `/SOFTWARE_RULES.md`.
+- 2.3.27: Edit notes in the short style: "Matched by…", "Added: …", script link.

@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.145
+// @version      1.0.146
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -1108,9 +1108,9 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
         function appendScriptLinkToEditNote() {
             const textarea = document.querySelector('#edit-note-text, textarea.edit-note');
-            if (!textarea || textarea.value.includes('Removed all external links.')) return;
+            if (!textarea || textarea.value.includes('Removed: all external links')) return;
     
-            const newNote = mbtbNote(textarea.value, 'Removed all external links.', SCRIPT_URL);
+            const newNote = mbtbNote(textarea.value, 'Removed: all external links', SCRIPT_URL);
     
             const setter = Object.getOwnPropertyDescriptor(
                 HTMLTextAreaElement.prototype,
@@ -1265,9 +1265,9 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
         function appendScriptLinkToEditNote() {
             const textarea = document.querySelector('#edit-note-text, textarea.edit-note');
-            if (!textarea || textarea.value.includes('Copied the first release event date to the other release events.')) return;
+            if (!textarea || textarea.value.includes('Changed: the other release events to the date of the first one')) return;
     
-            const newNote = mbtbNote(textarea.value, 'Copied the first release event date to the other release events.', SCRIPT_URL);
+            const newNote = mbtbNote(textarea.value, 'Changed: the other release events to the date of the first one', SCRIPT_URL);
     
             const setter = Object.getOwnPropertyDescriptor(
                 HTMLTextAreaElement.prototype,
@@ -1370,9 +1370,9 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
         function appendScriptLinkToEditNote() {
             const textarea = document.querySelector('#edit-note-text, textarea.edit-note');
-            if (!textarea || textarea.value.includes('Replaced the release events with a single Worldwide event on the same date.')) return;
+            if (!textarea || textarea.value.includes('Changed: the release events to a single Worldwide event on the same date')) return;
     
-            const newNote = mbtbNote(textarea.value, 'Replaced the release events with a single Worldwide event on the same date.', SCRIPT_URL);
+            const newNote = mbtbNote(textarea.value, 'Changed: the release events to a single Worldwide event on the same date', SCRIPT_URL);
     
             const setter = Object.getOwnPropertyDescriptor(
                 HTMLTextAreaElement.prototype,
@@ -2067,16 +2067,16 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const editNote = ed?.rootField?.editNote;
 
             if (typeof editNote === 'function') {
-                editNote(mbtbNote(editNote(), 'Applied an artist match to the other credits with the same name on this release.', SCRIPT_URL));
+                editNote(mbtbNote(editNote(), 'Changed: the other credits with the same name on this release to the same artist', SCRIPT_URL));
                 return;
             }
 
             const textarea = document.querySelector(
                 '#edit-note-text, textarea.edit-note'
             );
-            if (!textarea || textarea.value.includes('Applied an artist match to the other credits with the same name on this release.')) return;
+            if (!textarea || textarea.value.includes('Changed: the other credits with the same name on this release to the same artist')) return;
 
-            const next = mbtbNote(textarea.value, 'Applied an artist match to the other credits with the same name on this release.', SCRIPT_URL);
+            const next = mbtbNote(textarea.value, 'Changed: the other credits with the same name on this release to the same artist', SCRIPT_URL);
 
             const setter = Object.getOwnPropertyDescriptor(
                 HTMLTextAreaElement.prototype,
@@ -2663,7 +2663,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         function appendEditNote() {
             const editNote = editor()?.rootField?.editNote;
             if (typeof editNote !== 'function') return;
-            editNote(mbtbNote(editNote(), 'Removed remixers from track artist credits where the track title already credits them for the remix.', SCRIPT_URL));
+            editNote(mbtbNote(editNote(), 'Removed: the remixers from the track artist credits where the track title already credits them', SCRIPT_URL));
         }
 
         function removeDetectedRemixers() {
@@ -4045,7 +4045,6 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             duplicateNoteAdded = true;
             const editNote = ed?.rootField?.editNote;
             if (typeof editNote !== 'function') return;
-            editNote(mbtbNote(editNote(), 'Checked for duplicate pending edits before submitting.', SCRIPT_URL));
         }
     
         function ensureStatusElement() {
@@ -5897,30 +5896,31 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     );
                     if (check && correction.oldBarcode && !equalGtin(check.gtin, correction.oldBarcode)) {
                         lines.push(
-                            `Barcode mismatch with ${action.provider} (MusicBrainz: ${correction.oldBarcode}; ${action.provider}: ${check.gtin}).`
+                            `Barcode mismatch with ${action.provider} (MusicBrainz: ${correction.oldBarcode}; ${action.provider}: ${check.gtin})`,
+                            `Removed: the ${action.provider} release link`
                         );
                     } else {
                         // Never claim a barcode mismatch without readable provider evidence.
-                        lines.push(`Removed ${action.provider} release link (provider barcode evidence unavailable).`);
+                        lines.push(`Removed: the ${action.provider} release link`);
                     }
                 } else if (action.type === 'move-in') {
-                    lines.push(`Added ${action.provider} release link matching barcode ${correction.oldBarcode}.`);
+                    lines.push(`Matched by the barcode ${correction.oldBarcode}`, `Added: the ${action.provider} release link`);
                 }
             }
     
             if (correction.newBarcode) {
-                lines.push(`MusicBrainz barcode corrected: ${correction.oldBarcode} -> ${correction.newBarcode}.`);
+                lines.push(`Changed: the barcode ${correction.oldBarcode} -> ${correction.newBarcode}`);
             }
     
             if (correction.addLinks.length && !actions.some(action =>
                 action.type === 'replace-wrong-link' || action.type === 'move-in'
             )) {
-                lines.push(`Added ${correction.addLinks.length} provider release link(s) for barcode ${correction.oldBarcode}.`);
+                lines.push(`Matched by the barcode ${correction.oldBarcode}`, `Added: ${correction.addLinks.length} provider release link(s)`);
             }
     
             const distinct = [...new Set(lines)];
             if (!distinct.length) {
-                distinct.push('Checked the Digital Media release barcode against linked provider release pages.');
+                distinct.push('Checked: the barcode against the linked provider release pages');
             }
     
             return [...distinct, '', `Script: ${SCRIPT_URL}`].join('\n');
@@ -23317,7 +23317,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     }
 
     function note(ids) {
-        const what = `Added short Beatport release link(s) next to the full one: ${ids.map(SHORT).join(', ')}.`;
+        const what = `Added: the short Beatport release link ${ids.map(SHORT).join(', ')}`;
         const url = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         const editNote = page.MB?.releaseEditor?.rootField?.editNote;
         if (typeof editNote === 'function') {
@@ -23708,7 +23708,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         busy = true;
         area.disabled = true;
         submit.hidden = true;
-        const note = mbtbNote(query.get('edit-note') || '', 'Submitted with the ToolBox ISRC importer.', SCRIPT);
+        const note = mbtbNote(query.get('edit-note') || '', 'Added: the ISRCs', SCRIPT);
         let done = 0;
         const failed = [];
         for (const [gid, entry] of plan) {
@@ -24383,7 +24383,7 @@ const mbtbTicks = (() => {
         submit.disabled = true;
         tool.setStatus(`Submitting ${gids.length} edit(s)...`);
         await mbtbCreateEdits(gids.map(gid => ({ edit_type: 72, to_edit: gid, video: true })),
-            mbtbNote(note.value, `Marked ${gids.length} recording(s) of ${location.origin}/release/${MBTB_RELEASE_ID} as video.`, MBTB_SCRIPT_URL),
+            mbtbNote(note.value, `Marked: ${gids.length} recording(s) of ${location.origin}/release/${MBTB_RELEASE_ID} as video`, MBTB_SCRIPT_URL),
             votable.input.checked);
         gids.forEach(gid => video.add(gid));
         update();
@@ -24462,7 +24462,7 @@ const mbtbTicks = (() => {
         submit.disabled = true;
         tool.setStatus(`Submitting ${changed.length} edit(s)...`);
         await mbtbCreateEdits(changed.map(([gid, input]) => ({ edit_type: 72, to_edit: gid, comment: input.value.trim() })),
-            mbtbNote(note.value, `Set the comments of ${changed.length} recording(s) from ${location.origin}/release/${MBTB_RELEASE_ID}.`, MBTB_SCRIPT_URL),
+            mbtbNote(note.value, `Changed: the comments of ${changed.length} recording(s) of ${location.origin}/release/${MBTB_RELEASE_ID}`, MBTB_SCRIPT_URL),
             votable.input.checked);
         changed.forEach(([, input]) => { input.value = input.dataset.old = input.value.trim(); mark(input); });
         update();
@@ -24749,18 +24749,36 @@ const mbtbTicks = (() => {
         form.addEventListener('change', event => {
             if (event.target.name === 'merge.target') sessionStorage.setItem(`mbtb-merge-target:${location.pathname}`, '1');
         });
+        const SHARED = {
+            release: [['barcode', d => d.barcode], ['title', d => d.title], ['date', d => d.date], ['country', d => d.country],
+                ['label', d => (d['label-info'] || []).map(l => `${l.label?.name || ''} ${l['catalog-number'] || ''}`.trim()).sort().join(', ')],
+                ['format', d => (d.media || []).map(m => `${m.format || ''}:${m['track-count']}`).join('+')]],
+            'release-group': [['title', d => d.title], ['type', d => d['primary-type']], ['first release date', d => d['first-release-date']]],
+            artist: [['name', d => d.name], ['type', d => d.type], ['country', d => d.country], ['begin date', d => d['life-span']?.begin]],
+        }[type];
+        function mergeBasis() {
+            const all = rows.map(entry => entry.data);
+            if (!SHARED || all.some(d => !d)) return '';
+            const same = SHARED.filter(([, get]) => { const first = get(all[0]); return first && all.every(d => get(d) === first); });
+            if (!same.length) return '';
+            const parts = same.map(([name, get]) => (name === 'barcode' ? `barcode ${get(all[0])}` : name));
+            const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
+            return `Same ${list}: ${rows.map(entry => `${location.origin}/${type}/${entry.gid}`).join(', ')}`;
+        }
         form.addEventListener('submit', event => {
             const note = form.querySelector('textarea[name="merge.edit_note"]');
             const target = rows.find(entry => entry.radio.checked);
-            if (!note || event.submitter?.classList.contains('negative') || target !== oldest) return;
-            const others = rows.filter(entry => entry !== target).map(entry => `#${entry.radio.value}`);
-            note.value = mbtbNote(note.value, `Merging into the oldest ${type.replace('-', ' ')} (#${target.radio.value} ← ${others.join(' + ')}).`, MBTB_SCRIPT_URL);
+            if (!note || event.submitter?.classList.contains('negative')) return;
+            // The note says only why they are the same thing: what they share.
+            const basis = mergeBasis();
+            if (basis) note.value = mbtbNote(note.value, basis, MBTB_SCRIPT_URL);
         });
         if (facts) {
             (async () => {
                 for (const entry of rows) {
-                    const inc = { artist: 'release-groups+works+recordings', release: 'release-groups', 'release-group': 'releases' }[type];
+                    const inc = { artist: 'release-groups+works+recordings', release: 'release-groups+media+labels', 'release-group': 'releases' }[type];
                     const data = await mbtbWs(`${type}/${entry.gid}?inc=${inc}`);
+                    entry.data = data;
                     const bits = type === 'artist'
                         ? [data.country, data.type, data['life-span']?.begin && `born/founded ${data['life-span'].begin}`,
                             `${data['release-groups']?.length ?? 0}${data['release-groups']?.length === 25 ? '+' : ''} release groups`,
@@ -24890,7 +24908,7 @@ const mbtbTicks = (() => {
         for (const medium of settable) {
             const link = sections[medium.index]?.map(row => row.querySelector(`a[href*="/cdtoc/${medium.disc}/set-durations"]`)).find(Boolean);
             if (!link) continue;
-            const body = new URLSearchParams({ 'confirm.edit_note': mbtbNote('', `Set the track lengths of medium ${medium.index + 1} from its only disc ID ${medium.disc}, which fits them.`, MBTB_SCRIPT_URL) });
+            const body = new URLSearchParams({ 'confirm.edit_note': mbtbNote('', `Matched by the disc ID ${medium.disc}\nChanged: the track lengths of medium ${medium.index + 1}`, MBTB_SCRIPT_URL) });
             const response = await fetch(link.getAttribute('href'), { method: 'POST', credentials: 'same-origin', body,
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
             if (!/set-durations/.test(new URL(response.url).pathname)) done++;
