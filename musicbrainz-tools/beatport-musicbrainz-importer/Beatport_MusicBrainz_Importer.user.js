@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.14
+// @version      1.5.15
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -149,6 +149,39 @@ function __bpMbAttachEditSeed(link, mbid, beatportUrl, getCatalogNumber, barcode
             if (catalogNumber) link.href = seedUrl(catalogNumber);
         })
         .catch(() => { /* catalog number is optional */ });
+}
+
+const __bpMbBeatportMeta = new Map();
+
+function __bpMbTokens(value) {
+    return new Set(String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u).filter(token => token.length > 1));
+}
+
+function __bpMbNamesOverlap(first, second) {
+    const a = __bpMbTokens(first);
+    const b = __bpMbTokens(second);
+    if (!a.size || !b.size) return false;
+    const common = [...a].filter(token => b.has(token)).length;
+    return common / Math.min(a.size, b.size) >= 0.6;
+}
+
+function __bpMbArtistNames(mbRelease) {
+    const names = [];
+    for (const credit of mbRelease?.['artist-credit'] || []) {
+        if (credit?.name) names.push(credit.name);
+        if (credit?.artist?.name) names.push(credit.artist.name);
+    }
+    return names;
+}
+
+function __bpMbLooksWronglyAssigned(candidate, beatportTitle, beatportArtists) {
+    // A barcode match whose title AND artists both differ from the Beatport release: the barcode was probably entered on the wrong release.
+    const mbArtists = candidate?.artists || [];
+    if (!candidate?.title || !beatportTitle || !mbArtists.length || !beatportArtists?.length) return false;
+    if (mbArtists.some(name => /^various artists$/i.test(name))) return false;
+    if (__bpMbNamesOverlap(candidate.title, beatportTitle)) return false;
+    return !beatportArtists.some(mine => mbArtists.some(theirs => __bpMbNamesOverlap(mine, theirs)));
 }
 
 function __bpMbIsPhysicalOnly(release) {
@@ -317,7 +350,7 @@ function __bpMbGmXmlhttpRequest(details) {
     const UI_ID = 'beatport-musicbrainz-importer';
     const MB_RELEASE_INDICATOR_ID = 'beatport-mb-release-indicator';
     const MB_RELEASE_INDICATOR_STYLE_ID = 'beatport-mb-release-indicator-style';
-    const MB_RELEASE_LINK_CACHE_KEY = 'beatport-mb-release-links:v3';
+    const MB_RELEASE_LINK_CACHE_KEY = 'beatport-mb-release-links:v4';
     const MB_RELEASE_FOUND_TTL = 30 * 24 * 60 * 60 * 1000;
     const MB_RELEASE_MISSING_TTL = 15 * 1000;
     const MAX_DIFFERENCE_MS = 7000;
@@ -2194,7 +2227,7 @@ function __bpMbGmXmlhttpRequest(details) {
 
     async function fetchMbReleaseForIndicator(mbid) {
         return mbJson(
-            '/release/' + encodeURIComponent(mbid) + '?fmt=json',
+            '/release/' + encodeURIComponent(mbid) + '?inc=artist-credits&fmt=json',
             {allow404: true}
         );
     }
@@ -2229,6 +2262,7 @@ function __bpMbGmXmlhttpRequest(details) {
                     title: normalizeSpace(release?.title),
                     disambiguation: normalizeSpace(release?.disambiguation),
                     barcode: String(release.barcode),
+                    artists: __bpMbArtistNames(release),
                     linkState: 'unlinked',
                 });
             }
@@ -2279,6 +2313,7 @@ function __bpMbGmXmlhttpRequest(details) {
                                     normalizeSpace(full.disambiguation) ||
                                     candidate.disambiguation,
                                 barcode: String(full.barcode),
+                                artists: full.artists || __bpMbArtistNames(full),
                                 linkState: 'linked',
                             });
                         } else if (full?.barcode) {
@@ -2376,6 +2411,12 @@ function __bpMbGmXmlhttpRequest(details) {
             #${MB_RELEASE_INDICATOR_ID} > a.beatport-mb-release-link-missing {
                 position: relative !important;
                 overflow: visible !important;
+            }
+            #${MB_RELEASE_INDICATOR_ID} .beatport-mb-broken-chain-badge.beatport-mb-mismatch-badge {
+                background: #d32f2f !important;
+                color: #fff !important;
+                font-weight: 700 !important;
+                filter: none !important;
             }
             #${MB_RELEASE_INDICATOR_ID} .beatport-mb-broken-chain-badge {
                 position: absolute !important;
@@ -2513,12 +2554,13 @@ function __bpMbGmXmlhttpRequest(details) {
         if (releases.length) {
             for (const candidate of releases) {
                 const unlinked = candidate.linkState === 'unlinked';
+                const suspect = __bpMbLooksWronglyAssigned(candidate, release?.name, (release?.artists || []).map(a => a?.name).filter(Boolean));
                 const link = document.createElement('a');
                 link.href = 'https://musicbrainz.org/release/' + candidate.id;
-                if (unlinked) __bpMbAttachEditSeed(link, candidate.id, resource, () => release?.catalog_number, release?.upc || candidate.barcode);
+                if (unlinked && !suspect) __bpMbAttachEditSeed(link, candidate.id, resource, () => release?.catalog_number, release?.upc || candidate.barcode);
                 link.target = '_blank';
                 link.rel = 'noopener noreferrer';
-                if (unlinked) {
+                if (unlinked || suspect) {
                     link.className = 'beatport-mb-release-link-missing';
                 }
 
@@ -2533,18 +2575,21 @@ function __bpMbGmXmlhttpRequest(details) {
                         ' found on MusicBrainz, but the Beatport release is not linked: ' +
                         releaseLabel
                     : 'Open MusicBrainz release: ' + releaseLabel;
+                if (suspect) {
+                    link.title = 'Possible wrong barcode: MusicBrainz release "' + releaseLabel + '" has barcode ' + (candidate.barcode || barcode) + ', but its title and artists (' + (candidate.artists || []).join(', ') + ') do not match this Beatport release.';
+                }
                 link.setAttribute('aria-label', link.title);
                 link.appendChild(makeMbFavicon());
 
-                if (unlinked) {
+                if (unlinked || suspect) {
                     const badge = document.createElement('span');
-                    badge.className = 'beatport-mb-broken-chain-badge';
-                    badge.textContent = '⛓️‍💥';
+                    badge.className = suspect ? 'beatport-mb-broken-chain-badge beatport-mb-mismatch-badge' : 'beatport-mb-broken-chain-badge';
+                    badge.textContent = suspect ? '!' : '⛓️‍💥';
                     badge.setAttribute('aria-hidden', 'true');
                     link.appendChild(badge);
                 }
 
-                holder.append(link, __bpMbActionLink(candidate, resource));
+                if (suspect) holder.append(link); else holder.append(link, __bpMbActionLink(candidate, resource));
             }
         } else {
             // Not found: no MusicBrainz logo (a plain logo means "linked"), only the "?" search button.
@@ -3336,7 +3381,7 @@ function __bpMbGmXmlhttpRequest(details) {
     const SEARCH_CLASS = 'beatport-mb-bpt-indicator--search';
     const QUESTION_CLASS = 'beatport-mb-bpt-question';
     const STYLE_ID = 'beatport-mb-bpt-indicator-style';
-    const CACHE_KEY = 'beatport-mb-bpt-release-links:v3';
+    const CACHE_KEY = 'beatport-mb-bpt-release-links:v4';
     const FOUND_TTL = 30 * 24 * 60 * 60 * 1000;
     const MISSING_TTL = 15 * 1000;
     const MAX_CACHE_ENTRIES = 1000;
@@ -3531,6 +3576,10 @@ function __bpMbGmXmlhttpRequest(details) {
                     return '';
                 }
 
+                __bpMbBeatportMeta.set(info.key, {
+                    name: String(release?.name || ''),
+                    artists: (release?.artists || []).map(a => a?.name).filter(Boolean),
+                });
                 return String(release?.upc || '').trim();
             } catch (error) {
                 console.warn(
@@ -3714,6 +3763,7 @@ function __bpMbGmXmlhttpRequest(details) {
                         release?.disambiguation || ''
                     ).trim(),
                     barcode: String(release.barcode),
+                    artists: __bpMbArtistNames(release),
                     linkState: 'unlinked',
                 });
             }
@@ -3754,7 +3804,7 @@ function __bpMbGmXmlhttpRequest(details) {
                             () => requestJson(
                                 'https://musicbrainz.org/ws/2/release/' +
                                 encodeURIComponent(candidate.id) +
-                                '?fmt=json'
+                                '?inc=artist-credits&fmt=json'
                             )
                         );
 
@@ -3771,6 +3821,7 @@ function __bpMbGmXmlhttpRequest(details) {
                                     String(full.disambiguation || '').trim() ||
                                     candidate.disambiguation,
                                 barcode: String(full.barcode),
+                                artists: full.artists || __bpMbArtistNames(full),
                                 linkState: 'linked',
                             });
                         }
@@ -3911,6 +3962,12 @@ function __bpMbGmXmlhttpRequest(details) {
             'position: relative !important;',
             'overflow: visible !important;',
             '}',
+            '.' + INDICATOR_CLASS + ' .beatport-mb-broken-chain-badge.beatport-mb-mismatch-badge {',
+            'background: #d32f2f !important;',
+            'color: #fff !important;',
+            'font-weight: 700 !important;',
+            'filter: none !important;',
+            '}',
             '.' + INDICATOR_CLASS + ' .beatport-mb-broken-chain-badge {',
             'position: absolute !important;',
             'right: -2px !important;',
@@ -3970,12 +4027,14 @@ function __bpMbGmXmlhttpRequest(details) {
             group.dataset.bptMbMissing = releases.some(item => item.linkState === 'unlinked') ? '1' : '0';
             for (const release of releases) {
                 const unlinked = release.linkState === 'unlinked';
+                const meta = __bpMbBeatportMeta.get(info.key) || {};
+                const suspect = __bpMbLooksWronglyAssigned(release, meta.name, meta.artists);
                 const link = document.createElement('a');
-                if (unlinked) link.className = 'beatport-mb-provider-link-missing';
+                if (unlinked || suspect) link.className = 'beatport-mb-provider-link-missing';
                 link.target = '_blank';
                 link.rel = 'noopener noreferrer';
                 link.href = 'https://musicbrainz.org/release/' + release.id;
-                if (unlinked) __bpMbAttachEditSeed(link, release.id, info.resource, () => catalogNumberForInfo(info), release.barcode);
+                if (unlinked && !suspect) __bpMbAttachEditSeed(link, release.id, info.resource, () => catalogNumberForInfo(info), release.barcode);
 
                 const releaseLabel = release.disambiguation
                     ? (release.title || release.id) +
@@ -3988,17 +4047,20 @@ function __bpMbGmXmlhttpRequest(details) {
                         ' found on MusicBrainz, but the Beatport release is not linked: ' +
                         releaseLabel
                     : 'Open MusicBrainz release: ' + releaseLabel;
+                if (suspect) {
+                    link.title = 'Possible wrong barcode: MusicBrainz release "' + releaseLabel + '" has barcode ' + (release.barcode || '') + ', but its title and artists (' + (release.artists || []).join(', ') + ') do not match this Beatport release.';
+                }
                 link.setAttribute('aria-label', link.title);
                 link.appendChild(makeMusicBrainzImage(large));
 
-                if (unlinked) {
+                if (unlinked || suspect) {
                     const badge = document.createElement('span');
-                    badge.className = 'beatport-mb-broken-chain-badge';
-                    badge.textContent = '⛓️‍💥';
+                    badge.className = suspect ? 'beatport-mb-broken-chain-badge beatport-mb-mismatch-badge' : 'beatport-mb-broken-chain-badge';
+                    badge.textContent = suspect ? '!' : '⛓️‍💥';
                     badge.setAttribute('aria-hidden', 'true');
                     link.appendChild(badge);
                 }
-                group.append(link, __bpMbActionLink(release, info.resource));
+                if (suspect) group.append(link); else group.append(link, __bpMbActionLink(release, info.resource));
             }
             return group;
         }
