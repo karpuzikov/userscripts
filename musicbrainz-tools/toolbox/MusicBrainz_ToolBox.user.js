@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.143
+// @version      1.0.144
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -2041,16 +2041,16 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             const editNote = ed?.rootField?.editNote;
 
             if (typeof editNote === 'function') {
-                editNote(mbtbNote(editNote(), 'Applied an artist match to the other credits with the same name on this release.', SCRIPT_URL));
+                editNote(mbtbNote(editNote(), 'Applied an artist match to the other credits with the same name on this release.\nWhy: credits spelled identically on one release almost always mean the same artist, so one confirmed match is reused.', SCRIPT_URL));
                 return;
             }
 
             const textarea = document.querySelector(
                 '#edit-note-text, textarea.edit-note'
             );
-            if (!textarea || textarea.value.includes('Applied an artist match to the other credits with the same name on this release.')) return;
+            if (!textarea || textarea.value.includes('Applied an artist match to the other credits with the same name on this release.\nWhy: credits spelled identically on one release almost always mean the same artist, so one confirmed match is reused.')) return;
 
-            const next = mbtbNote(textarea.value, 'Applied an artist match to the other credits with the same name on this release.', SCRIPT_URL);
+            const next = mbtbNote(textarea.value, 'Applied an artist match to the other credits with the same name on this release.\nWhy: credits spelled identically on one release almost always mean the same artist, so one confirmed match is reused.', SCRIPT_URL);
 
             const setter = Object.getOwnPropertyDescriptor(
                 HTMLTextAreaElement.prototype,
@@ -3136,7 +3136,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
     
                         const linkedCredit = await cloneLinkedArtistCredit(recording?.artistCredit);
                         track.artistCredit(linkedCredit);
-                        appendScriptLinkToEditNote('Copied track artist credits from their linked recordings.');
+                        appendScriptLinkToEditNote('Copied track artist credits from their linked recordings.\nWhy: the tracks are already linked to those recordings, so their artist credits are made to agree with them.');
                         renderTrack(track);
                     } catch (error) {
                         console.error(`[${SCRIPT_NAME}]`, error);
@@ -3869,7 +3869,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     }
                 }
     
-                if (changed) appendEditNote(ed, 'Copied track artist credits from their linked recordings.');
+                if (changed) appendEditNote(ed, 'Copied track artist credits from their linked recordings.\nWhy: the tracks are already linked to those recordings, so their artist credits are made to agree with them.');
     
                 const parts = [];
                 if (changed) parts.push(`${changed} artist credit(s) copied`);
@@ -4019,7 +4019,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             duplicateNoteAdded = true;
             const editNote = ed?.rootField?.editNote;
             if (typeof editNote !== 'function') return;
-            editNote(mbtbNote(editNote(), 'Checked for duplicate pending edits before submitting.', SCRIPT_URL));
+            editNote(mbtbNote(editNote(), 'Checked the open edits on this release before submitting: none of them makes the same change, so this is not a duplicate.', SCRIPT_URL));
         }
     
         function ensureStatusElement() {
@@ -23291,7 +23291,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     }
 
     function note(ids) {
-        const what = `Added short Beatport release link(s) next to the full one: ${ids.map(SHORT).join(', ')}.`;
+        const what = `Added short Beatport release link(s) next to the full one: ${ids.map(SHORT).join(', ')}.\nWhy: the short form (/release/-/ID) keeps working when Beatport changes the release title in its URL, so both are kept.`;
         const url = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         const editNote = page.MB?.releaseEditor?.rootField?.editNote;
         if (typeof editNote === 'function') {

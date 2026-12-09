@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Apple Music works credits -> MusicBrainz
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      2.3.25
+// @version      2.3.26
 // @description  Resolve the correct Apple Music release and import supported Apple Music credits to the proper MusicBrainz Recording, Work, or Release relationships.
 // @author       karpuzikov
 // @license      MIT
@@ -1194,7 +1194,8 @@ function __amMbGmXmlhttpRequest(details) {
             throw new Error('MusicBrainz relationship editor Edit Note state is unavailable.');
         }
 
-        const sourceLine = `Apple Music credits: ${state.appleUrl}`;
+        const matchReason = state.mbBarcode && state.appleBarcode && state.mbBarcode === state.appleBarcode ? `Why: the Apple Music release has the same barcode (${state.mbBarcode}) as this MusicBrainz release.` : `Why: the Apple Music release was found through ${state.sourceMode || 'its link on this release'}.`;
+        const sourceLine = `Apple Music credits: ${state.appleUrl}\n${matchReason}`;
         const scriptLine =
             'Added work credits listed on Apple Music, imported with Apple Music works credits -> MusicBrainz; missing Works were searched first, and newly created Works use Work type Song with a user-selected lyrics language.' +
             `\nScript: ${SCRIPT_URL}`;

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.13
+// @version      1.5.14
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -131,12 +131,13 @@ function __bpMbExistingCatalogInfo(mbid) {
     });
 }
 
-function __bpMbAttachEditSeed(link, mbid, beatportUrl, getCatalogNumber) {
+function __bpMbAttachEditSeed(link, mbid, beatportUrl, getCatalogNumber, barcode) {
     // The seed is POSTed from musicbrainz.org itself (see the end of the file), so the
     // editor opens directly, without MusicBrainz's cross-site "Confirm form submission" page.
     const seedUrl = catalogNumber => {
         const url = new URL('https://musicbrainz.org/release/' + mbid);
         url.searchParams.set('bpmb_seed', beatportUrl);
+        if (barcode) url.searchParams.set('bpmb_bc', String(barcode));
         if (catalogNumber) url.searchParams.set('bpmb_cat', catalogNumber);
         return url.href;
     };
@@ -1534,7 +1535,7 @@ function __bpMbGmXmlhttpRequest(details) {
         editUrl.searchParams.set(prefix + 'url.0.link_type_id', String(linkTypeId));
         editUrl.searchParams.set(
             prefix + 'edit_note',
-            'Add missing Beatport link.\nImporter: ' + GITHUB_SCRIPT_URL
+            'Add missing Beatport link: this ' + kind + ' is credited on a MusicBrainz release that is already linked to this Beatport release, but had no link to its own Beatport page.\nSource: ' + beatportUrl + '\nImporter: ' + GITHUB_SCRIPT_URL
         );
 
         const getResponse = await gmFormRequest('GET', editUrl.href);
@@ -1567,7 +1568,7 @@ function __bpMbGmXmlhttpRequest(details) {
         if (!params.has(prefix + 'edit_note')) {
             params.set(
                 prefix + 'edit_note',
-                'Add missing Beatport link.\nImporter: ' + GITHUB_SCRIPT_URL
+                'Add missing Beatport link: this ' + kind + ' is credited on a MusicBrainz release that is already linked to this Beatport release, but had no link to its own Beatport page.\nSource: ' + beatportUrl + '\nImporter: ' + GITHUB_SCRIPT_URL
             );
         } else {
             const currentNote = params.get(prefix + 'edit_note') || '';
@@ -1575,7 +1576,7 @@ function __bpMbGmXmlhttpRequest(details) {
                 params.set(
                     prefix + 'edit_note',
                     (currentNote.trim() ? currentNote.trim() + '\n\n' : '') +
-                    'Add missing Beatport link.\nImporter: ' + GITHUB_SCRIPT_URL
+                    'Add missing Beatport link: this ' + kind + ' is credited on a MusicBrainz release that is already linked to this Beatport release, but had no link to its own Beatport page.\nSource: ' + beatportUrl + '\nImporter: ' + GITHUB_SCRIPT_URL
                 );
             }
         }
@@ -2014,7 +2015,8 @@ function __bpMbGmXmlhttpRequest(details) {
 
         const editNoteLines = [
             `Imported from Beatport: ${sourceUrl}`,
-            'Beatport artist/label links were reverse-resolved through MusicBrainz where available.',
+            'Why: no MusicBrainz release with this Beatport link or barcode' + (release?.upc ? ' (' + release.upc + ')' : '') + ' was found, so the release is new to MusicBrainz.',
+            'Artists and labels were matched through the Beatport links already stored in MusicBrainz.',
             'Existing recordings were matched by Beatport ISRC where the result was unambiguous.',
         ];
         if (extraSources.length) {
@@ -2099,7 +2101,7 @@ function __bpMbGmXmlhttpRequest(details) {
         });
         target.searchParams.set(
             'edit-note',
-            `ISRCs imported from Beatport: ${cleanBeatportUrl()}\nImporter: ${GITHUB_SCRIPT_URL}`
+            `Added ISRCs from the Beatport release: ${cleanBeatportUrl()}\nWhy: Beatport lists ISRCs for these tracks that MusicBrainz is missing; tracks were matched to recordings by position and title.\nImporter: ${GITHUB_SCRIPT_URL}`
         );
         window.open(target.toString(), '_blank', 'noopener');
     }
@@ -2513,7 +2515,7 @@ function __bpMbGmXmlhttpRequest(details) {
                 const unlinked = candidate.linkState === 'unlinked';
                 const link = document.createElement('a');
                 link.href = 'https://musicbrainz.org/release/' + candidate.id;
-                if (unlinked) __bpMbAttachEditSeed(link, candidate.id, resource, () => release?.catalog_number);
+                if (unlinked) __bpMbAttachEditSeed(link, candidate.id, resource, () => release?.catalog_number, release?.upc || candidate.barcode);
                 link.target = '_blank';
                 link.rel = 'noopener noreferrer';
                 if (unlinked) {
@@ -3973,7 +3975,7 @@ function __bpMbGmXmlhttpRequest(details) {
                 link.target = '_blank';
                 link.rel = 'noopener noreferrer';
                 link.href = 'https://musicbrainz.org/release/' + release.id;
-                if (unlinked) __bpMbAttachEditSeed(link, release.id, info.resource, () => catalogNumberForInfo(info));
+                if (unlinked) __bpMbAttachEditSeed(link, release.id, info.resource, () => catalogNumberForInfo(info), release.barcode);
 
                 const releaseLabel = release.disambiguation
                     ? (release.title || release.id) +
@@ -4526,6 +4528,7 @@ function __bpMbGmXmlhttpRequest(details) {
 
         const note = [
             `Imported from BPTopTracker: ${release.sourceUrl}`,
+            'Why: no MusicBrainz release for this Beatport release was found, so it is added from its BPTopTracker page.',
             release.beatportUrl
                 ? `Original Beatport release: ${release.beatportUrl}`
                 : '',
@@ -4786,7 +4789,7 @@ function __bpMbGmXmlhttpRequest(details) {
         target.searchParams.set(prefix + 'url.0.link_type_id', String(LINK_TYPE[type]));
         target.searchParams.set(
             prefix + 'edit_note',
-            `Added the Beatport link to this ${type}, matched from Beatport release ${source} (release ${releaseMbid})\nScript: ${SCRIPT_URL}`
+            `Added the Beatport link to this ${type}.\nWhy: it is credited on MusicBrainz release ${releaseMbid}, which is linked to the Beatport release ${source}, and its own Beatport page was missing.\nScript: ${SCRIPT_URL}`
         );
         return target.href;
     }
@@ -4885,7 +4888,8 @@ function __bpMbGmXmlhttpRequest(details) {
                             { entityType: 'url', name: item.url },
                         ],
                     })),
-                    editNote: `Added Beatport link relationships matched from Beatport release ${source} (release ${releaseMbid})
+                    editNote: `Added Beatport links to artists and labels.
+Why: they are credited on MusicBrainz release ${releaseMbid}, which is linked to the Beatport release ${source}; matched by name to the Beatport credits.
 Script: ${SCRIPT_URL}`,
                     makeVotable: false,
                 }),
@@ -4937,7 +4941,7 @@ Script: ${SCRIPT_URL}`,
         for (const [name, value] of [
             ['urls.0.url', source],
             ['urls.0.link_type', String(LINK_TYPE.release)],
-            ['edit_note', `Added the Beatport release link to this release.\nScript: ${SCRIPT_URL}`],
+            ['edit_note', `Added the Beatport release link to this release.\nWhy: it was matched to the Beatport release by barcode.\nSource: ${source}\nScript: ${SCRIPT_URL}`],
         ]) {
             const input = element('input', '', form);
             input.type = 'hidden';
@@ -5026,9 +5030,18 @@ Script: ${SCRIPT_URL}`,
             fields.push(['labels.0.catalog_number', catalogNumber]);
         }
     }
-    fields.push(['edit_note', 'Added the Beatport release link' + (fields.length > 2 ? ' and catalog number' : '') +
-        '.\nSource: ' + beatportUrl +
-        '\nImporter: https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/beatport-musicbrainz-importer/Beatport_MusicBrainz_Importer.user.js']);
+    const barcode = String(params.get('bpmb_bc') || '').trim();
+    const addedCatalog = fields.length > 2;
+    fields.push(['edit_note', [
+        'Added the Beatport release link' + (addedCatalog ? ' and catalog number' : '') + '.',
+        '',
+        'Why: ' + (barcode
+            ? 'this release has barcode ' + barcode + ', the same as the Beatport release below, and had no Beatport link yet. Beatport sells digital releases only, so this digital release is the same product.'
+            : 'this release matches the Beatport release below, and had no Beatport link yet.'),
+        addedCatalog ? 'Catalog number ' + catalogNumber + ' is copied from the Beatport release page, because this MusicBrainz release had none.' : '',
+        'Source: ' + beatportUrl,
+        'Importer: https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/beatport-musicbrainz-importer/Beatport_MusicBrainz_Importer.user.js',
+    ].filter((line, index) => line || index === 1).join('\n')]);
 
     const form = document.createElement('form');
     form.method = 'post';
