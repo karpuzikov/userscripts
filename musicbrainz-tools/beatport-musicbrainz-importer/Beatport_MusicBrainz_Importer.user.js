@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.15
+// @version      1.5.16
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -5082,19 +5082,27 @@ Script: ${SCRIPT_URL}`,
         ['urls.0.link_type', '74'],
     ];
     const catalogNumber = String(params.get('bpmb_cat') || '').trim();
+    let replacedNone = false;
     if (catalogNumber) {
         const info = await __bpMbExistingCatalogInfo(mbid);
-        if (info && !info.some(item => item['catalog-number'])) {
-            const label = info.find(item => item.label)?.label;
-            if (label) fields.push(['labels.0.mbid', label.id], ['labels.0.name', label.name || '']);
-            fields.push(['labels.0.catalog_number', catalogNumber]);
+        // "\[none\]" is MusicBrainz's marker for "no catalog number": the Beatport number replaces it, like an empty one.
+        const isReal = item => item['catalog-number'] && !/^\s*\[none\]\s*$/i.test(item['catalog-number']);
+        if (info && !info.some(isReal)) {
+            const rows = info.length ? info : [{}];
+            const target = Math.max(0, rows.findIndex(item => item.label));
+            rows.forEach((item, index) => {
+                if (item.label) fields.push(['labels.' + index + '.mbid', item.label.id], ['labels.' + index + '.name', item.label.name || '']);
+                const keep = index === target ? catalogNumber : (item['catalog-number'] && !/^\s*\[none\]\s*$/i.test(item['catalog-number']) ? item['catalog-number'] : '');
+                fields.push(['labels.' + index + '.catalog_number', keep]);
+            });
+            replacedNone = info.some(item => /^\s*\[none\]\s*$/i.test(item['catalog-number'] || ''));
         }
     }
     const barcode = String(params.get('bpmb_bc') || '').trim();
     const addedCatalog = fields.length > 2;
     fields.push(['edit_note', [
         (barcode ? 'Matched by the barcode ' + barcode + ' to ' : 'Matched to ') + beatportUrl,
-        'Added: the Beatport release link' + (addedCatalog ? ' and the catalog number ' + catalogNumber : ''),
+        'Added: the Beatport release link' + (addedCatalog ? ' and the catalog number ' + catalogNumber + (replacedNone ? ' (instead of [none])' : '') : ''),
         'Script: https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/beatport-musicbrainz-importer/Beatport_MusicBrainz_Importer.user.js',
     ].join('\n')]);
 
