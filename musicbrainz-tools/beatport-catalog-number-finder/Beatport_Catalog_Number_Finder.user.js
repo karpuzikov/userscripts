@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz - Beatport Catalog Number Finder
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      0.1.11
+// @version      0.1.12
 // @description  Find missing digital-release catalog numbers on Beatport and review safe MusicBrainz edits.
 // @author       karpuzikov
 // @license      MIT
@@ -1042,11 +1042,8 @@ const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
     }
     function proposedEditNote(record) {
         const code = record.barcode || record.upc;
-        const why = code
-            ? 'Why: the Beatport release has the same barcode (' + code + ') as this release, and this release had no catalog number. Beatport is digital-only, so the match is the same product.'
-            : 'Why: this release is linked to that Beatport release, and it had no catalog number.';
-        return 'Added catalog number ' + record.catalog + ', copied from Beatport.' + '\n' + why + '\n' + 'Source: ' +
-            record.beatport + '\n' + SCRIPT_URL;
+        return (code ? 'Matched by the barcode ' + code + ' to ' : 'Matched by the link to ') + record.beatport + '\n' +
+            'Added: the catalog number ' + record.catalog + '\nScript: ' + SCRIPT_URL;
     }
     function findEditableEditNote() {
         const field = document.getElementById('edit-note-text');
