@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.142
+// @version      1.0.143
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -33,6 +33,7 @@
 // @connect      eventartarchive.org
 // @connect      archive.org
 // @connect      api.acoustid.org
+// @connect      acoustid.org
 // @connect      musicbrainz.org
 // @connect      harmony.pulsewidth.org.uk
 // @connect      music.apple.com
@@ -23457,7 +23458,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
                 checked++;
                 status.textContent = `Checking edit ${checked}... ${found} repeatable so far.`;
                 // Never offer an edit that anyone voted against.
-                if (/[1-9]\d*\s*no/.test(row.querySelector('.vote-count')?.textContent || '')) continue;
+                if (/[1-9]\d*\s*no\b/.test(row.querySelector('.vote-count')?.textContent || '')) continue;
                 if (done.has(id) || GM_getValue('repeat-edit-applied:' + id, false)) continue;
                 try {
                     if (await isEligible(id)) {
@@ -23711,6 +23712,7 @@ const MBTB_LAYOUT_SETTINGS = [
     ['pencils', 'Edit pencil next to entities (not artists, labels, countries)', true],
     ['wikipedia', 'Wikipedia extract', false],
     ['compact-header', 'Compact header: logo icon, menus on one line; language, About us, Products, Documentation and footer on the main page only', true],
+    ['acoustid-check', 'Recording Fingerprints page: compare AcoustIDs, mark the ones that stick out', true],
     ['isrc-acoustid', 'Release pages: ISRC and AcoustID columns in the tracklist (kept for a week)', true],
     ['compact-release', 'Release pages: no Rating column, Credits behind one show button', true],
     ['hide-tabs', 'Hide the Tags, Change data quality, View annotation history and Play on ListenBrainz tabs', true],
@@ -24980,6 +24982,240 @@ const mbtbTicks = (() => {
         }
         if (pending.i.size || pending.a.size) schedule();
     });
+})();
+
+// ---------------------------------------------------------------------------
+// AcoustID check on a recording's Fingerprints page: every linked AcoustID's
+// main fingerprint (the one with most submissions, from acoustid.org) is
+// compared with the others, the way acoustid.org's own Compare does it (bit
+// error rate at the best offset; 0 % = unrelated audio). The AcoustIDs that
+// match each other form groups; group A holds the most-submitted AcoustID and
+// is taken as this recording. "Match" is how well an AcoustID matches group A:
+// low values stick out as probably wrong links. Fingerprints are kept for a
+// week, so a page seen before needs no request.
+(() => {
+    if (!MBTB_ON_MB || !mbtbLayoutSetting('acoustid-check')) return;
+    const page = location.pathname.match(/^\/recording\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/fingerprints\/?$/i);
+    if (!page) return;
+    const FRAMES_MAX_OFFSET = 80; // about 10 s either way
+    const SAME = 0.5;             // pairs at or above this are the same audio
+    const DOUBT = 0.25;
+    const CACHE_KEY = 'acoustid-fingerprints';
+    const CACHE_DAYS = 7;
+    const style = document.createElement('style');
+    style.textContent = `
+        .mbtb-acid-match { white-space: nowrap; }
+        .mbtb-acid-bar { display: inline-block; width: 60px; height: 8px; margin-right: 6px; vertical-align: middle;
+            background: rgba(128,128,128,.25); border-radius: 2px; overflow: hidden; }
+        .mbtb-acid-bar > span { display: block; height: 100%; }
+        .mbtb-acid-good .mbtb-acid-bar > span { background: #3a9a3a; }
+        .mbtb-acid-doubt .mbtb-acid-bar > span { background: #d9a400; }
+        .mbtb-acid-bad .mbtb-acid-bar > span { background: #c33; }
+        tr.mbtb-acid-bad > td { background: rgba(204,51,51,.12); }
+        tr.mbtb-acid-doubt > td { background: rgba(217,164,0,.10); }
+        .mbtb-acid-group { font-weight: bold; }
+        .mbtb-acid-status { font-size: 12px; font-weight: normal; margin-left: .6em; }
+        .acoustid-fingerprints th.mbtb-acid-col, .acoustid-fingerprints td.mbtb-acid-col { width: 1%; white-space: nowrap; }
+        .acoustid-fingerprints tr.mbtb-acid-unlinked > td { background: none; }
+        .acoustid-fingerprints tr.mbtb-acid-relink > td { background: rgba(58,154,58,.12); }`;
+    document.head.append(style);
+
+    // acoustid.org pages, retried every second until they answer.
+    function getText(url) {
+        return new Promise(resolve => {
+            const attempt = () => GM_xmlhttpRequest({ method: 'GET', url, timeout: 30000,
+                onload: response => (response.status === 200 ? resolve(response.responseText)
+                    : response.status === 404 ? resolve('') : setTimeout(attempt, 1000)),
+                onerror: () => setTimeout(attempt, 1000), ontimeout: () => setTimeout(attempt, 1000) });
+            attempt();
+        });
+    }
+    const pack = data => btoa(String.fromCharCode(...new Uint8Array(Int32Array.from(data).buffer)));
+    const unpack = text => Array.from(new Int32Array(Uint8Array.from(atob(text), c => c.charCodeAt(0)).buffer));
+    function cacheGet(track) {
+        const entry = GM_getValue(CACHE_KEY, {})[track];
+        return entry && Date.now() - entry.t < CACHE_DAYS * 864e5 ? entry : null;
+    }
+    function cachePut(track, entry) {
+        const all = GM_getValue(CACHE_KEY, {});
+        all[track] = { ...entry, t: Date.now() };
+        const ids = Object.keys(all);
+        if (ids.length > 300) ids.sort((a, b) => all[a].t - all[b].t).slice(0, ids.length - 300).forEach(id => delete all[id]);
+        GM_setValue(CACHE_KEY, all);
+    }
+    // { fingerprint, length, sources, fingerprints, data } for an AcoustID track.
+    async function trackInfo(track) {
+        const cached = cacheGet(track);
+        if (cached) return { ...cached, data: cached.d ? unpack(cached.d) : [] };
+        const html = await getText(`https://acoustid.org/track/${track}`);
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const rows = [...doc.querySelectorAll('#fingerprints > tr')].map(row => {
+            const cells = [...row.querySelectorAll('td')].map(td => td.textContent.trim());
+            return { id: row.querySelector('a[href^="/fingerprint/"]')?.getAttribute('href').split('/').pop(),
+                length: cells[cells.length - 2] || '', sources: Number(cells[cells.length - 1]?.replace(/\D/g, '')) || 0 };
+        }).filter(row => row.id);
+        const best = rows.sort((a, b) => b.sources - a.sources)[0];
+        const totalSources = rows.reduce((sum, row) => sum + row.sources, 0);
+        let data = [];
+        if (best) {
+            const fp = await getText(`https://acoustid.org/fingerprint/${best.id}`);
+            const raw = new DOMParser().parseFromString(fp, 'text/html').querySelector('[data-fp]')?.getAttribute('data-fp');
+            try { data = JSON.parse(raw || '[]'); } catch { data = []; }
+        }
+        const info = { fingerprint: best?.id || '', length: best?.length || '', sources: totalSources,
+            fingerprints: rows.length };
+        cachePut(track, { ...info, d: data.length ? pack(data) : '' });
+        return { ...info, data };
+    }
+
+    const popcount = x => {
+        x -= (x >>> 1) & 0x55555555;
+        x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+        return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+    };
+    // acoustid.org's score: 1 - 2 × bit error rate at the best offset (≥ half overlap).
+    function similarity(a, b) {
+        if (!a.length || !b.length) return null;
+        const minOverlap = Math.min(a.length, b.length) * 0.5;
+        let best = 0;
+        for (let offset = -FRAMES_MAX_OFFSET; offset <= FRAMES_MAX_OFFSET; offset++) {
+            const start = Math.max(0, offset), end = Math.min(a.length, b.length + offset);
+            const n = end - start;
+            if (n <= 0 || n < minOverlap) continue;
+            let errors = 0;
+            for (let i = start; i < end; i++) errors += popcount(a[i] ^ b[i - offset]);
+            best = Math.max(best, 1 - 2 * errors / (32 * n));
+        }
+        return best;
+    }
+    const median = values => {
+        const sorted = [...values].sort((a, b) => a - b);
+        const mid = sorted.length >> 1;
+        return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    };
+
+    function start() {
+        const table = document.querySelector('#content .acoustid-fingerprints table.tbl');
+        if (!table || table.dataset.mbtbAcid) return Boolean(table);
+        table.dataset.mbtbAcid = '1';
+        const rows = [...table.querySelectorAll(':scope > tbody > tr')].map(row => {
+            const track = row.querySelector('a[href*="acoustid.org/track/"]')?.href.split('/').pop();
+            // Already unlinked ones are struck out and offer "Link".
+            const unlinked = /[?&]state=0(?!\d)/.test(row.querySelector('td.actions a')?.href || '');
+            return track ? { row, track, unlinked } : null;
+        }).filter(Boolean);
+        if (rows.length < 2) return true;
+        const headRow = table.querySelector(':scope > thead > tr');
+        const actions = headRow.querySelector('th.actions');
+        for (const title of ['Group', 'Match', 'Length', 'Submissions']) headRow.insertBefore(mbtbEl('th', { className: 'mbtb-acid-col' }, title), actions);
+        for (const item of rows) {
+            item.cells = ['group', 'match', 'length', 'sources'].map(name => mbtbEl('td', { className: `mbtb-acid-col mbtb-acid-${name}` }));
+            item.cells[1].textContent = '…';
+            item.cells.forEach(cell => item.row.insertBefore(cell, item.row.querySelector('td.actions')));
+        }
+        const heading = document.querySelector('#content h2#acoustids') || document.querySelector('#content h2');
+        const status = mbtbEl('span', { className: 'mbtb-acid-status' });
+        heading?.append(status);
+        run(rows, status);
+        return true;
+    }
+
+    async function run(rows, status) {
+        const recordingInfo = mbtbWs(`recording/${page[1]}`).catch(() => null);
+        let done = 0;
+        status.textContent = `comparing… 0/${rows.length}`;
+        const queue = [...rows];
+        await Promise.all([0, 1, 2].map(async () => {
+            for (let item; (item = queue.shift());) {
+                item.info = await trackInfo(item.track);
+                item.cells[2].textContent = item.info.length;
+                item.cells[3].textContent = String(item.info.sources);
+                item.cells[3].title = `${item.info.fingerprints} fingerprint(s)`;
+                status.textContent = `comparing… ${++done}/${rows.length}`;
+            }
+        }));
+        const usable = rows.filter(item => item.info.data.length);
+        // Pairwise similarity, a pair at a time with breaks so the page stays usable.
+        const sim = new Map();
+        const key = (a, b) => (a.track < b.track ? `${a.track}|${b.track}` : `${b.track}|${a.track}`);
+        for (let i = 0; i < usable.length; i++) {
+            for (let j = i + 1; j < usable.length; j++) sim.set(key(usable[i], usable[j]), similarity(usable[i].info.data, usable[j].info.data));
+            await new Promise(resolve => setTimeout(resolve, 0));
+        }
+        const s = (a, b) => sim.get(key(a, b)) ?? 0;
+        // Groups of AcoustIDs that match each other (single linkage).
+        const groupOf = new Map();
+        let groups = [];
+        for (const item of usable) {
+            if (groupOf.has(item)) continue;
+            const group = [item];
+            groupOf.set(item, group);
+            for (let n = 0; n < group.length; n++) {
+                for (const other of usable) {
+                    if (!groupOf.has(other) && s(group[n], other) >= SAME) { groupOf.set(other, group); group.push(other); }
+                }
+            }
+            groups.push(group);
+        }
+        // The group taken as this recording: many AcoustIDs with many submissions
+        // (log scale, so one huge wrong link does not win) whose files are as
+        // long as the recording on MusicBrainz.
+        const seconds = text => { const m = String(text).match(/(?:(\d+):)?(\d+):(\d\d)/); return m ? (+m[1] || 0) * 3600 + +m[2] * 60 + +m[3] : null; };
+        const recordingLength = (await recordingInfo)?.length;
+        const fits = item => {
+            const length = seconds(item.info.length);
+            return !recordingLength || length === null || Math.abs(length * 1000 - recordingLength) <= 15000;
+        };
+        const weight = group => group.reduce((sum, item) => sum + Math.log2(2 + item.info.sources) * (fits(item) ? 1 : 0.25), 0);
+        const submissions = group => group.reduce((sum, item) => sum + item.info.sources, 0);
+        // Only linked AcoustIDs decide which group is this recording.
+        const linkedWeight = group => weight(group.filter(item => !item.unlinked));
+        groups = groups.sort((a, b) => linkedWeight(b) - linkedWeight(a));
+        const main = groups[0] || [];
+        let letter = 0;
+        for (const group of groups) {
+            const name = group.length > 1 || group === main ? String.fromCharCode(65 + letter++) : '';
+            for (const item of group) {
+                    item.cells[0].textContent = name;
+                item.cells[0].className = 'mbtb-acid-col mbtb-acid-group';
+                item.cells[0].title = group === main
+                    ? `Group ${name}: ${group.length} AcoustID(s) with ${submissions(group)} submission(s), taken as this recording`
+                    : name ? `Group ${name}: ${group.length} AcoustIDs that match each other but not group A (another recording?)`
+                        : 'Matches no other AcoustID';
+            }
+        }
+        let outliers = 0, relink = 0;
+        const linked = rows.filter(item => !item.unlinked).length;
+        for (const item of rows) {
+            const cell = item.cells[1];
+            if (!item.info.data.length) { cell.textContent = 'no fingerprint'; continue; }
+            const others = main.filter(other => other !== item);
+            const score = others.length ? median(others.map(other => s(item, other))) : 1;
+            // Same start but a file of another length (a longer mix, a whole side...): doubtful.
+            const kind = score >= SAME ? (fits(item) ? 'good' : 'doubt') : score >= DOUBT ? 'doubt' : 'bad';
+            if (item.unlinked) {
+                // An unlinked AcoustID that matches: maybe unlinked by mistake.
+                item.row.classList.add(kind === 'good' ? 'mbtb-acid-relink' : 'mbtb-acid-unlinked');
+                if (kind === 'good') relink++;
+            } else {
+                if (kind === 'bad') outliers++;
+                item.row.classList.add(`mbtb-acid-${kind}`);
+            }
+            cell.className = `mbtb-acid-col mbtb-acid-match mbtb-acid-${kind}`;
+            const pct = Math.round(score * 100);
+            cell.replaceChildren(mbtbEl('span', { className: 'mbtb-acid-bar' }, mbtbEl('span', { style: `width:${pct}%` })), `${pct} %`);
+            const short = (item.info.data.length < 400 ? ' Short fingerprint: less reliable.' : '')
+                + (fits(item) ? '' : ' File length differs from the recording by more than 15 s.');
+            cell.title = `Median similarity to group A (0 % = unrelated audio, about 50 % and up = same audio).${short}`;
+        }
+        status.textContent = (outliers ? `${outliers} of ${linked} linked stick out` : `all ${linked} linked match`)
+            + (relink ? ` · ${relink} unlinked match` : '');
+    }
+
+    if (!start()) {
+        const observer = new MutationObserver(() => { if (start()) observer.disconnect(); });
+        observer.observe(document.querySelector('#content') || document.body, { childList: true, subtree: true });
+    }
 })();
 
 // ---------------------------------------------------------------------------
