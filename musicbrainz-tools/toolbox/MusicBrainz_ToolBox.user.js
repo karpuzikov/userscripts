@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.139
+// @version      1.0.140
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -32,6 +32,7 @@
 // @connect      coverartarchive.org
 // @connect      eventartarchive.org
 // @connect      archive.org
+// @connect      api.acoustid.org
 // @connect      musicbrainz.org
 // @connect      harmony.pulsewidth.org.uk
 // @connect      music.apple.com
@@ -305,13 +306,47 @@ async function mbtbRowId(gid) {
     }
     return __mbtbRowIds.get(gid);
 }
-// MusicBrainz web service JSON (retried until it answers, like every MB request).
+// MusicBrainz web service JSON, retried every second until it answers
+// (network error, timeout, 429, 5xx), like every MB request.
 async function mbtbWs(path) {
-    const response = await fetch(`/ws/2/${path}${path.includes('?') ? '&' : '?'}fmt=json`,
-        { headers: { Accept: 'application/json' } });
-    if (!response.ok) throw new Error(`MusicBrainz ${response.status}`);
-    return response.json();
+    for (;;) {
+        try {
+            const response = await fetch(`/ws/2/${path}${path.includes('?') ? '&' : '?'}fmt=json`,
+                { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(30000) });
+            if (response.ok) return await response.json();
+            if (response.status !== 429 && response.status < 500) throw new Error(`MusicBrainz ${response.status}`);
+        } catch (error) {
+            if (/^MusicBrainz \d/.test(error.message)) throw error;
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+    }
 }
+// Recording data kept between visits (ISRCs, AcoustIDs), so pages seen
+// before need no web service request: { [recording]: { i, a, t } }.
+const MBTB_REC_CACHE_DAYS = 7;
+const mbtbRecCache = {
+    key: 'recording-cache',
+    all() { return GM_getValue(this.key, {}); },
+    fresh(entry, field) {
+        return entry && entry[field] && Date.now() - (entry[`${field}t`] || 0) < MBTB_REC_CACHE_DAYS * 864e5;
+    },
+    put(updates, field) {
+        const all = this.all();
+        for (const [id, value] of Object.entries(updates)) {
+            all[id] = { ...all[id], [field]: value, [`${field}t`]: Date.now() };
+        }
+        const ids = Object.keys(all);
+        if (ids.length > 30000) {
+            ids.sort((a, b) => Math.max(all[a].it || 0, all[a].at || 0) - Math.max(all[b].it || 0, all[b].at || 0))
+                .slice(0, ids.length - 30000).forEach(id => delete all[id]);
+        }
+        GM_setValue(this.key, all);
+    },
+    drop(id) {
+        const all = this.all();
+        if (all[id]) { delete all[id]; GM_setValue(this.key, all); }
+    },
+};
 const mbtbLoggedIn = () => Boolean(document.querySelector('.header .account, li.account, a[href^="/logout"]'));
 const mbtbClock = ms => {
     if (typeof ms !== 'number' || !Number.isFinite(ms)) return '?:??';
@@ -23636,6 +23671,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         if (!response.ok || /\/edit\/?$/.test(new URL(response.url).pathname)) {
             throw new Error('MusicBrainz did not accept the edit');
         }
+        mbtbRecCache.drop(gid);
     }
 
     area.addEventListener('input', () => tracks && refresh());
@@ -23675,6 +23711,7 @@ const MBTB_LAYOUT_SETTINGS = [
     ['pencils', 'Edit pencil next to entities (not artists, labels, countries)', true],
     ['wikipedia', 'Wikipedia extract', false],
     ['compact-header', 'Compact header: logo icon, menus on one line, language menu on the main page only', true],
+    ['isrc-acoustid', 'Release pages: ISRC and AcoustID columns in the tracklist (kept for a week)', true],
     ['compact-release', 'Release pages: no Rating column, Credits behind one show button', true],
     ['hide-tabs', 'Hide the Tags, Change data quality, View annotation history and Play on ListenBrainz tabs', true],
     ['link-icons', 'External links as site icons in Relationships', true],
@@ -24005,6 +24042,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     }
     if (mainPage) return;
     siteMenu.closest('.bottom').classList.add('mbtb-hidden');
+    document.querySelector('#footer')?.classList.add('mbtb-hidden');
     // The header's fixed height kept room for the second line: one line now.
     const compact = document.createElement('style');
     compact.textContent = `
@@ -24830,6 +24868,115 @@ const mbtbTicks = (() => {
         tool.busy = false;
         tool.setStatus(`${done} of ${settable.length} medium(s) set.`, done === settable.length ? 'ok' : 'warn');
     }
+})();
+
+// ---------------------------------------------------------------------------
+// ISRC and AcoustID columns in the tracklist (after murdos's "UI enhancements"
+// ISRC column). Data is kept between visits for a week, so a page seen before
+// costs no request; one release request fills every ISRC of the release and
+// AcoustIDs come from acoustid.org in batches.
+(() => {
+    if (!MBTB_RELEASE_ID || !mbtbLayoutSetting('isrc-acoustid')) return;
+    const style = document.createElement('style');
+    style.textContent = `
+        table.tbl.medium td.mbtb-isrc, table.tbl.medium td.mbtb-acoustid { font-size: 11px; line-height: 1.35; white-space: nowrap; }
+        table.tbl.medium td.mbtb-isrc a, table.tbl.medium td.mbtb-acoustid a { font-family: monospace; }
+        table.tbl.medium td.mbtb-acoustid .mbtb-more { opacity: .7; }`;
+    document.head.append(style);
+    const cells = new Map(); // recording -> [{ isrc, acoustid }]
+    const pending = { i: new Set(), a: new Set() };
+    let timer = 0;
+
+    function prepareTable(table) {
+        if (table.dataset.mbtbIdColumns) return;
+        table.dataset.mbtbIdColumns = '1';
+        table.querySelectorAll(':scope > thead > tr > th[colspan]').forEach(th => { th.colSpan += 2; });
+        table.querySelectorAll(':scope > tbody > tr.subh').forEach(row => {
+            const last = row.lastElementChild;
+            if (!last || last.tagName !== 'TH') return;
+            last.before(mbtbEl('th', { className: 'c' }, 'ISRCs'), mbtbEl('th', { className: 'c' }, 'AcoustIDs'));
+        });
+        table.querySelectorAll(':scope > tbody > tr:not(.subh):not([id]) > td[colspan]').forEach(td => { td.colSpan += 2; });
+    }
+    function fill(recording, field, values) {
+        for (const pair of cells.get(recording) || []) {
+            const cell = field === 'i' ? pair.isrc : pair.acoustid;
+            cell.replaceChildren();
+            if (field === 'i') {
+                values.forEach((isrc, n) => cell.append(n ? mbtbEl('br') : '', mbtbEl('a', { href: `/isrc/${isrc}` }, isrc)));
+            } else {
+                if (values[0]) cell.append(mbtbEl('a', { href: `https://acoustid.org/track/${values[0]}`, title: values[0] }, values[0].slice(0, 8)));
+                if (values.length > 1) {
+                    cell.append(' ', mbtbEl('a', { className: 'mbtb-more', href: `/recording/${recording}/fingerprints`,
+                        title: `All ${values.length} AcoustIDs` }, `+${values.length - 1}`));
+                }
+            }
+        }
+    }
+    let releaseIsrcs = null; // one request per page view at most
+    async function loadIsrcs() {
+        releaseIsrcs ||= mbtbWs(`release/${MBTB_RELEASE_ID}?inc=recordings+isrcs`).then(data => {
+            const updates = {};
+            for (const medium of data.media || []) {
+                for (const track of [...(medium.pregap ? [medium.pregap] : []), ...(medium.tracks || []), ...(medium['data-tracks'] || [])]) {
+                    if (track.recording) updates[track.recording.id] = track.recording.isrcs || [];
+                }
+            }
+            mbtbRecCache.put(updates, 'i');
+            return updates;
+        });
+        const updates = await releaseIsrcs;
+        for (const id of pending.i) fill(id, 'i', updates[id] || []);
+        pending.i.clear();
+    }
+    async function acoustidBatch(ids) {
+        const query = ids.map(id => `mbid=${id}`).join('&');
+        for (;;) {
+            try {
+                const response = await fetch(`https://api.acoustid.org/v2/track/list_by_mbid?format=json&batch=1&${query}`,
+                    { signal: AbortSignal.timeout(30000) });
+                if (response.ok) {
+                    const data = await response.json();
+                    if (data.status === 'ok') return data.mbids || [];
+                }
+            } catch { /* retried below */ }
+            await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+    }
+    async function loadAcoustids() {
+        const ids = [...pending.a];
+        pending.a.clear();
+        for (let n = 0; n < ids.length; n += 50) {
+            const updates = {};
+            for (const entry of await acoustidBatch(ids.slice(n, n + 50))) {
+                updates[entry.mbid] = (entry.tracks || []).map(track => track.id);
+            }
+            mbtbRecCache.put(updates, 'a');
+            for (const [id, values] of Object.entries(updates)) fill(id, 'a', values);
+            await new Promise(resolve => setTimeout(resolve, 400));
+        }
+    }
+    function schedule() {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            if (pending.i.size) loadIsrcs();
+            if (pending.a.size) loadAcoustids();
+        }, 50);
+    }
+
+    const cache = mbtbRecCache.all();
+    mbtbEachTrackRow(({ row, recording }) => {
+        prepareTable(row.closest('table'));
+        const pair = { isrc: mbtbEl('td', { className: 'mbtb-isrc c' }), acoustid: mbtbEl('td', { className: 'mbtb-acoustid c' }) };
+        row.lastElementChild.before(pair.isrc, pair.acoustid);
+        if (!cells.has(recording)) cells.set(recording, []);
+        cells.get(recording).push(pair);
+        for (const field of ['i', 'a']) {
+            if (mbtbRecCache.fresh(cache[recording], field)) fill(recording, field, cache[recording][field]);
+            else { (field === 'i' ? pair.isrc : pair.acoustid).textContent = '…'; pending[field].add(recording); }
+        }
+        if (pending.i.size || pending.a.size) schedule();
+    });
 })();
 
 // ---------------------------------------------------------------------------
