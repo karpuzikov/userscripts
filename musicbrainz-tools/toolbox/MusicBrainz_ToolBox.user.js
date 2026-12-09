@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.140
+// @version      1.0.141
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23710,7 +23710,7 @@ const MBTB_LAYOUT_SETTINGS = [
     // [key, label, default, default on release pages]
     ['pencils', 'Edit pencil next to entities (not artists, labels, countries)', true],
     ['wikipedia', 'Wikipedia extract', false],
-    ['compact-header', 'Compact header: logo icon, menus on one line, language menu on the main page only', true],
+    ['compact-header', 'Compact header: logo icon, menus on one line; language, About us, Products, Documentation and footer on the main page only', true],
     ['isrc-acoustid', 'Release pages: ISRC and AcoustID columns in the tracklist (kept for a week)', true],
     ['compact-release', 'Release pages: no Rating column, Credits behind one show button', true],
     ['hide-tabs', 'Hide the Tags, Change data quality, View annotation history and Play on ListenBrainz tabs', true],
@@ -24038,6 +24038,8 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
             continue;
         }
         item.classList.add('mbtb-site-menu');
+        // About us, Products and Documentation: main page only.
+        if (!mainPage && item.matches('.about, .products, .documentation')) item.classList.add('mbtb-hidden');
         accountMenu.append(item);
     }
     if (mainPage) return;
