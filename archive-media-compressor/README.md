@@ -1,10 +1,10 @@
 # Archive Media Compressor
 
-Download and double-click `ArchiveMedia v6.00.70.bat`.
+Download and double-click `ArchiveMedia v6.00.71.bat`.
 
 ## Single-file design
 
-`ArchiveMedia v6.00.70.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
+`ArchiveMedia v6.00.71.bat` is self-contained. It embeds the compressor PowerShell payload and extracts it only to a temporary folder while running. Temporary payload files are removed when the run finishes.
 
 On startup it:
 
@@ -44,7 +44,7 @@ The WinGet install/update check runs at most once every 7 days (stamp: `%LOCALAP
 
 ## Download
 
-[Download ArchiveMedia v6.00.70.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.70.bat)
+[Download ArchiveMedia v6.00.71.bat](https://raw.githubusercontent.com/karpuzikov/userscripts/main/archive-media-compressor/ArchiveMedia%20v6.00.71.bat)
 
 ## Important
 
