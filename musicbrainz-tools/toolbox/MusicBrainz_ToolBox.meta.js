@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.142
+// @version      1.0.143
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -33,6 +33,7 @@
 // @connect      eventartarchive.org
 // @connect      archive.org
 // @connect      api.acoustid.org
+// @connect      acoustid.org
 // @connect      musicbrainz.org
 // @connect      harmony.pulsewidth.org.uk
 // @connect      music.apple.com
