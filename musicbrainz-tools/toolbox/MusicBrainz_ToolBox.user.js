@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.141
+// @version      1.0.142
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24882,6 +24882,7 @@ const mbtbTicks = (() => {
     const style = document.createElement('style');
     style.textContent = `
         table.tbl.medium td.mbtb-isrc, table.tbl.medium td.mbtb-acoustid { font-size: 11px; line-height: 1.35; white-space: nowrap; }
+        table.tbl.medium .mbtb-isrc, table.tbl.medium .mbtb-acoustid { width: 1%; white-space: nowrap; padding: 0 6px; }
         table.tbl.medium td.mbtb-isrc a, table.tbl.medium td.mbtb-acoustid a { font-family: monospace; }
         table.tbl.medium td.mbtb-acoustid .mbtb-more { opacity: .7; }`;
     document.head.append(style);
@@ -24896,7 +24897,7 @@ const mbtbTicks = (() => {
         table.querySelectorAll(':scope > tbody > tr.subh').forEach(row => {
             const last = row.lastElementChild;
             if (!last || last.tagName !== 'TH') return;
-            last.before(mbtbEl('th', { className: 'c' }, 'ISRCs'), mbtbEl('th', { className: 'c' }, 'AcoustIDs'));
+            last.before(mbtbEl('th', { className: 'mbtb-isrc c' }, 'ISRCs'), mbtbEl('th', { className: 'mbtb-acoustid c' }, 'AcoustIDs'));
         });
         table.querySelectorAll(':scope > tbody > tr:not(.subh):not([id]) > td[colspan]').forEach(td => { td.colSpan += 2; });
     }
