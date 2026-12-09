@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.138
+// @version      1.0.139
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24003,7 +24003,15 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         item.classList.add('mbtb-site-menu');
         accountMenu.append(item);
     }
-    if (!mainPage) siteMenu.closest('.bottom').classList.add('mbtb-hidden');
+    if (mainPage) return;
+    siteMenu.closest('.bottom').classList.add('mbtb-hidden');
+    // The header's fixed height kept room for the second line: one line now.
+    const compact = document.createElement('style');
+    compact.textContent = `
+        .header { height: auto; }
+        .header::after { content: ''; display: block; clear: both; }
+        #page { margin-top: 0; padding-top: 8px; }`;
+    document.head.append(compact);
 })();
 
 // Release page: no Rating column; the Credits section behind one show button,
