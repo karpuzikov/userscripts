@@ -297,3 +297,6 @@
 - Benchmark under real load: each encoder is tested with $MaxParallel (4) simultaneous encodes of 60 frames; speed = total frames / wall time. Reason: on the laptop QSV won a single-stream test (70 fps) but 4 parallel encodes pinned the Intel iGPU at 100% while the RTX idled. Budget 60 s total, 15 s per encoder.
 - Removed the old "found | analyzed | queued | done" title writers that overwrote the new title.
 - Measure-Encoder tested on this PC (libx265 70.4, av1_nvenc 138.6, hevc_nvenc 131.2 fps total); NOT run on the laptop.
+
+## Change - v6.0.71
+- iPhone .MOV with spatial audio (extra apple_apac stream, no ffmpeg decoder) failed with "Decoding requested, but no decoder found for: apple_apac". Invoke-Ffmpeg now ffprobes the audio streams and replaces "-map 0:a?" with explicit maps of every stream except apple_apac (all 4 ffmpeg call sites). NOT run on a real iPhone file.
