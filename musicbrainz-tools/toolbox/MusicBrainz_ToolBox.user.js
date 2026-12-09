@@ -162,6 +162,13 @@ const mbtbUi = (() => {
                 font-size: 12px; font-weight: normal; white-space: normal; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
             ul.tabs .mbtb-panel[hidden] { display: none; }
             ul.tabs .mbtb-panel.mbtb-right { left: auto; right: 0; }
+            /* Panels that work with the page: a small window in the corner, draggable, never over the tracklist. */
+            ul.tabs .mbtb-panel.mbtb-float { position: fixed; left: auto; top: auto; right: 16px; bottom: 16px;
+                width: 380px; max-width: calc(100vw - 32px); min-width: 0; max-height: 60vh; margin: 0; padding-top: 0; }
+            ul.tabs .mbtb-panel .mbtb-title { display: flex; align-items: center; justify-content: space-between;
+                margin: 0 -8px 8px; padding: 3px 8px; cursor: move; user-select: none; font-weight: bold;
+                background: var(--mbtb-accent, #eee); border-bottom: 1px solid #ccc; position: sticky; top: 0; }
+            ul.tabs .mbtb-panel .mbtb-title button { border: 0; background: none; cursor: pointer; padding: 0 2px; font: inherit; }
             ul.tabs .mbtb-panel p { margin: 0 0 6px; }
             ul.tabs .mbtb-panel textarea, ul.tabs .mbtb-panel input[type="text"] { width: 100%; box-sizing: border-box; }
             ul.tabs .mbtb-panel .buttons { margin: 6px 0 0; }
@@ -249,6 +256,25 @@ const mbtbUi = (() => {
                 item.classList.add('sel');
                 box.hidden = false;
                 onOpen?.();
+                if (sticky) {
+                    box.classList.add('mbtb-float');
+                    if (!box.querySelector(':scope > .mbtb-title')) {
+                        const title = mbtbEl('div', { className: 'mbtb-title' }, mbtbEl('span', {}, label),
+                            mbtbEl('button', { type: 'button', title: 'Close', onclick: () => close(item) }, '✕'));
+                        title.addEventListener('mousedown', event => {
+                            if (event.target.closest('button')) return;
+                            const rect = box.getBoundingClientRect();
+                            const dx = event.clientX - rect.left, dy = event.clientY - rect.top;
+                            const move = e => Object.assign(box.style, { right: 'auto', bottom: 'auto',
+                                left: `${Math.max(0, e.clientX - dx)}px`, top: `${Math.max(0, e.clientY - dy)}px` });
+                            const stop = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', stop); };
+                            document.addEventListener('mousemove', move); document.addEventListener('mouseup', stop);
+                            event.preventDefault();
+                        });
+                        box.prepend(title);
+                    }
+                    return;
+                }
                 // Keep it on screen: open to the left when it would overflow.
                 box.classList.remove('mbtb-right');
                 if (box.getBoundingClientRect().right > document.documentElement.clientWidth) box.classList.add('mbtb-right');
