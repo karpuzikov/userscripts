@@ -32,7 +32,13 @@ Global hotkey **Ctrl+Alt+E** toggles Windows 11 "Audio enhancements" (Settings >
 ## Tests (v0.2.0, Windows 11 build 29716)
 - Real Ctrl+Alt+E keystroke both directions: setting changed in 10-30 ms; flyout screenshots checked (On and Off, dark theme).
 - Process verified High priority, 32 MB minimum working set.
-- NOT RUN: heavy CPU/GPU/RAM load, relogon autostart, uninstall, light theme.
+- Autostart after reboot/logon (2026-12-10): passed; process started 7 s after boot, High priority, 32 MB minimum working set.
+- CPU + RAM load (20 busy processes on 20 threads, 16 GB held, ~1.2 GB free, a game on screen): 6 real keystrokes, setting changed in 13-14 ms.
+- Light theme (SystemUsesLightTheme=1, then restored): On and Off flyout screenshots checked.
+- NOT RUN: heavy GPU load, disk-paging pressure beyond the above, uninstall.
+
+## Known issues
+- The grey "Off" text (RGB 138) has low contrast, about 3.3:1 on the light background and 4.1:1 on the dark one (below 4.5:1). Fix in the next version.
 
 ## Next steps
 - User confirms, then drop "Under construction".
