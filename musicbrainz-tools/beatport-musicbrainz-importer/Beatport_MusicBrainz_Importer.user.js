@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.17
+// @version      1.5.18
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -182,6 +182,37 @@ function __bpMbLooksWronglyAssigned(candidate, beatportTitle, beatportArtists) {
     if (mbArtists.some(name => /^various artists$/i.test(name))) return false;
     if (__bpMbNamesOverlap(candidate.title, beatportTitle)) return false;
     return !beatportArtists.some(mine => mbArtists.some(theirs => __bpMbNamesOverlap(mine, theirs)));
+}
+
+// Import rule for every source: an artist who only remixes is not an artist of the track or the release.
+function __bpMbPlainName(value) {
+    return ' ' + String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+}
+
+function __bpMbIsRemixer(name, title, remixers = []) {
+    const wanted = __bpMbPlainName(name);
+    if (wanted.trim() === '') return false;
+    if (remixers.some(item => __bpMbPlainName(item?.name || item) === wanted)) return true;
+    return (String(title || '').match(/[([][^()\[\]]*[)\]]/g) || []).some(group =>
+        /\b(remix|mix|edit|rework|dub|bootleg|flip|refix|vip)\b/i.test(group) &&
+        __bpMbPlainName(group).includes(wanted));
+}
+
+function __bpMbTrackArtists(artists, title, remixers) {
+    const kept = (artists || []).filter(artist => !__bpMbIsRemixer(artist?.name || artist, title, remixers));
+    return kept.length ? kept : (artists || []);
+}
+
+// tracks: [{artists, title, remixers}]
+function __bpMbReleaseArtists(artists, tracks) {
+    const kept = (artists || []).filter(artist => {
+        const name = artist?.name || artist;
+        if (!tracks.some(track => __bpMbIsRemixer(name, track.title, track.remixers))) return true;
+        return tracks.some(track => __bpMbTrackArtists(track.artists, track.title, track.remixers)
+            .some(other => __bpMbPlainName(other?.name || other) === __bpMbPlainName(name)));
+    });
+    return kept.length ? kept : (artists || []);
 }
 
 function __bpMbIsPhysicalOnly(release) {
@@ -789,7 +820,8 @@ function __bpMbGmXmlhttpRequest(details) {
     }
 
     function determineReleaseArtists(release, tracks) {
-        const releaseArtists = (release?.artists || []).filter(a => a?.name);
+        const credited = tracks.map(track => ({artists: track?.artists || [], title: trackTitle(track), remixers: track?.remixers || []}));
+        const releaseArtists = __bpMbReleaseArtists((release?.artists || []).filter(a => a?.name), credited);
         const trackSets = tracks
             .filter(track => Array.isArray(track?.artists) && track.artists.length)
             .map(track => new Set(track.artists.map(artistKey)));
@@ -2043,7 +2075,7 @@ function __bpMbGmXmlhttpRequest(details) {
             if (Number.isFinite(Number(track?.length_ms)) && Number(track.length_ms) > 0) {
                 params.push([`${prefix}length`, String(Math.round(Number(track.length_ms)))]);
             }
-            addArtistCreditParams(params, prefix, makeCredits(track?.artists || []));
+            addArtistCreditParams(params, prefix, makeCredits(__bpMbTrackArtists(track?.artists, trackTitle(track), track?.remixers || [])));
         });
 
         const editNoteLines = [
@@ -4512,6 +4544,8 @@ function __bpMbGmXmlhttpRequest(details) {
             date,
             catalogNumber,
             beatportUrl,
+            artistPages: entityPages('h1 + .g-font-size-18 a[href*="/artist/"], td.artists a[href*="/artist/"]'),
+            labelPages: new Map(label ? [[label, beatportPageFor(labelLink.getAttribute('href'))]].filter(entry => entry[1]) : []),
             sourceUrl: location.href.split('#')[0],
             tracks,
         };
@@ -4521,6 +4555,7 @@ function __bpMbGmXmlhttpRequest(details) {
         credit.forEach((entry, index) => {
             params.set(`${prefix}.names.${index}.name`, entry.name);
             params.set(`${prefix}.names.${index}.artist.name`, entry.name);
+            if (entry.mbid) params.set(`${prefix}.names.${index}.mbid`, entry.mbid);
 
             if (entry.joinPhrase) {
                 params.set(
@@ -4529,6 +4564,74 @@ function __bpMbGmXmlhttpRequest(details) {
                 );
             }
         });
+    }
+
+    // BPTopTracker uses Beatport's ids, so its artist and label pages map to Beatport pages,
+    // which MusicBrainz stores as links on artists and labels.
+    function beatportPageFor(href) {
+        const match = /\/(artist|label)\/([^/?#]+)\/([0-9]+)/.exec(href || '');
+        return match ? `https://www.beatport.com/${match[1]}/${match[2]}/${match[3]}` : '';
+    }
+
+    function entityPages(selector) {
+        const pages = new Map();
+        for (const link of document.querySelectorAll(selector)) {
+            const name = normalizeWhitespace(link.textContent);
+            const page = beatportPageFor(link.getAttribute('href'));
+            if (name && page) pages.set(name, page);
+        }
+        return pages;
+    }
+
+    // No answer (network error, 429, 5xx) is retried every second until MusicBrainz answers.
+    async function musicBrainzUrlLookup(resources) {
+        const query = new URLSearchParams();
+        resources.forEach(resource => query.append('resource', resource));
+        query.set('inc', 'artist-rels+label-rels');
+        query.set('fmt', 'json');
+        for (;;) {
+            const response = await new Promise(resolve => GM_xmlhttpRequest({
+                method: 'GET',
+                url: 'https://musicbrainz.org/ws/2/url?' + query,
+                headers: {Accept: 'application/json'},
+                timeout: 20000,
+                onload: resolve,
+                onerror: () => resolve(null),
+                ontimeout: () => resolve(null),
+            }));
+            if (response && response.status !== 429 && response.status < 500) {
+                if (response.status !== 200) return [];
+                const data = JSON.parse(response.responseText);
+                return data.urls || [data];
+            }
+            await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+    }
+
+    async function matchMusicBrainzEntities(release) {
+        const resources = [...new Set([...release.artistPages.values(), ...release.labelPages.values()])];
+        const mbids = new Map();
+        for (let offset = 0; offset < resources.length; offset += 25) {
+            for (const row of await musicBrainzUrlLookup(resources.slice(offset, offset + 25))) {
+                const kind = String(row.resource || '').includes('/label/') ? 'label' : 'artist';
+                const ids = new Set((row.relations || []).map(relation => relation[kind]?.id).filter(Boolean));
+                if (ids.size === 1) mbids.set(row.resource, [...ids][0]);
+            }
+        }
+        release.artistMbid = name => mbids.get(release.artistPages.get(name)) || '';
+        release.labelMbid = mbids.get(release.labelPages.get(release.label)) || '';
+        return release;
+    }
+
+    // Digital labels often use the barcode as the catalog number.
+    function isBarcode(value) {
+        if (!/^[0-9]{12,14}$/.test(value)) return false;
+        const digits = [...value].reverse().map(Number);
+        return digits.reduce((sum, digit, index) => sum + digit * (index % 2 ? 3 : 1), 0) % 10 === 0;
+    }
+
+    function creditFor(release, names) {
+        return makeArtistCredit(names).map(entry => ({...entry, mbid: release.artistMbid?.(entry.name) || ''}));
     }
 
     function buildSeedParameters(release) {
@@ -4548,19 +4651,18 @@ function __bpMbGmXmlhttpRequest(details) {
             // BPTopTracker does not establish a MusicBrainz release country.
         }
 
-        if (release.label) {
-            params.set('labels.0.name', release.label);
-
-            if (release.catalogNumber) {
-                params.set('labels.0.catalog_number', release.catalogNumber);
-            }
+        if (release.label) params.set('labels.0.name', release.label);
+        if (release.labelMbid) params.set('labels.0.mbid', release.labelMbid);
+        if (release.catalogNumber) {
+            params.set('labels.0.catalog_number', release.catalogNumber);
+            if (isBarcode(release.catalogNumber)) params.set('barcode', release.catalogNumber);
         }
 
         if (release.releaseArtists.length) {
             addArtistCredit(
                 params,
                 'artist_credit',
-                makeArtistCredit(release.releaseArtists)
+                creditFor(release, __bpMbReleaseArtists(release.releaseArtists, release.tracks))
             );
         }
 
@@ -4580,7 +4682,7 @@ function __bpMbGmXmlhttpRequest(details) {
                 addArtistCredit(
                     params,
                     `${prefix}.artist_credit`,
-                    makeArtistCredit(track.artists)
+                    creditFor(release, __bpMbTrackArtists(track.artists, track.title))
                 );
             }
         });
@@ -4607,7 +4709,6 @@ function __bpMbGmXmlhttpRequest(details) {
         params.set('edit_note', note);
 
         // Deliberately not seeded unless BPTopTracker explicitly provides them:
-        // - barcode / UPC
         // - release country
         // - language
         // - script
@@ -4619,7 +4720,7 @@ function __bpMbGmXmlhttpRequest(details) {
         return params;
     }
 
-    function submitToMusicBrainz(release) {
+    function submitToMusicBrainz(release, target = '_blank') {
         if (!release.title) {
             alert('MusicBrainz import: release title was not found.');
             return;
@@ -4636,7 +4737,7 @@ function __bpMbGmXmlhttpRequest(details) {
         form.method = 'POST';
         form.action = MUSICBRAINZ_ADD_RELEASE_URL;
         form.enctype = 'multipart/form-data';
-        form.target = '_blank';
+        form.target = target;
         form.style.display = 'none';
 
         for (const [name, value] of params.entries()) {
@@ -4711,9 +4812,19 @@ function __bpMbGmXmlhttpRequest(details) {
                 'Cannot import because required release/track data was not found';
         }
 
-        importButton.addEventListener('click', () =>
-            submitToMusicBrainz(parsePage())
-        );
+        importButton.addEventListener('click', async () => {
+            // The tab is opened during the click, or the browser blocks it after the lookup.
+            const target = 'bpt-mb-import-' + Date.now();
+            window.open('', target);
+            importButton.disabled = true;
+            importButton.textContent = 'Matching artists and label...';
+            try {
+                submitToMusicBrainz(await matchMusicBrainzEntities(parsePage()), target);
+            } finally {
+                importButton.disabled = false;
+                importButton.textContent = 'Import to MusicBrainz';
+            }
+        });
         searchButton.addEventListener('click', () =>
             searchMusicBrainz(parsePage())
         );
