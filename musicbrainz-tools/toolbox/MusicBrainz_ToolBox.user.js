@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.146
+// @version      1.0.147
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23292,16 +23292,21 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     })().catch(error => console.warn('[MusicBrainz ToolBox] add cover art tab failed:', error));
 })();
 
-// Beatport short release links: next to a Beatport release link with a name
-// in it, add the same release as https://www.beatport.com/release/-/<id>.
-// Release add and edit pages only. Nothing is submitted.
+// Beatport short links: next to a Beatport release link with a name in it,
+// add the same release as https://www.beatport.com/release/-/<id>. A pasted
+// BPTopTracker release, artist or label link is replaced by the Beatport link
+// and gets its short form too. Release, artist and label add and edit pages
+// only. Nothing is submitted.
 (() => {
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
-    if (!/^\/release\/(?:add|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) return;
+    if (!/^\/(?:release\/(?:add|[0-9a-f-]{36}\/edit)|(?:artist|label)\/(?:create|[0-9a-f-]{36}\/edit))\/?$/i
+        .test(location.pathname)) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const LONG = /^https?:\/\/(?:www\.)?beatport\.com\/release\/(?!-\/)[^/?#]+\/(\d+)/i;
-    const SHORT = id => `https://www.beatport.com/release/-/${id}`;
-    const added = new Set(); // added once; if removed by hand, it stays removed
+    const TRACKER = /^\s*(?:https?:\/\/)?(?:www\.)?bptoptracker\.com\/(release|artist|label)\/([^/?#\s]+)\/(\d+)\/?(?:[?#]\S*)?\s*$/i;
+    const SHORT = (id, kind = 'release') => `https://www.beatport.com/${kind}/-/${id}`;
+    const pasted = new Map(); // short link -> kind, from pasted BPTopTracker links
+    const added = new Set(); // short links added once; if removed by hand, it stays removed
 
     const urls = editor => [
         ...[...editor.querySelectorAll('input[type="url"], input.value')].map(input => input.value),
@@ -23316,15 +23321,16 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
     }
 
-    function note(ids) {
-        const what = `Added: the short Beatport release link ${ids.map(SHORT).join(', ')}`;
+    function note(links) {
+        const kind = links[0].split('/')[3];
+        const what = `Added: the short Beatport ${kind} link ${links.join(', ')}`;
         const url = 'https://github.com/karpuzikov/musicbrainz-toolbox';
         const editNote = page.MB?.releaseEditor?.rootField?.editNote;
         if (typeof editNote === 'function') {
             editNote(mbtbNote(editNote(), what, url));
             return;
         }
-        const textarea = document.querySelector('#edit-note-text, textarea.edit-note');
+        const textarea = document.querySelector('#edit-note-text, textarea.edit-note, textarea[name$="edit_note"]');
         if (textarea) {
             Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
                 .call(textarea, mbtbNote(textarea.value, what, url));
@@ -23337,21 +23343,36 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         const editor = document.getElementById('external-links-editor');
         if (busy || !editor) return;
         const present = urls(editor);
-        const missing = [...new Set(present.map(url => url.match(LONG)?.[1]).filter(Boolean))]
-            .filter(id => !added.has(id) && !present.some(url => url.replace(/^http:/, 'https:')
-                .replace('//beatport.com', '//www.beatport.com').replace(/\/$/, '') === SHORT(id)));
+        const have = new Set(present.map(url => url.replace(/^http:/, 'https:')
+            .replace('//beatport.com', '//www.beatport.com').replace(/\/$/, '')));
+        const releases = present.map(url => url.match(LONG)?.[1]).filter(Boolean).map(id => SHORT(id));
+        const missing = [...new Set([...releases, ...pasted.keys()])]
+            .filter(link => !added.has(link) && !have.has(link));
         if (!missing.length) return;
-        const id = missing[0];
+        const link = missing[0];
         const empty = [...editor.querySelectorAll('input[type="url"], input.value')].reverse()
             .find(input => !input.value.trim());
         if (!empty) return;
         busy = true;
-        added.add(id);
-        type(empty, SHORT(id));
+        added.add(link);
+        type(empty, link);
         note([...added]);
         // Let the editor add a new empty row before the next one.
         setTimeout(() => { busy = false; check(); }, 500);
     }
+
+    // A pasted BPTopTracker link becomes the Beatport link before the editor reads it.
+    document.addEventListener('input', event => {
+        const input = event.target;
+        if (!/^insertFrom/.test(event.inputType || '') || !input.closest?.('#external-links-editor')) return;
+        const match = input.value.match(TRACKER);
+        if (!match) return;
+        const [, kind, slug, id] = match.map(part => part.toLowerCase());
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+            .call(input, `https://www.beatport.com/${kind}/${slug}/${id}`);
+        pasted.set(SHORT(id, kind), kind);
+        setTimeout(check, 300);
+    }, true);
 
     let timer = 0;
     new MutationObserver(() => {

@@ -259,3 +259,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.144: Panels that work with the page (Recording comments, Mark as video, Merge recordings, Submit ISRCs) are now small draggable windows in the bottom-right corner with a title bar and close button, so they no longer cover the tracklist.
 - 1.0.145: Recording disambiguation shown after the title in the release tracklist (MusicBrainz itself does not show it there); cached with the ISRCs.
 - 1.0.146: Edit notes use one short style: the basis ("Same barcode…", "Matched by…"), then "Added:/Removed:/Changed: …", then the script link. Merge notes list what the merged entities share; no numbering, no "Why:", no "Checked for duplicate pending edits".
+- 1.0.147: A BPTopTracker release, artist or label link pasted into the external links editor is replaced by the Beatport link, and its short /-/ form is added.
