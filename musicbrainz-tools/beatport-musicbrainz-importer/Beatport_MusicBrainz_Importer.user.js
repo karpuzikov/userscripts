@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.16
+// @version      1.5.17
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -4443,12 +4443,19 @@ function __bpMbGmXmlhttpRequest(details) {
                     number: position,
                     title: normalizeTrackTitle(rawTitle),
                     artists,
-                    duration: /^\d{1,3}:\d{2}(?::\d{2})?$/.test(duration)
-                        ? duration
-                        : '',
+                    duration: bptTrackLength(duration),
                 };
             })
             .filter(Boolean);
+    }
+
+    // BPTopTracker rounds the minutes instead of truncating them (3:56 is shown as 4:56),
+    // so a length with 30 or more seconds is one minute too long.
+    function bptTrackLength(shown) {
+        const match = /^([0-9]{1,3}):([0-9]{2})$/.exec(shown);
+        if (!match) return /^[0-9]{1,3}:[0-9]{2}:[0-9]{2}$/.test(shown) ? shown : '';
+        const minutes = Number(match[1]);
+        return (Number(match[2]) >= 30 && minutes > 0 ? minutes - 1 : minutes) + ':' + match[2];
     }
 
     function releaseHeadingText(section) {
