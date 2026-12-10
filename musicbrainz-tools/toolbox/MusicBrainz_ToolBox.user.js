@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.153
+// @version      1.0.154
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -30616,7 +30616,8 @@ Script: ${SCRIPT_URL}`,
     fields.push(['edit_note', [
         (barcode ? 'Matched by the barcode ' + barcode + ' to ' : 'Matched to ') + beatportUrl,
         'Added: the Beatport release link' + (addedCatalog ? ' and the catalog number ' + catalogNumber + (replacedNone ? ' (instead of [none])' : '') : ''),
-        ...(fuller ? ['Changed: the barcode ' + current + ' -> ' + fuller] : []),
+        // The same number with its leading zeros is not a "change".
+        ...(fuller ? ['Added: ' + (fuller.length - current.length > 1 ? 'the leading zeros' : 'the leading zero') + ' to the barcode'] : []),
         'Script: https://github.com/karpuzikov/musicbrainz-toolbox',
     ].join('\n')]);
 
