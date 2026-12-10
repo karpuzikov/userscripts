@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.148
+// @version      1.0.149
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -184,13 +184,14 @@ const mbtbUi = (() => {
                 color: var(--mbtb-link, LinkText) !important; font-weight: normal !important; }
             div.tabs ul.tabs li .mbtb-panel table.tbl { width: 100%; }
             /* A menu tab ("Add ▾"): its links as a list under it. */
-            ul.tabs .mbtb-menu > ul { display: none; position: absolute; right: 0; top: 100%; z-index: 100;
+            ul.tabs .mbtb-menu > ul { display: none; position: absolute; left: 0; top: 100%; z-index: 100;
+                width: max-content; min-width: 100%; height: auto; overflow: visible;
                 margin: 1px 0 0; padding: 4px 0; list-style: none; border: 1px solid #ccc;
                 background: var(--mbtb-page-bg, #fff); box-shadow: 0 2px 6px rgba(0,0,0,.25); }
             ul.tabs .mbtb-menu:hover > ul, ul.tabs .mbtb-menu:focus-within > ul { display: block; }
             ul.tabs .mbtb-menu > ul > li { float: none; display: block; }
-            ul.tabs .mbtb-menu > ul > li > a { background: none; border-radius: 0; margin: 0; padding: 3px 10px;
-                white-space: nowrap; }
+            div.tabs ul.tabs .mbtb-menu > ul > li > a { display: block; width: auto; max-width: none; overflow: visible;
+                background: none; border: 0; border-radius: 0; margin: 0; padding: 3px 10px; white-space: nowrap; }
             ul.tabs .mbtb-menu > ul > li > a:hover { text-decoration: underline; }`;
         document.head.append(style);
         const pageLink = document.querySelector('#content p.subheader a, #content table.tbl a[href^="/"]');
@@ -23882,7 +23883,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         if (unwanted(link)) link.closest('li').classList.add('mbtb-hidden');
     });
     // The site's own link as a tab of its tabs line, in section order.
-    const ORDER = { editing: 1, add: 2, subscriptions: 3, buttons: 4 };
+    const ORDER = { editing: 1, subscriptions: 3, buttons: 4 };
     const tabPaths = new Set([...(tabList?.querySelectorAll('a[href]') || [])]
         .map(a => new URL(a.href, location.href).pathname.replace(/\/$/, '')));
     function nativeTab(link, group) {
@@ -23903,11 +23904,8 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     function addMenu(links) {
         const sub = mbtbEl('ul', {}, links.map(link => mbtbEl('li', {}, link)));
         const label = mbtbEl('a', { href: '#', onclick: event => event.preventDefault() }, 'Add ▾');
-        const item = mbtbEl('li', { className: 'mbtb-native mbtb-menu', dataset: { group: ORDER.add } }, label, sub);
-        const after = [...tabList.children].find(li => Number(li.dataset.group) > ORDER.add);
-        tabList.insertBefore(item, after || null);
-        tabList.querySelectorAll(':scope > li.mbtb-native-start').forEach(li => li.classList.remove('mbtb-native-start'));
-        tabList.querySelector(':scope > li.mbtb-native')?.classList.add('mbtb-native-start');
+        // Right after the first tab (Overview).
+        tabList.insertBefore(mbtbEl('li', { className: 'mbtb-menu' }, label, sub), tabList.children[1] || null);
     }
     function moveLinks(list, key) {
         const links = [...list.querySelectorAll(':scope > li > a[href]')];
