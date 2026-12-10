@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.150
+// @version      1.0.151
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24171,7 +24171,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
 })();
 
 // Release page: no Rating column; the Credits section behind one show button,
-// except release-group links (singles/EPs, included in) and manufacturing.
+// except release-group links (singles/EPs, included in), external links and manufacturing.
 (() => {
     if (!MBTB_ON_MB || !MBTB_IS_RELEASE_PAGE || !mbtbLayoutSetting('compact-release')) return;
     const style = document.createElement('style');
@@ -24180,7 +24180,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
         .mbtb-credit-hidden { display: none !important; }
         button.mbtb-credits-toggle { font-size: 12px; font-weight: normal; margin-left: .5em; vertical-align: middle; }`;
     document.head.append(style);
-    const KEEP = /^(?:associated singles\/EPs|single\/EP which was taken from|included in|.*manufactur)/i;
+    const KEEP = /^(?:associated singles\/EPs|single\/EP which was taken from|included in|external links|.*manufactur)/i;
     let expanded = false;
     let toggle = null;
     function apply() {
