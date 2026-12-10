@@ -269,3 +269,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.154: Barcode edit-note line says "Added: the leading zero to the barcode"; "Changed:" is only for a different number.
 - 1.0.155: Every Beatport link goes in as is and as /<kind>/-/<id>: importer (new releases, artist/label/recording links, broken-link logo) and any link in release, recording, artist and label editors. Checked in node; no real submission.
 - 1.0.156: Import edit notes: one "Added: the release from <url>" line, plus "Matched by ISRC: N of M tracks to existing recordings" when recordings were matched.
+- 1.0.157: Tracks the Beatport import could not match by ISRC are named (with the reason) next to the Add release heading, stay highlighted on the Recordings tab, and are listed in the edit note. Checked in node; not run with a real import.

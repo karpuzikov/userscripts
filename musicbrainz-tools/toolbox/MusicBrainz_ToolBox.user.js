@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.156
+// @version      1.0.157
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27487,6 +27487,8 @@ function __bpMbGmXmlhttpRequest(details) {
             ...(byIsrc ? [`Matched by ISRC: ${byIsrc} of ${tracks.length} tracks to existing recordings`] : []),
             `Added: the release from ${sourceUrl}`,
         ];
+        const notByIsrc = tracks.map((track, index) => (track._mbRecordingId ? 0 : index + 1)).filter(Boolean);
+        if (notByIsrc.length) editNoteLines.push(`Not matched by ISRC: track ${notByIsrc.join(', ')}`);
         if (extraSources.length) {
             editNoteLines.push(`Added: ${extraSources.length} provider link(s) matched by the barcode`);
         }
@@ -27505,6 +27507,7 @@ function __bpMbGmXmlhttpRequest(details) {
                     title: trackTitle(track),
                     isrc: normalizeIsrc(track?.isrc),
                     recordingId: cacheRecordingId(track?._mbRecordingId),
+                    reason: String(track?._mbRecordingReason || ''),
                     length: Number.isFinite(Number(track?.length_ms))
                         ? Math.round(Number(track.length_ms))
                         : null,
@@ -28752,8 +28755,39 @@ function __bpMbGmXmlhttpRequest(details) {
         }
     }
 
+    // Tracks the import could not match by ISRC: said next to the page heading,
+    // and their rows stay marked whatever recording they get.
+    const notByIsrc = new Set(); // track index
+    async function warnNotMatched() {
+        const pending = readPendingImport();
+        const missed = (pending?.tracks || []).map((track, index) => ({ ...track, index })).filter(track => !track.recordingId);
+        if (!missed.length) return;
+        const deadline = Date.now() + 20000;
+        while (Date.now() < deadline) {
+            const release = PAGE_WINDOW.MB?.releaseEditor?.rootField?.release?.();
+            const tracks = release?.allTracks ? [...release.allTracks()] : [];
+            if (tracks.length === pending.tracks.length && tracks.every((track, index) =>
+                normalize(track?.name?.()) === normalize(pending.tracks[index].title))) {
+                const heading = document.querySelector('#content h1, #page h1');
+                if (!heading) return;
+                missed.forEach(track => notByIsrc.add(track.index));
+                const warning = document.createElement('span');
+                warning.className = 'error';
+                warning.style.cssText = 'margin-left:12px;font-size:13px;font-weight:bold;vertical-align:middle';
+                warning.textContent = `⚠ Not matched by ISRC: ${missed.map(track =>
+                    `${track.index + 1}. ${track.title}${track.reason ? ` (${track.reason})` : ''}`).join('; ')}`;
+                heading.append(warning);
+                updateUnlinkedHighlights();
+                return;
+            }
+            await sleep(500);
+        }
+    }
+
     function updateUnlinkedHighlights() {
+        let position = -1;
         for (const row of document.querySelectorAll('#recordings tr.track')) {
+            position++;
             const cells = row.querySelectorAll('td.name');
             const recordingCell = cells[1];
             const text = normalize(recordingCell?.textContent);
@@ -28767,9 +28801,11 @@ function __bpMbGmXmlhttpRequest(details) {
                     row.querySelector('button.edit-track-recording')
                 );
 
-            row.classList.toggle(UNLINKED_CLASS, unlinked);
+            row.classList.toggle(UNLINKED_CLASS, Boolean(unlinked) || notByIsrc.has(position));
         }
     }
+
+    warnNotMatched();
 
     const style = document.createElement('style');
     style.textContent = `
