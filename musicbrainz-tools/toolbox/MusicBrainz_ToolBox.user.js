@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.155
+// @version      1.0.156
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -27482,9 +27482,10 @@ function __bpMbGmXmlhttpRequest(details) {
             addArtistCreditParams(params, prefix, makeCredits(__bpMbTrackArtists(track?.artists, trackTitle(track), track?.remixers || [])));
         });
 
+        const byIsrc = tracks.filter(track => track._mbRecordingId).length;
         const editNoteLines = [
-            `Imported from Beatport: ${sourceUrl}`,
-            'Added: the release',
+            ...(byIsrc ? [`Matched by ISRC: ${byIsrc} of ${tracks.length} tracks to existing recordings`] : []),
+            `Added: the release from ${sourceUrl}`,
         ];
         if (extraSources.length) {
             editNoteLines.push(`Added: ${extraSources.length} provider link(s) matched by the barcode`);
@@ -30119,10 +30120,9 @@ function __bpMbGmXmlhttpRequest(details) {
         }
 
         const note = [
-            `Imported from BPTopTracker: ${release.sourceUrl}`,
-            'Added: the release',
+            `Added: the release from ${release.sourceUrl}`,
             release.beatportUrl
-                ? `Original Beatport release: ${release.beatportUrl}`
+                ? `Beatport release: ${release.beatportUrl}`
                 : '',
             `Script: ${SCRIPT_URL}`,
         ]
