@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.149
+// @version      1.0.150
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23384,6 +23384,71 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 })();
 
 
+// Apple Music release link: a pasted album link gets both relationship types,
+// "purchase for download" and "streaming page". Release add and edit pages
+// only. Nothing is submitted.
+(() => {
+    if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
+    if (!/^\/release\/(?:add|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) return;
+    const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    const APPLE = /^\s*https?:\/\/(?:music|itunes)\.apple\.com\/(?:[a-z]{2}\/)?album\//i;
+    const TYPES = ['74', '980']; // purchase for download, streaming page (release-URL)
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    // The link's own rows: its type rows and its "Add another relationship" row.
+    function rowsOf(id) {
+        const rows = [];
+        let row = document.getElementById(id)?.nextElementSibling;
+        while (row && !row.classList.contains('external-link-item')) {
+            rows.push(row);
+            row = row.nextElementSibling;
+        }
+        return rows;
+    }
+    function choose(select, value) {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, value);
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        select.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    }
+    function note() {
+        const what = 'Added: the Apple Music link as purchase for download and streaming page';
+        const url = 'https://github.com/karpuzikov/musicbrainz-toolbox';
+        const editNote = page.MB?.releaseEditor?.rootField?.editNote;
+        if (typeof editNote === 'function') editNote(mbtbNote(editNote(), what, url));
+    }
+    async function addTypes(id) {
+        let changed = false;
+        for (let step = 0; step < 20; step++) {
+            await sleep(250);
+            const rows = rowsOf(id);
+            if (!document.getElementById(id)?.querySelector('a.url')) continue; // not accepted yet
+            const selects = rows.map(row => row.querySelector('select.link-type')).filter(Boolean);
+            const missing = TYPES.find(type => !selects.some(select => select.value === type));
+            if (!missing) break;
+            const empty = selects.find(select => !select.value);
+            if (empty) {
+                if (![...empty.options].some(option => option.value === missing && !option.disabled)) break;
+                choose(empty, missing);
+                changed = true;
+            } else {
+                const add = rows.map(row => row.querySelector('button.add-item')).find(Boolean);
+                if (!add) break;
+                add.click();
+            }
+        }
+        if (changed) note();
+    }
+
+    document.addEventListener('input', event => {
+        const input = event.target;
+        if (!/^insertFrom/.test(event.inputType || '') || !APPLE.test(input.value || '')) return;
+        const id = input.closest?.('#external-links-editor tr.external-link-item')?.id;
+        if (!id) return;
+        // Leaving the field makes the editor accept the link and offer its types.
+        setTimeout(() => { input.blur(); addTypes(id); }, 100);
+    });
+})();
+
 // Repeat Edit finder: lists your failed or cancelled edits that repeating
 // would still change. Opened from the "Repeatable edits" menu item.
 (() => {
@@ -23781,17 +23846,21 @@ const MBTB_LAYOUT_SETTINGS = [
     ['sidebar:lastupdate', 'Sidebar: Last updated', false, false],
     ['sidebar:other', 'Sidebar: other sections', false, false],
 ];
+// Release and release group pages share the sidebar settings and defaults.
+function mbtbSidebarPage() {
+    return MBTB_IS_RELEASE_PAGE || /^\/release-group\/[0-9a-f-]{36}\/?$/i.test(location.pathname);
+}
 function mbtbLayoutSettingKey(key) {
-    return MBTB_IS_RELEASE_PAGE && key.startsWith('sidebar:') ? `layout:release:${key}` : `layout:${key}`;
+    return mbtbSidebarPage() && key.startsWith('sidebar:') ? `layout:release:${key}` : `layout:${key}`;
 }
 function mbtbLayoutSetting(key) {
     const known = MBTB_LAYOUT_SETTINGS.find(([name]) => name === key);
-    const fallback = known ? (MBTB_IS_RELEASE_PAGE && known.length > 3 ? known[3] : known[2]) : false;
+    const fallback = known ? (mbtbSidebarPage() && known.length > 3 ? known[3] : known[2]) : false;
     return Boolean(GM_getValue(mbtbLayoutSettingKey(key), fallback));
 }
 if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && typeof GM_registerMenuCommand === 'function') {
     for (const [key, label] of MBTB_LAYOUT_SETTINGS) {
-        const where = MBTB_IS_RELEASE_PAGE && key.startsWith('sidebar:') ? 'Release pages: ' : '';
+        const where = mbtbSidebarPage() && key.startsWith('sidebar:') ? 'Release and release group pages: ' : '';
         GM_registerMenuCommand(`${mbtbLayoutSetting(key) ? '☑' : '☐'} ${where}${label}`, () => {
             GM_setValue(mbtbLayoutSettingKey(key), !mbtbLayoutSetting(key));
             location.reload();

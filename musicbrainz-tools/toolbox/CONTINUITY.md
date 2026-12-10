@@ -262,3 +262,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.147: A BPTopTracker release, artist or label link pasted into the external links editor is replaced by the Beatport link, and its short /-/ form is added.
 - 1.0.148: Pasted BPTopTracker track links are converted too; recording add and edit pages included.
 - 1.0.149: The "Add ▾" menu items are no longer cut off, and the menu sits between Overview and the next tab.
+- 1.0.150: A pasted Apple Music album link gets both "purchase for download" and "streaming page". Release group pages show the sidebar's cover art and information again, like release pages.
