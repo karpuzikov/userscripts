@@ -4,16 +4,19 @@
 Global hotkey **Ctrl+Alt+E** toggles Windows 11 "Audio enhancements" (Settings > System > Sound > device > Audio enhancements) for the current default playback device, with a small on-screen flyout showing the new state.
 
 ## Version / status
-0.1.0 - Under construction ⚠️ (works on the author's PC; awaiting user confirmation of testing).
+0.2.0 - Under construction ⚠️ (awaiting user confirmation of v0.2.0).
 
 ## Files
-- `Audio Enhancements Toggle v0.01.00.bat` - single-file bat/PowerShell hybrid (`<# : ... #>` header; PowerShell part runs via `iex` of the whole file).
+- `Audio Enhancements Toggle v0.02.00.bat` - single-file installer: bat/PowerShell hybrid with embedded C# (C# 5), compiled at install by Windows PowerShell `Add-Type`.
 - Local backup: `F:\Backup\ChatGPT software\Audio Enhancements Toggle\`.
 
-## Install / uninstall
-- Run the .bat without arguments: self-elevates once (UAC), copies itself to `%LOCALAPPDATA%\AudioEnhancementsToggle\AudioEnhancementsToggle.bat`, registers scheduled task `AudioEnhancementsToggle` (current user, Interactive, RunLevel Highest, action `conhost.exe --headless cmd /c "<bat>" toggle`), and creates Start Menu shortcut `Audio Enhancements Toggle.lnk` (target `conhost.exe --headless schtasks.exe /run /tn AudioEnhancementsToggle`, Hotkey CTRL+ALT+E). No UAC prompt on each toggle.
-- Run again: offers uninstall (removes task, shortcut, installed copy).
-- Hotkey is changed in the shortcut's Properties.
+## Architecture (responsiveness under load is a requirement)
+- Resident `%ProgramFiles%\AudioEnhancementsToggle\AudioEnhancementsToggle.exe` (admin-only folder because it runs elevated) registers Ctrl+Alt+E with `RegisterHotKey` (retries every 1 s while taken).
+- Scheduled task `AudioEnhancementsToggle`: at logon, highest run level, task priority 1, no time limit, restart on failure.
+- Process priority High, main thread Highest, hard minimum working set 32 MB.
+- Do not go back to launch-per-press (shortcut hotkey -> schtasks -> PowerShell): it took seconds.
+- Install over v0.1.0 removes its Start Menu shortcut and `%LOCALAPPDATA%` copy. Running the same version again offers uninstall. Hotkey is set in `HotkeyWindow.Register`.
+
 
 ## How the toggle works (important)
 - Setting = `PKEY_AudioEndpoint_Disable_SysFx` `{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5` in the device's **FxProperties** store (`HKLM\...\MMDevices\Audio\Render\{guid}\FxProperties`). 1 = Off; missing/0 = On. Settings deletes the value for On; this tool writes 0.
@@ -24,11 +27,12 @@ Global hotkey **Ctrl+Alt+E** toggles Windows 11 "Audio enhancements" (Settings >
 - Direct registry writes to FxProperties: access denied even as admin (only AudioEndpointBuilder/Audiosrv/TrustedInstaller can write).
 
 ## UI
-- Flyout: borderless WPF window, Windows 11 style (rounded, shadow, Segoe Fluent icon E9E9, follows light/dark theme), centered above the taskbar, "Audio enhancements On" (accent blue) / "Off" (grey), fades after ~1.4 s, never activates/steals focus. Beeps were removed at user request.
+- GDI-drawn WinForms flyout (no GPU rendering needed), Windows 11 rounded corners, Fluent icon E9E9, light/dark theme, centered above the taskbar, "Audio enhancements On/Off", fades after ~1.4 s, never takes focus. No beeps (user request).
 
-## Tests
-- Toggle via scheduled task verified both directions (FxProperties value 1 <-> 0, task result 0) on Windows 11 build 29716.
-- Visual check of the flyout by screenshot: NOT RUN (user confirmed the tool works, flyout not yet confirmed).
+## Tests (v0.2.0, Windows 11 build 29716)
+- Real Ctrl+Alt+E keystroke both directions: setting changed in 10-30 ms; flyout screenshots checked (On and Off, dark theme).
+- Process verified High priority, 32 MB minimum working set.
+- NOT RUN: heavy CPU/GPU/RAM load, relogon autostart, uninstall, light theme.
 
 ## Next steps
-- User confirms flyout appearance, then drop "Under construction".
+- User confirms, then drop "Under construction".

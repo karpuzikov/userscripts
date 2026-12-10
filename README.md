@@ -80,7 +80,7 @@ Picard can then check for and install future updates from its Plugins interface.
 | --- | --- | ---: | --- |
 | **CUE Filename Fixer - UTF-8 Recursive** | Repairs CUE file references recursively and saves them as UTF-8. | 2.0.0 | [![Download](https://img.shields.io/badge/Download-.bat-2ea44f?style=for-the-badge)](https://raw.githubusercontent.com/karpuzikov/userscripts/main/audio-tools/cue-filename-fixer/CUE_Filename_Fixer_UTF8_Recursive.bat) |
 | **AudioChecker UTF-8 Patch (Experimental)** | Patches AudioChecker for UTF-8 support. | Experimental | [![Download](https://img.shields.io/badge/Download-.bat-2ea44f?style=for-the-badge)](https://raw.githubusercontent.com/karpuzikov/userscripts/main/audio-tools/audiochecker-utf8-patch/Install_AudioChecker_UTF8_Patch.bat) |
-| **Audio Enhancements Toggle** | Ctrl+Alt+E turns Windows "Audio enhancements" on/off for the default playback device, with a small on-screen popup. Run once to install, again to uninstall. | 0.1.0 - Under construction ⚠️ | [![Download](https://img.shields.io/badge/Download-.bat-2ea44f?style=for-the-badge)](https://raw.githubusercontent.com/karpuzikov/userscripts/main/audio-tools/audio-enhancements-toggle/Audio%20Enhancements%20Toggle%20v0.01.00.bat) |
+| **Audio Enhancements Toggle** | Ctrl+Alt+E turns Windows "Audio enhancements" on/off for the default playback device, with a small on-screen popup. Stays loaded at high priority, so it responds instantly. Run once to install, again to uninstall. | 0.2.0 - Under construction ⚠️ | [![Download](https://img.shields.io/badge/Download-.bat-2ea44f?style=for-the-badge)](https://raw.githubusercontent.com/karpuzikov/userscripts/main/audio-tools/audio-enhancements-toggle/Audio%20Enhancements%20Toggle%20v0.02.00.bat) |
 
 ## Image Tools
 
