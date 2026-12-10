@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.157
+// @version      1.0.158
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -26804,6 +26804,9 @@ function __bpMbGmXmlhttpRequest(details) {
                 track._mbRecordingId = decision.id;
                 track._mbRecordingCandidate = decision.candidate || null;
                 track._mbRecordingCached = Boolean(decision.cached);
+                const sharing = new Set((candidatesByIsrc.get(isrc) || [])
+                    .filter(candidate => candidate?.id && !candidate.video).map(candidate => candidate.id)).size;
+                if (sharing > 1) track._mbRecordingReason = `ISRC is on ${sharing} recordings, one was picked`;
                 rememberIsrcChoice(isrc, decision.id);
                 matched++;
             } else {
@@ -27489,6 +27492,8 @@ function __bpMbGmXmlhttpRequest(details) {
         ];
         const notByIsrc = tracks.map((track, index) => (track._mbRecordingId ? 0 : index + 1)).filter(Boolean);
         if (notByIsrc.length) editNoteLines.push(`Not matched by ISRC: track ${notByIsrc.join(', ')}`);
+        const shared = tracks.map((track, index) => (track._mbRecordingId && track._mbRecordingReason ? index + 1 : 0)).filter(Boolean);
+        if (shared.length) editNoteLines.push(`ISRC on several recordings: track ${shared.join(', ')}`);
         if (extraSources.length) {
             editNoteLines.push(`Added: ${extraSources.length} provider link(s) matched by the barcode`);
         }
@@ -28760,7 +28765,7 @@ function __bpMbGmXmlhttpRequest(details) {
     const notByIsrc = new Set(); // track index
     async function warnNotMatched() {
         const pending = readPendingImport();
-        const missed = (pending?.tracks || []).map((track, index) => ({ ...track, index })).filter(track => !track.recordingId);
+        const missed = (pending?.tracks || []).map((track, index) => ({ ...track, index })).filter(track => !track.recordingId || track.reason);
         if (!missed.length) return;
         const deadline = Date.now() + 20000;
         while (Date.now() < deadline) {
@@ -28774,8 +28779,8 @@ function __bpMbGmXmlhttpRequest(details) {
                 const warning = document.createElement('span');
                 warning.className = 'error';
                 warning.style.cssText = 'margin-left:12px;font-size:13px;font-weight:bold;vertical-align:middle';
-                warning.textContent = `⚠ Not matched by ISRC: ${missed.map(track =>
-                    `${track.index + 1}. ${track.title}${track.reason ? ` (${track.reason})` : ''}`).join('; ')}`;
+                warning.textContent = `⚠ Check recordings: ${missed.map(track => `${track.index + 1}. ${track.title} (${
+                    track.recordingId ? track.reason : `not matched by ISRC${track.reason ? `: ${track.reason}` : ''}`})`).join('; ')}`;
                 heading.append(warning);
                 updateUnlinkedHighlights();
                 return;
@@ -30622,7 +30627,8 @@ Script: ${SCRIPT_URL}`,
                 for (const match of result.isrcs) {
                     target.searchParams.set(`isrc${match.mb.medium}-${match.mb.position}`, match.bp.isrc);
                 }
-                target.searchParams.set('edit-note', `ISRCs from Beatport: ${source}`);
+                target.searchParams.set('edit-note',
+                    `Matched by track position and title to ${source}\nAdded: the ISRCs\nScript: ${SCRIPT_URL}`);
                 anchor(`Submit ${result.isrcs.length} missing ISRC(s)`, target.href, element('p', '', panel));
             }
             if (result.unmatched) {
