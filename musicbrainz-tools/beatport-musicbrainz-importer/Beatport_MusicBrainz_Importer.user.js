@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.19
+// @version      1.5.20
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -213,6 +213,13 @@ function __bpMbReleaseArtists(artists, tracks) {
             .some(other => __bpMbPlainName(other?.name || other) === __bpMbPlainName(name)));
     });
     return kept.length ? kept : (artists || []);
+}
+
+// Digital labels often use the barcode as the catalog number.
+function __bpMbIsBarcode(value) {
+    if (!/^[0-9]{12,14}$/.test(value)) return false;
+    const digits = [...value].reverse().map(Number);
+    return digits.reduce((sum, digit, index) => sum + digit * (index % 2 ? 3 : 1), 0) % 10 === 0;
 }
 
 function __bpMbIsPhysicalOnly(release) {
@@ -3577,6 +3584,19 @@ function __bpMbGmXmlhttpRequest(details) {
         });
     }
 
+    // The release page already shows the barcode when it is the catalog number: no need to
+    // load the Beatport page, which may be gone or behind a bot check.
+    async function barcodeForInfo(info) {
+        const shown = String(await catalogNumberForInfo(info) || '').trim();
+        if (!__bpMbIsBarcode(shown)) return beatportBarcodeForInfo(info);
+        const heading = document.querySelector('h1');
+        __bpMbBeatportMeta.set(info.key, {
+            name: String([...(heading?.childNodes || [])].find(node => node.nodeType === 3 && node.textContent.trim())?.textContent || '').trim(),
+            artists: [...document.querySelectorAll('h1 + .g-font-size-18 a[href*="/artist/"]')].map(link => link.textContent.trim()),
+        });
+        return shown;
+    }
+
     async function beatportBarcodeForInfo(info) {
         if (!info?.resource) return '';
 
@@ -4157,7 +4177,7 @@ function __bpMbGmXmlhttpRequest(details) {
         targetLookupGeneration.set(target, generation);
 
         const barcode = large
-            ? await beatportBarcodeForInfo(info)
+            ? await barcodeForInfo(info)
             : '';
         const cacheKey = barcode
             ? info.resource + '|barcode:' + comparableBarcode(barcode)
@@ -4623,13 +4643,6 @@ function __bpMbGmXmlhttpRequest(details) {
         return release;
     }
 
-    // Digital labels often use the barcode as the catalog number.
-    function isBarcode(value) {
-        if (!/^[0-9]{12,14}$/.test(value)) return false;
-        const digits = [...value].reverse().map(Number);
-        return digits.reduce((sum, digit, index) => sum + digit * (index % 2 ? 3 : 1), 0) % 10 === 0;
-    }
-
     function creditFor(release, names) {
         return makeArtistCredit(names).map(entry => ({...entry, mbid: release.artistMbid?.(entry.name) || ''}));
     }
@@ -4655,7 +4668,7 @@ function __bpMbGmXmlhttpRequest(details) {
         if (release.labelMbid) params.set('labels.0.mbid', release.labelMbid);
         if (release.catalogNumber) {
             params.set('labels.0.catalog_number', release.catalogNumber);
-            if (isBarcode(release.catalogNumber)) params.set('barcode', release.catalogNumber);
+            if (__bpMbIsBarcode(release.catalogNumber)) params.set('barcode', release.catalogNumber);
         }
 
         if (release.releaseArtists.length) {
