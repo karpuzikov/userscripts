@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.18
+// @version      1.5.19
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -3972,9 +3972,9 @@ function __bpMbGmXmlhttpRequest(details) {
             'display: inline-flex !important;',
             'align-items: center !important;',
             'justify-content: center !important;',
-            'width: 15px !important;',
-            'height: 15px !important;',
-            'border: 1px solid rgba(255,255,255,.48) !important;',
+            'width: 20px !important;',
+            'height: 20px !important;',
+            'border: 1px solid #82a832 !important;',
             'border-radius: 50% !important;',
             'color: #fff !important;',
             'background: rgba(0,0,0,.28) !important;',
@@ -4307,7 +4307,6 @@ function __bpMbGmXmlhttpRequest(details) {
     if (!/^\/release\//i.test(location.pathname)) return;
 
     const MUSICBRAINZ_ADD_RELEASE_URL = 'https://musicbrainz.org/release/add';
-    const MUSICBRAINZ_SEARCH_URL = 'https://musicbrainz.org/search';
     const SCRIPT_URL = 'https://github.com/karpuzikov/userscripts/blob/main/musicbrainz-tools/beatport-musicbrainz-importer/Beatport_MusicBrainz_Importer.user.js';
     const PURCHASE_FOR_DOWNLOAD_LINK_TYPE = '74';
 
@@ -4503,6 +4502,7 @@ function __bpMbGmXmlhttpRequest(details) {
                 '.mb-toolbox-release-list-indicator',
                 '.beatport-mb-bpt-indicator',
                 '#beatport-mb-release-indicator',
+                '#bpt-mb-importer',
                 '[data-mbtb-target]',
             ].join(',')
         ).forEach(node => node.remove());
@@ -4753,63 +4753,34 @@ function __bpMbGmXmlhttpRequest(details) {
         form.remove();
     }
 
-    function searchMusicBrainz(release) {
-        const terms = [
-            release.title ? `"${release.title}"` : '',
-            release.releaseArtists[0] || '',
-            release.catalogNumber || '',
-        ]
-            .filter(Boolean)
-            .join(' ');
-
-        const url = new URL(MUSICBRAINZ_SEARCH_URL);
-        url.searchParams.set('query', terms);
-        url.searchParams.set('type', 'release');
-        url.searchParams.set('method', 'indexed');
-
-        window.open(url.href, '_blank', 'noopener');
-    }
-
+    // One small button on the title line, next to the MusicBrainz badge: never a row of its own.
     function addImporterUI(release) {
         if (document.getElementById('bpt-mb-importer')) return;
 
-        const beatportButton = document.querySelector(
-            'a[href*="beatport.com/release/"]'
-        );
-
-        const host =
-            beatportButton?.parentElement ||
-            findReleaseSection().querySelector('.col-lg-4') ||
-            findReleaseSection();
-
-        const wrapper = document.createElement('div');
-        wrapper.id = 'bpt-mb-importer';
-        wrapper.className = 'g-mt-5';
+        const heading = findReleaseSection().querySelector('h1') || document.querySelector('h1');
+        if (!heading) return;
 
         const importButton = document.createElement('button');
+        importButton.id = 'bpt-mb-importer';
         importButton.type = 'button';
-        importButton.className = 'btn u-btn-primary g-ma-2';
-        importButton.textContent = 'Import to MusicBrainz';
-        importButton.title =
-            'Open the MusicBrainz Add Release editor with BPTopTracker data pre-filled';
+        importButton.className = 'btn btn-sm u-btn-outline-primary g-ml-10';
+        importButton.style.verticalAlign = 'middle';
 
-        const searchButton = document.createElement('button');
-        searchButton.type = 'button';
-        searchButton.className = 'btn u-btn-outline-primary g-ma-2';
-        searchButton.textContent = 'Search MusicBrainz';
-        searchButton.title =
-            'Search MusicBrainz before adding the release';
+        const logo = document.createElement('img');
+        logo.src = 'https://musicbrainz.org/favicon.ico';
+        logo.alt = 'MusicBrainz';
+        logo.width = 14;
+        logo.height = 14;
+        logo.style.cssText = 'vertical-align:-2px;margin-right:5px';
+        const label = document.createElement('span');
+        label.textContent = 'Import';
+        importButton.append(logo, label);
 
-        const status = document.createElement('small');
-        status.className = 'g-color-gray-dark-v4 g-ml-5';
-        status.textContent = release.tracks.length
-            ? `${release.tracks.length} track${release.tracks.length === 1 ? '' : 's'} ready`
-            : 'No tracks found';
-
-        if (!release.title || !release.tracks.length) {
+        const count = release.tracks.length;
+        importButton.title = 'Import to MusicBrainz (' + count + (count === 1 ? ' track)' : ' tracks)');
+        if (!release.title || !count) {
             importButton.disabled = true;
-            importButton.title =
-                'Cannot import because required release/track data was not found';
+            importButton.title = 'Cannot import because required release/track data was not found';
         }
 
         importButton.addEventListener('click', async () => {
@@ -4817,20 +4788,20 @@ function __bpMbGmXmlhttpRequest(details) {
             const target = 'bpt-mb-import-' + Date.now();
             window.open('', target);
             importButton.disabled = true;
-            importButton.textContent = 'Matching artists and label...';
+            label.textContent = 'Matching...';
             try {
                 submitToMusicBrainz(await matchMusicBrainzEntities(parsePage()), target);
             } finally {
                 importButton.disabled = false;
-                importButton.textContent = 'Import to MusicBrainz';
+                label.textContent = 'Import';
             }
         });
-        searchButton.addEventListener('click', () =>
-            searchMusicBrainz(parsePage())
-        );
 
-        wrapper.append(importButton, searchButton, status);
-        host.appendChild(wrapper);
+        heading.appendChild(importButton);
+        // The badge is added later: keep the button after it.
+        new MutationObserver(() => {
+            if (importButton.nextElementSibling?.matches('.beatport-mb-bpt-indicator')) heading.appendChild(importButton);
+        }).observe(heading, {childList: true});
     }
 
     try {
