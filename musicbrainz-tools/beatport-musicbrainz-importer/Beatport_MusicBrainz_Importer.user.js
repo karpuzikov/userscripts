@@ -4004,7 +4004,7 @@ function __bpMbGmXmlhttpRequest(details) {
             '}',
             '.' + INDICATOR_CLASS + '.beatport-mb-actions {',
             'vertical-align: middle !important;',
-            'align-items: center;',
+            'align-items: center;', 'height: auto !important;',
             'width: auto !important;',
             'gap: 4px;',
             'flex-wrap: wrap;',
