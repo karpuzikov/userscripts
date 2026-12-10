@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.147
+// @version      1.0.148
 // @description  Combined MusicBrainz release-editor, recording, barcode, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23294,16 +23294,16 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 
 // Beatport short links: next to a Beatport release link with a name in it,
 // add the same release as https://www.beatport.com/release/-/<id>. A pasted
-// BPTopTracker release, artist or label link is replaced by the Beatport link
-// and gets its short form too. Release, artist and label add and edit pages
+// BPTopTracker release, track, artist or label link is replaced by the Beatport link
+// and gets its short form too. Release, recording, artist and label add and edit pages
 // only. Nothing is submitted.
 (() => {
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname)) return;
-    if (!/^\/(?:release\/(?:add|[0-9a-f-]{36}\/edit)|(?:artist|label)\/(?:create|[0-9a-f-]{36}\/edit))\/?$/i
+    if (!/^\/(?:release\/(?:add|[0-9a-f-]{36}\/edit)|(?:artist|label|recording)\/(?:create|[0-9a-f-]{36}\/edit))\/?$/i
         .test(location.pathname)) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const LONG = /^https?:\/\/(?:www\.)?beatport\.com\/release\/(?!-\/)[^/?#]+\/(\d+)/i;
-    const TRACKER = /^\s*(?:https?:\/\/)?(?:www\.)?bptoptracker\.com\/(release|artist|label)\/([^/?#\s]+)\/(\d+)\/?(?:[?#]\S*)?\s*$/i;
+    const TRACKER = /^\s*(?:https?:\/\/)?(?:www\.)?bptoptracker\.com\/(release|artist|label|track)\/([^/?#\s]+)\/(\d+)\/?(?:[?#]\S*)?\s*$/i;
     const SHORT = (id, kind = 'release') => `https://www.beatport.com/${kind}/-/${id}`;
     const pasted = new Map(); // short link -> kind, from pasted BPTopTracker links
     const added = new Set(); // short links added once; if removed by hand, it stays removed
