@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.154
+// @version      1.0.155
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23300,8 +23300,8 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     })().catch(error => console.warn('[MusicBrainz ToolBox] add cover art tab failed:', error));
 })();
 
-// Beatport short links: next to a Beatport release link with a name in it,
-// add the same release as https://www.beatport.com/release/-/<id>. A pasted
+// Beatport short links: next to a Beatport release, track, artist or label link
+// with a name in it, add the same one as https://www.beatport.com/release/-/<id>. A pasted
 // BPTopTracker release, track, artist or label link is replaced by the Beatport link
 // and gets its short form too. Release, recording, artist and label add and edit pages
 // only. Nothing is submitted.
@@ -23310,7 +23310,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     if (!/^\/(?:release\/(?:add|[0-9a-f-]{36}\/edit)|(?:artist|label|recording)\/(?:create|[0-9a-f-]{36}\/edit))\/?$/i
         .test(location.pathname)) return;
     const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    const LONG = /^https?:\/\/(?:www\.)?beatport\.com\/release\/(?!-\/)[^/?#]+\/(\d+)/i;
+    const LONG = /^https?:\/\/(?:www\.)?beatport\.com\/(release|artist|label|track)\/(?!-\/)[^/?#]+\/(\d+)/i;
     const TRACKER = /^\s*(?:https?:\/\/)?(?:www\.)?bptoptracker\.com\/(release|artist|label|track)\/([^/?#\s]+)\/(\d+)\/?(?:[?#]\S*)?\s*$/i;
     const SHORT = (id, kind = 'release') => `https://www.beatport.com/${kind}/-/${id}`;
     const pasted = new Map(); // short link -> kind, from pasted BPTopTracker links
@@ -23353,8 +23353,9 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         const present = urls(editor);
         const have = new Set(present.map(url => url.replace(/^http:/, 'https:')
             .replace('//beatport.com', '//www.beatport.com').replace(/\/$/, '')));
-        const releases = present.map(url => url.match(LONG)?.[1]).filter(Boolean).map(id => SHORT(id));
-        const missing = [...new Set([...releases, ...pasted.keys()])]
+        const shorts = present.map(url => url.match(LONG)).filter(Boolean)
+            .map(([, kind, id]) => SHORT(id, kind.toLowerCase()));
+        const missing = [...new Set([...shorts, ...pasted.keys()])]
             .filter(link => !added.has(link) && !have.has(link));
         if (!missing.length) return;
         const link = missing[0];
@@ -25536,6 +25537,12 @@ function __bpMbAttachEditSeed(link, mbid, beatportUrl, getCatalogNumber, barcode
         .catch(() => { /* catalog number is optional */ });
 }
 
+// Every Beatport link goes in twice: as is, and as /<kind>/-/<id>. '' when `url` has no short form to add.
+function __bpMbShort(url) {
+    const match = String(url || '').match(/^https?:\/\/(?:www\.)?beatport\.com\/(?:[a-z]{2}\/)?(release|artist|label|track)\/(?!-\/)[^/?#]+\/(\d+)/i);
+    return match ? `https://www.beatport.com/${match[1].toLowerCase()}/-/${match[2]}` : '';
+}
+
 const __bpMbBeatportMeta = new Map();
 
 function __bpMbTokens(value) {
@@ -26990,6 +26997,10 @@ function __bpMbGmXmlhttpRequest(details) {
         const prefix = 'edit-' + kind + '.';
         editUrl.searchParams.set(prefix + 'url.0.text', beatportUrl);
         editUrl.searchParams.set(prefix + 'url.0.link_type_id', String(linkTypeId));
+        if (__bpMbShort(beatportUrl)) {
+            editUrl.searchParams.set(prefix + 'url.1.text', __bpMbShort(beatportUrl));
+            editUrl.searchParams.set(prefix + 'url.1.link_type_id', String(linkTypeId));
+        }
         editUrl.searchParams.set(
             prefix + 'edit_note',
             'Credited on a release linked to ' + beatportUrl + '\nAdded: the Beatport ' + kind + ' link\nScript: ' + GITHUB_SCRIPT_URL
@@ -27446,6 +27457,7 @@ function __bpMbGmXmlhttpRequest(details) {
 
         const urls = [
             { url: sourceUrl, linkType: PURCHASE_FOR_DOWNLOAD },
+            ...(__bpMbShort(sourceUrl) ? [{ url: __bpMbShort(sourceUrl), linkType: PURCHASE_FOR_DOWNLOAD }] : []),
             ...dedupeSources(extraSources, sourceUrl),
         ];
         urls.forEach((entry, index) => {
@@ -30100,6 +30112,10 @@ function __bpMbGmXmlhttpRequest(details) {
                 'urls.0.link_type',
                 PURCHASE_FOR_DOWNLOAD_LINK_TYPE
             );
+            if (__bpMbShort(release.beatportUrl)) {
+                params.set('urls.1.url', __bpMbShort(release.beatportUrl));
+                params.set('urls.1.link_type', PURCHASE_FOR_DOWNLOAD_LINK_TYPE);
+            }
         }
 
         const note = [
@@ -30263,6 +30279,12 @@ function __bpMbGmXmlhttpRequest(details) {
     const beatportUrl = (type, entity) => entity?.id
         ? `https://www.beatport.com/${type}/${entity.slug || '-'}/${entity.id}`
         : '';
+    const hasUrl = (entity, url) => {
+        const [, type, slug, id] = url.match(/\/(artist|label|release|track)\/([^/]+)\/(\d+)/);
+        const wanted = new RegExp(`beatport\\.com/(?:[a-z-]+/)?${type}/${slug === '-' ? '-' : '(?!-/)[^/]+'}/${id}/?$`, 'i');
+        return (entity?.relations || []).some(rel => wanted.test(rel?.url?.resource || ''));
+    };
+
     const hasBeatportLink = (entity, url) => {
         const [, type, id] = url.match(/\/(artist|label|release|track)\/[^/]+\/(\d+)/);
         const wanted = new RegExp(`beatport\\.com/(?:[a-z-]+/)?${type}/[^/]+/${id}/?$`, 'i');
@@ -30347,11 +30369,14 @@ function __bpMbGmXmlhttpRequest(details) {
         return matches;
     }
 
-    function editUrl(type, mbid, url) {
+    function editUrl(type, mbid, urls) {
+        const url = urls[0];
         const target = new URL(`https://musicbrainz.org/${type}/${mbid}/edit`);
         const prefix = `edit-${type}.`;
-        target.searchParams.set(prefix + 'url.0.text', url);
-        target.searchParams.set(prefix + 'url.0.link_type_id', String(LINK_TYPE[type]));
+        urls.forEach((value, index) => {
+            target.searchParams.set(`${prefix}url.${index}.text`, value);
+            target.searchParams.set(`${prefix}url.${index}.link_type_id`, String(LINK_TYPE[type]));
+        });
         target.searchParams.set(
             prefix + 'edit_note',
             `Credited on release https://musicbrainz.org/release/${releaseMbid}, linked to ${source}\nAdded: the Beatport ${type} link\nScript: ${SCRIPT_URL}`
@@ -30402,7 +30427,10 @@ function __bpMbGmXmlhttpRequest(details) {
             }
         }
         const missing = list => [...new Map(list.map(item => [`${item.mbid} ${item.url}`, item])).values()]
-            .filter(item => item.url && !hasBeatportLink(existing.get(item.mbid), item.url));
+            .filter(item => item.url)
+            .map(item => ({ ...item, urls: [item.url, __bpMbShort(item.url)]
+                .filter(url => url && !hasUrl(existing.get(item.mbid), url)) }))
+            .filter(item => item.urls.length);
 
         const isrcs = matches.filter(match =>
             match.bp.isrc && !(match.mb.recording.isrcs || []).includes(match.bp.isrc)
@@ -30445,14 +30473,14 @@ function __bpMbGmXmlhttpRequest(details) {
                 credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    edits: batch.map(item => ({
+                    edits: batch.flatMap(item => item.urls.map(url => ({
                         edit_type: 90, // add relationship
                         linkTypeID: LINK_TYPE[item.type],
                         entities: [
                             { entityType: item.type, gid: item.mbid },
-                            { entityType: 'url', name: item.url },
+                            { entityType: 'url', name: url },
                         ],
-                    })),
+                    }))),
                     editNote: `Matched by name to the credits of ${source}, linked to https://musicbrainz.org/release/${releaseMbid}
 Added: the Beatport artist and label links
 Script: ${SCRIPT_URL}`,
@@ -30506,6 +30534,8 @@ Script: ${SCRIPT_URL}`,
         for (const [name, value] of [
             ['urls.0.url', source],
             ['urls.0.link_type', String(LINK_TYPE.release)],
+            ['urls.1.url', __bpMbShort(source)],
+            ['urls.1.link_type', String(LINK_TYPE.release)],
             ['edit_note', `Matched by the barcode to ${source}\nAdded: the Beatport release link\nScript: ${SCRIPT_URL}`],
         ]) {
             const input = element('input', '', form);
@@ -30545,7 +30575,7 @@ Script: ${SCRIPT_URL}`,
                 const list = element('ul', '', review);
                 for (const item of items) {
                     const row = element('li', '', list);
-                    anchor(`Link ${item.name}`, editUrl(type, item.mbid, item.url), row);
+                    anchor(`Link ${item.name}`, editUrl(type, item.mbid, item.urls), row);
                     row.append(' to ');
                     anchor('Beatport', item.url, row);
                 }
@@ -30585,6 +30615,8 @@ Script: ${SCRIPT_URL}`,
     const fields = [
         ['urls.0.url', beatportUrl],
         ['urls.0.link_type', '74'],
+        ['urls.1.url', __bpMbShort(beatportUrl)],
+        ['urls.1.link_type', '74'],
     ];
     const catalogNumber = String(params.get('bpmb_cat') || '').trim();
     let replacedNone = false;
@@ -30604,7 +30636,7 @@ Script: ${SCRIPT_URL}`,
         }
     }
     const barcode = String(params.get('bpmb_bc') || '').trim();
-    const addedCatalog = fields.length > 2;
+    const addedCatalog = fields.length > 4;
     // Same barcode with more leading zeros on Beatport (often shown as its catalog
     // number): the MusicBrainz barcode takes Beatport's full form.
     const current = await fetch('/ws/2/release/' + mbid + '?fmt=json').then(r => r.json())
@@ -30615,7 +30647,7 @@ Script: ${SCRIPT_URL}`,
     if (fuller) fields.push(['barcode', fuller]);
     fields.push(['edit_note', [
         (barcode ? 'Matched by the barcode ' + barcode + ' to ' : 'Matched to ') + beatportUrl,
-        'Added: the Beatport release link' + (addedCatalog ? ' and the catalog number ' + catalogNumber + (replacedNone ? ' (instead of [none])' : '') : ''),
+        'Added: the Beatport release links' + (addedCatalog ? ' and the catalog number ' + catalogNumber + (replacedNone ? ' (instead of [none])' : '') : ''),
         // The same number with its leading zeros is not a "change".
         ...(fuller ? ['Added: ' + (fuller.length - current.length > 1 ? 'the leading zeros' : 'the leading zero') + ' to the barcode'] : []),
         'Script: https://github.com/karpuzikov/musicbrainz-toolbox',
