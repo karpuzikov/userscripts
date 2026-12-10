@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.152
+// @version      1.0.153
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -30605,9 +30605,18 @@ Script: ${SCRIPT_URL}`,
     }
     const barcode = String(params.get('bpmb_bc') || '').trim();
     const addedCatalog = fields.length > 2;
+    // Same barcode with more leading zeros on Beatport (often shown as its catalog
+    // number): the MusicBrainz barcode takes Beatport's full form.
+    const current = await fetch('/ws/2/release/' + mbid + '?fmt=json').then(r => r.json())
+        .then(data => String(data.barcode || '')).catch(() => '');
+    const significant = value => value.replace(/^0+/, '');
+    const fuller = [catalogNumber, barcode].find(value => /^[0-9]{12,14}$/.test(value) && current &&
+        value.length > current.length && significant(value) === significant(current)) || '';
+    if (fuller) fields.push(['barcode', fuller]);
     fields.push(['edit_note', [
         (barcode ? 'Matched by the barcode ' + barcode + ' to ' : 'Matched to ') + beatportUrl,
         'Added: the Beatport release link' + (addedCatalog ? ' and the catalog number ' + catalogNumber + (replacedNone ? ' (instead of [none])' : '') : ''),
+        ...(fuller ? ['Changed: the barcode ' + current + ' -> ' + fuller] : []),
         'Script: https://github.com/karpuzikov/musicbrainz-toolbox',
     ].join('\n')]);
 
