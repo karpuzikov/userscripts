@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Beatport - MusicBrainz Importer
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.5.20
+// @version      1.5.21
 // @description  Import Beatport and BPTopTracker releases into MusicBrainz, with ISRC matching and built-in relationship linking for new and existing releases.
 // @author       karpuzikov
 // @match        https://www.beatport.com/*
@@ -4003,6 +4003,8 @@ function __bpMbGmXmlhttpRequest(details) {
             'cursor: pointer !important;',
             '}',
             '.' + INDICATOR_CLASS + '.beatport-mb-actions {',
+            'vertical-align: middle !important;',
+            'align-items: center;',
             'width: auto !important;',
             'gap: 4px;',
             'flex-wrap: wrap;',
@@ -4110,7 +4112,14 @@ function __bpMbGmXmlhttpRequest(details) {
                     badge.setAttribute('aria-hidden', 'true');
                     link.appendChild(badge);
                 }
-                if (suspect) group.append(link); else group.append(link, __bpMbActionLink(release, info.resource));
+                group.append(link);
+                if (!suspect) {
+                    // The site's own small button, without the Beatport-page pill styling.
+                    const action = __bpMbActionLink(release, info.resource).cloneNode(true);
+                    action.removeAttribute('style');
+                    action.className = 'btn btn-sm u-btn-outline-primary';
+                    group.append(action);
+                }
             }
             return group;
         }
@@ -4810,11 +4819,20 @@ function __bpMbGmXmlhttpRequest(details) {
             }
         });
 
-        heading.appendChild(importButton);
-        // The badge is added later: keep the button after it.
-        new MutationObserver(() => {
+        // Shown only once the lookup says the release is not on MusicBrainz: importing an
+        // existing release would create a duplicate. A wrongly barcoded match does not count.
+        const refresh = () => {
+            const badge = heading.querySelector('.beatport-mb-bpt-indicator');
+            const exists = [...(badge?.querySelectorAll('a[href*="musicbrainz.org/release/"]') || [])]
+                .some(link => !link.querySelector('.beatport-mb-mismatch-badge'));
+            const display = badge && !exists ? '' : 'none';
+            if (importButton.style.display !== display) importButton.style.display = display;
             if (importButton.nextElementSibling?.matches('.beatport-mb-bpt-indicator')) heading.appendChild(importButton);
-        }).observe(heading, {childList: true});
+        };
+
+        heading.appendChild(importButton);
+        new MutationObserver(refresh).observe(heading, {childList: true});
+        refresh();
     }
 
     try {
