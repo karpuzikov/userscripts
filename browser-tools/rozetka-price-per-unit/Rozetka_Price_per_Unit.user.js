@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Price Per Unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.15.0
+// @version      0.15.1
 // @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki, Sinsay, Reserved, Cropp, House and New Yorker catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
@@ -161,6 +161,8 @@
             : { cell: 'rz-catalog-goods > *', showMore: 'rz-paginator [data-testid="show_more_btn"]' };
     const CELL_SELECTOR = SITE.cell;
     const SHOW_MORE_SELECTOR = SITE.showMore;
+    // EVA has renamed this from sort-select-desktop to sort-select; match both.
+    const EVA_SORT = '[data-testid^="sort-select"]';
     const EVA_OPTION_ATTRIBUTE = 'data-price-per-unit-option';
     const EVA_SORT_LABEL_ATTRIBUTE = 'data-price-per-unit-sorted';
     const TEXTS = {
@@ -335,8 +337,10 @@
             return menu && { anchor: menu, before: true, look: menu.querySelector('.sort-button-prev') || menu };
         }
         if (IS_EVA) {
-            const sort = findEvaFilters() && find('[data-testid="sort-select-desktop"]');
-            return sort && { anchor: sort, before: true, look: sort.querySelector('[data-part="trigger"]') || sort };
+            const sort = findEvaFilters() && find(EVA_SORT);
+            // The sort sits in a fixed-width box; the field goes beside that box, in the toolbar's row.
+            const box = sort && (sort.closest('[data-testid="m-filter-controls"] > *') || sort);
+            return box && { anchor: box, before: true, look: sort.querySelector('[data-part="control"]') || sort };
         }
         // Same rule as Rozetka - Only in stock: never insert DOM before Angular hydrates the page.
         const select = find('select#sort');
@@ -738,7 +742,7 @@
 
     // EVA's sort menu is its own listbox, so the extra option is one more row in it.
     function mountEvaSortOption() {
-        const trigger = document.querySelector('[data-testid="sort-select-desktop"] [data-part="trigger"]');
+        const trigger = document.querySelector(`${EVA_SORT} [data-part="trigger"]`);
         const valueText = trigger?.querySelector('[data-part="value-text"]');
         if (!valueText || !findEvaFilters()) return;
         const label = `${texts().cheapestPer} ${typedUnit.trim()}`;
