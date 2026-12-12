@@ -1,10 +1,10 @@
 # YouTube - Black Level Control
 
-Version: 1.4.0 - Under construction ⚠️
+Version: 1.4.1 - Under construction ⚠️
 Branch: main. Canonical source: `YouTube_Black_Level.user.js` in this directory.
 
 ## Purpose and behavior
-Fixes washed-out (raised) black levels in YouTube videos, aimed at OLED displays. Adds a native `Black level` item (half-filled circle icon, value on the right: `Off` or `N%`) to the bottom of the player's gear Settings menu. Inline − / + buttons around the value: ±1% (disabled at 0 / 20%; replaced the 1.1.0 click-to-cycle by user request). Mouse wheel over the item or Left/Right arrows when focused: ±1%. Range 0–20%. The menu stays open while adjusting.
+Fixes washed-out (raised) black levels in YouTube videos, aimed at OLED displays. Adds a native `Black level` item (half-filled circle icon, value on the right: `Off` or `N%`) to the bottom of the player's gear Settings menu. Inline − / + buttons around the value: ±1% (disabled at 0 / 20%; replaced the 1.1.0 click-to-cycle by user request). Left/Right arrows when focused: ±1%. No mouse wheel control (removed in 1.4.1 by user request). Range 0–20%. The menu stays open while adjusting.
 
 Effect: maps input level b to black and keeps white at 1, i.e. y = (x − b) / (1 − b), implemented as a GPU CSS filter `brightness(k) contrast(c)` on `video.html5-main-video` with s = 1/(1−b), c = 1 + 2sb, k = s/c (brightness first, so no intermediate clipping at white). Applied through an injected `<style>` (YouTube rewrites the video's inline style).
 
