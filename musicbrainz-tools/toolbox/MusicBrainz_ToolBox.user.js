@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.162
+// @version      1.0.163
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23670,6 +23670,23 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
             skipped.length || extra > 0 ? 'bad' : '');
     });
     tool.panel.append(area, mbtbUi.buttons(apply));
+    // The tool's own tab is not shown: a button in the tracklist's button row
+    // (after "Swap track titles with artist credits") opens the window instead.
+    Object.assign(tool.item.style, { width: '0', padding: '0', border: '0', overflow: 'visible', background: 'none' });
+    tool.link.hidden = true;
+    tool.status.hidden = true;
+    const place = () => {
+        if (document.querySelector('.mbtb-parse-lengths')) return;
+        const anchor = document.querySelector('button.open-track-parser');
+        if (!anchor) return;
+        const open = mbtbEl('button', { type: 'button', className: 'mbtb-parse-lengths',
+            title: 'Paste track lengths in any format and set them in order', onclick: () => {
+                if (tool.panel.hidden) tool.open(); else tool.close();
+            } }, 'Parse lengths');
+        anchor.parentNode.insertBefore(open, anchor.parentNode.querySelector('button[data-click="swapTitlesWithArtists"]')?.nextSibling || null);
+    };
+    place();
+    new MutationObserver(place).observe(document.body, { childList: true, subtree: true });
     })();
 
 // Repeat Edit finder: lists your failed or cancelled edits that repeating
