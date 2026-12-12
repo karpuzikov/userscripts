@@ -1,9 +1,0 @@
-{
-  "private": true,
-  "scripts": {
-    "test": "node --test youtube.test.cjs"
-  },
-  "devDependencies": {
-    "jsdom": "^30.1.3"
-  }
-}
