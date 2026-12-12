@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.168
+// @version      1.0.169
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23581,8 +23581,10 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     });
 })();
 
-// Copy credits: a copy icon before the release artist in the page heading and
-// before every track's artist in the tracklist. Click = MusicBrainz's own "Copy
+// Copy credits + edit pencils: before the release artist in the page heading and
+// before every track's artist in the tracklist, a copy icon and a pencil per artist
+// (both in the same style as MusicBrainz's own pencil icon).
+// Copy icon: Click = MusicBrainz's own "Copy
 // credits": the artist credit goes to localStorage.copiedArtistCredit, ready for
 // "Paste credits" in any artist credit editor. Credits are read from the page
 // (credited names and join phrases as shown).
@@ -23599,7 +23601,8 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     function creditOf(bdi) {
         const names = [];
         for (const node of bdi.childNodes) {
-            const link = node.nodeType === 1 && node.matches('a[href*="/artist/"]') ? node : node.querySelector?.('a[href*="/artist/"]');
+            const link = node.nodeType === 1 && node.matches('a[href*="/artist/"]:not(.icon)') ? node : node.querySelector?.('a[href*="/artist/"]:not(.icon)');
+            if (node.nodeType === 1 && node.classList.contains('icon')) continue;
             if (link) {
                 names.push({ gid: link.getAttribute('href').match(/[0-9a-f-]{36}/i)[0], name: link.textContent.trim(), joinPhrase: '' });
             } else if (names.length && node.nodeType === 3) {
@@ -23608,11 +23611,17 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         }
         return names;
     }
+    const style = document.createElement('style');
+    style.textContent = `
+        a.icon.mbtb-copy-credits { display: inline-block; min-width: 12px; min-height: 12px; width: 12px; height: 12px;
+            background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23666' d='M3 1h8v2H5v8H3V1zm3 3h7v11H6V4zm2 2v7h3V6H8z'/%3E%3C/svg%3E") center / 12px no-repeat;
+            margin: 0 3px 0 0; vertical-align: baseline; opacity: .55; cursor: pointer; }
+        a.icon.edit-item.mbtb-before-pencil { min-width: 12px; min-height: 12px; width: 12px; height: 12px;
+            background-size: 12px; margin: 0 3px 0 0; vertical-align: baseline; opacity: .55; }
+        a.icon.mbtb-copy-credits:hover, a.icon.edit-item.mbtb-before-pencil:hover { opacity: 1; }`;
+    document.head.append(style);
     function icon(bdi) {
-        const button = mbtbEl('a', { href: '#', title: 'Copy credits', className: 'mbtb-copy-credits',
-            style: 'margin-right:4px;vertical-align:middle;text-decoration:none;cursor:pointer' });
-        button.innerHTML = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" style="vertical-align:-2px">' +
-            '<path fill="currentColor" d="M3 1h8v2H5v8H3V1zm3 3h7v11H6V4zm2 2v7h3V6H8z"/></svg>';
+        const button = mbtbEl('a', { href: '#', title: 'Copy credits', className: 'icon mbtb-copy-credits' });
         let busy = false;
         button.addEventListener('click', async event => {
             event.preventDefault();
@@ -23626,11 +23635,16 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
                 }
                 localStorage.setItem('copiedArtistCredit', JSON.stringify({ names }));
                 button.title = 'Copied';
-                button.style.color = '#080';
-                setTimeout(() => { button.title = 'Copy credits'; button.style.color = ''; }, 1500);
+                button.style.opacity = '1';
+                setTimeout(() => { button.title = 'Copy credits'; button.style.opacity = ''; }, 1500);
             } finally { busy = false; }
         });
         return button;
+    }
+    function pencil(link) {
+        const gid = link.getAttribute('href').match(/[0-9a-f-]{36}/i)[0];
+        return mbtbEl('a', { className: 'icon edit-item mbtb-before-pencil mbtb-credit-pencil',
+            href: `/artist/${gid}/edit`, title: 'Edit this artist' });
     }
     const place = () => {
         const targets = [document.querySelector('#content p.subheader bdi'),
@@ -23638,6 +23652,9 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         for (const bdi of targets) {
             if (!bdi || bdi.previousElementSibling?.classList.contains('mbtb-copy-credits')) continue;
             if (!bdi.querySelector('a[href*="/artist/"]')) continue;
+            for (const link of bdi.querySelectorAll('a[href*="/artist/"]:not(.icon)')) {
+                if (!link.previousElementSibling?.classList.contains('mbtb-credit-pencil')) link.before(pencil(link));
+            }
             bdi.before(icon(bdi));
         }
     };
