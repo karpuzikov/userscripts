@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube - Black Level Control
 // @namespace    youtube-black-level
-// @version      1.4.0
+// @version      1.4.1
 // @description  Adds Black level and Deband items to the YouTube player settings menu: fix washed-out blacks (remembered per video, channel default) and smooth colour banding (remembered per video, channel default).
 // @match        https://www.youtube.com/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/youtube-black-level/YouTube_Black_Level.user.js
@@ -285,13 +285,8 @@ void main(){
         ctl.append(button('ybl-dec', 'Decrease', -1), el('span', 'ybl-val', text()), button('ybl-inc', 'Increase', 1));
         content.append(ctl);
         item.append(icon, el('div', 'ytp-menuitem-label', 'Black level'), content);
-        item.title = 'Scroll / ←→: ±1%';
+        item.title = '←→: ±1%';
         item.addEventListener('click', e => e.stopPropagation());
-        item.addEventListener('wheel', e => {
-            e.preventDefault();
-            e.stopPropagation();
-            set(level + (e.deltaY < 0 ? 1 : -1));
-        }, { passive: false });
         item.addEventListener('keydown', e => {
             const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
             if (!d) return;
