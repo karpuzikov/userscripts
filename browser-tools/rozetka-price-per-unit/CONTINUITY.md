@@ -1,7 +1,7 @@
 # Price Per Unit - Continuity
 
 ## Product
-- Version: 0.15.1 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.15.2 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -98,3 +98,8 @@
 - EVA renamed data-testid sort-select-desktop to sort-select, so the field, badges and sort option never appeared. EVA_SORT matches both.
 - The field goes before the sort's fixed-width box, in the toolbar row.
 - Live-checked on /ua/15753/sol-posudomoechnyh-mashin/: field, badges, cheapest-per-kg sort.
+
+## EVA hydration race (0.15.2, 2026-12-12)
+- In the user's Chrome the script ran while Nuxt was still hydrating; Vue took over our row and rendered its sort box inside it, so no field.
+- __vue_app__ is not "hydration done". Wait for __vue_app__.$nuxt.isHydrating === false (polled, in case no DOM change follows).
+- Lesson: injecting the script seconds after load hides timing bugs; check in the real browser with the installed script.

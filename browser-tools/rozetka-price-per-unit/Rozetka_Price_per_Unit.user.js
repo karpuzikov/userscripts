@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Price Per Unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.15.1
+// @version      0.15.2
 // @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki, Sinsay, Reserved, Cropp, House and New Yorker catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
@@ -296,10 +296,15 @@
     `;
     document.head.append(style);
 
-    // EVA is a Vue app: its container gets __vue_app__ once hydration is done.
+    // EVA is a Nuxt app. __vue_app__ appears when hydration starts, and anything inserted then gets
+    // taken over by Vue as its own element, so wait for Nuxt to say hydration has finished.
+    function isEvaHydrated() {
+        const root = [...document.body.children].find((element) => element.__vue_app__);
+        return root?.__vue_app__.$nuxt?.isHydrating === false;
+    }
+
     function findEvaFilters() {
-        const isHydrated = [...document.body.children].some((element) => element.__vue_app__);
-        return isHydrated ? document.querySelector(`[data-testid="m-filter-sidebar"] > :not(#${PRICE_PER_UNIT_INPUT_ID}-row)`) : null;
+        return isEvaHydrated() ? document.querySelector(`[data-testid="m-filter-sidebar"] > :not(#${PRICE_PER_UNIT_INPUT_ID}-row)`) : null;
     }
 
     // React shops without a filter sidebar: the field goes above the products, after hydration.
@@ -1021,6 +1026,14 @@
     loadTypedUnitForCurrentCategory();
     if (sortIsOn && typedUnit.trim()) goToFirstPage();
     refreshPricePerUnit();
+    // Hydration can finish without touching the DOM, which the observer below would never see.
+    if (IS_EVA && !isEvaHydrated()) {
+        const hydrationTimer = setInterval(() => {
+            if (!isEvaHydrated()) return;
+            clearInterval(hydrationTimer);
+            refreshPricePerUnit();
+        }, 300);
+    }
     let refreshIsPending = false;
     new MutationObserver((changes) => {
         if (!changes.some((change) => change.type === 'childList' || change.attributeName === 'ngh')) return;
