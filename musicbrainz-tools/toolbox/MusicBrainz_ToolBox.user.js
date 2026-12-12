@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.169
+// @version      1.0.170
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -25165,14 +25165,16 @@ const mbtbTicks = (() => {
             if (none()) form.querySelectorAll('input[name="add-to-merge"]').forEach(box => { box.checked = true; });
         });
         const cancel = form.getAttribute('action').replace(/_queue.*$/, '?submit=cancel');
-        const replace = mbtbUi.tool({ label: 'Replace merge queue', order: 25,
-            title: 'Empties the merge queue, then adds the ticked entries (all when none is ticked)',
-            onClick: async () => {
-                replace.setStatus('...');
-                await fetch(cancel, { credentials: 'same-origin' });
-                if (none()) form.querySelectorAll('input[name="add-to-merge"]').forEach(box => { box.checked = true; });
-                (form.requestSubmit ? form.requestSubmit(addButton) : addButton.click());
-            } });
+        // A native-looking button in the same row as the site's own merge buttons.
+        const replace = mbtbEl('button', { type: 'button', className: 'mbtb-replace-queue',
+            title: 'Empties the merge queue, then adds the ticked entries (all when none is ticked)' }, 'Replace merge queue');
+        addButton.after(replace);
+        replace.addEventListener('click', async () => {
+            replace.disabled = true;
+            await fetch(cancel, { credentials: 'same-origin' });
+            if (none()) form.querySelectorAll('input[name="add-to-merge"]').forEach(box => { box.checked = true; });
+            (form.requestSubmit ? form.requestSubmit(addButton) : addButton.click());
+        });
     }
     // The merge box at the bottom of pages: remove and cancel without reloading.
     const current = document.querySelector('#current-editing form[action*="/merge"]');
