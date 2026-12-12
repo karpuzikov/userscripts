@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.178
+// @version      1.0.179
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23594,8 +23594,8 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     });
 })();
 
-// Copy credits: before the release artist in the page heading and before every
-// track's artist in the tracklist, a copy icon in the same size, opacity and colours
+// Copy credits: before the release artist in the page heading, before every
+// track's artist in the tracklist and in the Artist column of artist pages' lists, a copy icon in the same size, opacity and colours
 // as the page's pencil icons, BEFORE the credit, once per credit. NO pencils on
 // artists: the user never asked for any.
 // The copy icon is MusicBrainz's own (static/images/icons/copy.png, famfamfam Silk).
@@ -23604,7 +23604,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 // "Paste credits" in any artist credit editor. Credits are read from the page
 // (credited names and join phrases as shown).
 (() => {
-    if (!MBTB_ON_MB || !/^\/release\/[0-9a-f-]{36}\/?$/i.test(location.pathname)) return;
+    if (!MBTB_ON_MB || !/^\/(?:release\/[0-9a-f-]{36}\/?|artist\/[0-9a-f-]{36}(?:\/[a-z-]+)?\/?)$/i.test(location.pathname)) return;
     const entities = new Map();
     const entity = gid => {
         if (!entities.has(gid)) {
@@ -23657,6 +23657,12 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     const place = () => {
         const targets = [document.querySelector('#content p.subheader bdi'),
             ...document.querySelectorAll('table.tbl.medium tbody tr[id] > td:nth-child(3) > bdi')];
+        // Artist pages: the "Artist" column of every list (release groups, releases, ...).
+        for (const table of document.querySelectorAll('#content table.tbl:not(.medium)')) {
+            const column = [...table.querySelectorAll('thead th')].findIndex(th => th.textContent.trim() === 'Artist');
+            if (column < 0) continue;
+            for (const row of table.querySelectorAll('tbody tr')) targets.push(row.children[column]?.querySelector(':scope > bdi'));
+        }
         for (const bdi of targets) {
             if (!bdi || bdi.previousElementSibling?.classList.contains('mbtb-copy-credits')) continue;
             if (!bdi.querySelector('a[href*="/artist/"]')) continue;
