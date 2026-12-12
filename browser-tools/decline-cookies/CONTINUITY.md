@@ -1,7 +1,7 @@
 # Decline All Cookies - Continuity
 
 ## Product
-- Version: 1.2.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 1.2.1 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/decline-cookies/Decline_All_Cookies.user.js`. No automated tests.
 - Rules: root `SOFTWARE_RULES.md`. No project-specific rules file. No UI.
@@ -26,6 +26,8 @@ Claude built-in browser; the matching code was run by page eval, not the install
 - PASS OneTrust (onetrust.com): only the necessary group on.
 - PASS whole script file in headless Edge on a saved consentmanager page: clicks only the save-selection button (no CMP API there).
 - NOT RUN: Google Funding Choices, OneTrust legitimate interest (test site had none), full script in Tampermonkey.
+
+- PASS (2026-12-12) mod.io "Essential Only": banner has only utility classes, matched by its text mentioning cookies; matching logic run by page eval.
 
 ## Known gaps / next steps
 - Quantcast, Sourcepoint, TrustArc and other banners only get a button press; legitimate-interest options there may stay on. Quantcast's "secondary" selector may open options instead of rejecting.
