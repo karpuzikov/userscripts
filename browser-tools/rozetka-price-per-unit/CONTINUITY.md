@@ -1,7 +1,7 @@
 # Price Per Unit - Continuity
 
 ## Product
-- Version: 0.15.0 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 0.15.1 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/rozetka-price-per-unit/Rozetka_Price_per_Unit.user.js`. Tests: `node --test browser-tools/rozetka-price-per-unit/rozetka-price-per-unit.test.cjs`.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -93,3 +93,8 @@
 - applyNativeLook copies font, colour, border colour, radius and height from the shop control next to it (Sinsay: its quick-filter pills, radius 999px).
 - Badges are small grey text under the price, in the page font.
 - Live-checked at 1400px: Rozetka, Brain, LC Waikiki, Sinsay, Cropp, Reserved category and search, New Yorker. EVA (Cloudflare) and House (same code as Reserved) not seen.
+
+## EVA sort rename (0.15.1, 2026-12-12)
+- EVA renamed data-testid sort-select-desktop to sort-select, so the field, badges and sort option never appeared. EVA_SORT matches both.
+- The field goes before the sort's fixed-width box, in the toolbar row.
+- Live-checked on /ua/15753/sol-posudomoechnyh-mashin/: field, badges, cheapest-per-kg sort.
