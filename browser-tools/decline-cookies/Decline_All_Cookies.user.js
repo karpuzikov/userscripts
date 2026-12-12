@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Decline All Cookies
 // @namespace    karpuzikov
-// @version      1.2.0
+// @version      1.2.1
 // @description  Automatically rejects cookie/consent banners (known CMPs + generic text matching). No UI.
 // @match        *://*/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/decline-cookies/Decline_All_Cookies.user.js
@@ -48,6 +48,9 @@
 
   function inBanner(el) {
     for (let n = el, i = 0; n && n !== document.body && i < 8; n = n.parentElement, i++) {
+      // Utility-class sites (mod.io) have no telling ids/classes: accept a small box whose text mentions cookies
+      const txt = n.textContent || '';
+      if (txt.length < 1500 && /cookie|куки/i.test(txt)) return true;
       if (BANNER_HINT.test((n.id || '') + ' ' + (typeof n.className === 'string' ? n.className : '') + ' ' + (n.getAttribute('role') || '') + ' ' + (n.getAttribute('aria-label') || ''))) return true;
     }
     return false;
