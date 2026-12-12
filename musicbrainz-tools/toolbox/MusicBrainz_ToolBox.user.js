@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.161
+// @version      1.0.162
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23610,6 +23610,67 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         } finally { busy = false; }
     });
 })();
+
+// Length parser: paste durations in any common form, one per line (or the
+// last time on each line of a pasted tracklist), and they are set as the
+// tracks' lengths in order. Release add and edit pages only. Nothing is submitted.
+(() => {
+    if (!MBTB_ON_MB || !/^\/release\/(?:add|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) return;
+    const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+
+    // Seconds from one time: 3:45, 1:02:03, 3:45.5, 3m45s, 3 min 45 sec, 3.45, 225s, 225.
+    function seconds(text) {
+        const t = text.trim().toLowerCase();
+        let match = t.match(/^(?:(\d+):)?(\d{1,3}):(\d{2})(?:[.,]\d+)?$/);
+        if (match) return Number(match[1] || 0) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+        match = t.match(/^(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?\s*(?:(\d+(?:[.,]\d+)?)\s*s(?:ec(?:ond)?s?)?)?$/);
+        if (match && (match[1] || match[2] || match[3])) {
+            return Number(match[1] || 0) * 3600 + Number(match[2] || 0) * 60 + Math.round(Number((match[3] || '0').replace(',', '.')));
+        }
+        match = t.match(/^(\d{1,3})[.,](\d{2})$/);
+        if (match && Number(match[2]) < 60) return Number(match[1]) * 60 + Number(match[2]);
+        match = t.match(/^(\d+)$/);
+        return match ? Number(match[1]) : NaN;
+    }
+    const TIME = /\d+\s*h(?:ours?|rs?)?(?:\s*\d+\s*m(?:in(?:ute)?s?)?)?(?:\s*\d+(?:[.,]\d+)?\s*s(?:ec(?:ond)?s?)?)?|\d+\s*m(?:in(?:ute)?s?)?(?:\s*\d+(?:[.,]\d+)?\s*s(?:ec(?:ond)?s?)?)?|\d+(?:[.,]\d+)?\s*s(?:ec(?:ond)?s?)?\b|(?:\d+:)?\d{1,3}:\d{2}(?:[.,]\d+)?|\d{1,3}[.,]\d{2}\b/gi;
+    function parse(text) {
+        const lengths = [];
+        for (const line of text.split(/\r?\n/)) {
+            if (!line.trim()) continue;
+            // A bare number counts only when it is the whole line (seconds).
+            const found = (/^\s*\d+\s*$/.test(line) ? [line] : line.match(TIME) || []).map(seconds).filter(Number.isFinite);
+            lengths.push(found.length ? found[found.length - 1] : null);
+        }
+        return lengths;
+    }
+    const clock = total => {
+        const h = Math.floor(total / 3600), m = Math.floor(total / 60) % 60, s = total % 60;
+        return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+    };
+
+    const area = mbtbEl('textarea', { rows: 8, placeholder: '3:45\n4:02\n3m 18s\n198' });
+    const tool = mbtbUi.tool({ label: 'Parse lengths', order: 45, panel: true, sticky: true });
+    const apply = mbtbUi.button('Apply', () => {
+        const release = page.MB?.releaseEditor?.rootField?.release?.();
+        const tracks = release?.allTracks ? [...release.allTracks()] : [];
+        const lengths = parse(area.value);
+        if (!lengths.length) return tool.setStatus('Paste the lengths first.', 'bad');
+        let set = 0, skipped = [];
+        lengths.forEach((value, index) => {
+            if (value === null) return skipped.push(index + 1);
+            if (!tracks[index]) return;
+            tracks[index].formattedLength(clock(value));
+            set++;
+        });
+        const extra = lengths.length - tracks.length;
+        tool.setStatus(`${set} length${set === 1 ? '' : 's'} set` +
+            (skipped.length ? `; no time in line ${skipped.join(', ')}` : '') +
+            (extra > 0 ? `; ${extra} more than tracks` : '') +
+            (tracks.length > lengths.length ? `; ${tracks.length - lengths.length} tracks left` : ''),
+            skipped.length || extra > 0 ? 'bad' : '');
+    });
+    tool.panel.append(area, mbtbUi.buttons(apply));
+    })();
 
 // Repeat Edit finder: lists your failed or cancelled edits that repeating
 // would still change. Opened from the "Repeatable edits" menu item.
