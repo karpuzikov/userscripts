@@ -280,3 +280,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.162: Release add/edit pages: "Parse lengths" tool. Paste durations (3:45, 3m 18s, 198, 3.45, 1:02:03, or a pasted tracklist line, last time wins), Apply sets the tracks' lengths in order via formattedLength. Tested against a stubbed editor in Node only. NOT RUN: real add/edit page (needs login).
 - 1.0.163: "Parse lengths" is a button in the tracklist button row (after Swap track titles with artist credits), opening the small window; its tab is gone. NOT RUN on the real editor (needs login).
 - 1.0.164: Renamed to "Time parser" and placed right after "Track parser".
+- 1.0.165: Time parser no longer adds a tab to the ToolBox line (detached tool: window only, opened by the tracklist button).

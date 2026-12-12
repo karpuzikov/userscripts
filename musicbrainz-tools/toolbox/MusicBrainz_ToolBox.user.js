@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.164
+// @version      1.0.165
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -243,8 +243,14 @@ const mbtbUi = (() => {
     // One script function: a tab, with an inline status and an optional
     // dropdown panel. Lower `order` comes first. A `sticky` panel stays open
     // while the page is used; onOpen/onClose run when it opens and closes.
-    function tool({ label, title = '', order = 50, onClick = null, panel = false, sticky = false, onOpen = null, onClose = null }) {
-        const ul = line();
+    function tool({ label, title = '', order = 50, onClick = null, panel = false, sticky = false, onOpen = null, onClose = null, detached = false }) {
+        // detached: no tab on the ToolBox line; only its window, opened by the caller's own button.
+        const ul = detached ? (() => {
+            addStyle();
+            const host = mbtbEl('ul', { className: 'tabs mbtb-host', style: 'position:static;height:0;margin:0;padding:0;border:0;list-style:none;overflow:visible' });
+            document.body.append(host);
+            return host;
+        })() : line();
         const link = mbtbEl('a', { href: '#', title }, label);
         const status = mbtbEl('span', { className: 'mbtb-status', role: 'status' });
         const item = mbtbEl('li', { dataset: sticky ? { order, sticky: '1' } : { order } }, link, status);
@@ -295,7 +301,7 @@ const mbtbUi = (() => {
             if (box) { if (box.hidden) api.open(); else api.close(); }
             onClick?.(event, api);
         });
-        const next = [...ul.children].find(li => Number(li.dataset.order) > order);
+        const next = detached ? null : [...ul.children].find(li => Number(li.dataset.order) > order);
         ul.insertBefore(item, next || null);
         return api;
     }
@@ -23649,7 +23655,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     };
 
     const area = mbtbEl('textarea', { rows: 8, placeholder: '3:45\n4:02\n3m 18s\n198' });
-    const tool = mbtbUi.tool({ label: 'Time parser', order: 45, panel: true, sticky: true });
+    const tool = mbtbUi.tool({ label: 'Time parser', panel: true, sticky: true, detached: true });
     const apply = mbtbUi.button('Apply', () => {
         const release = page.MB?.releaseEditor?.rootField?.release?.();
         const tracks = release?.allTracks ? [...release.allTracks()] : [];
@@ -23672,9 +23678,9 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     tool.panel.append(area, mbtbUi.buttons(apply));
     // The tool's own tab is not shown: a button in the tracklist's button row
     // (right after "Track parser") opens the window instead.
-    Object.assign(tool.item.style, { width: '0', padding: '0', border: '0', overflow: 'visible', background: 'none' });
     tool.link.hidden = true;
     tool.status.hidden = true;
+    tool.item.style.cssText = 'display:block;float:none;width:0;height:0;margin:0;padding:0;border:0;background:none';
     const place = () => {
         if (document.querySelector('.mbtb-parse-lengths')) return;
         const anchor = document.querySelector('button.open-track-parser');
