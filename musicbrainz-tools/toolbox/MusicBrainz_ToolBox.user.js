@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.176
+// @version      1.0.177
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -24371,7 +24371,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     new MutationObserver(run).observe(document.querySelector('#content') || document.body, { childList: true, subtree: true });
 })();
 
-// Edit pencil: MusicBrainz's own pencil icon after every entity link (not artists, labels, areas) opens
+// Edit pencil: MusicBrainz's own pencil icon BEFORE every entity link (not artists, labels, areas) opens
 // that entity's edit page.
 (() => {
     if (!/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) || !mbtbLayoutSetting('pencils')) return;
@@ -24380,7 +24380,7 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
     const style = document.createElement('style');
     style.textContent = `
         a.icon.edit-item.mbtb-edit-pencil { min-width: 12px; min-height: 12px; width: 12px; height: 12px;
-            background-size: 12px; margin-left: 3px; vertical-align: baseline; opacity: .55; }
+            background-size: 12px; margin: 0 3px 0 0; vertical-align: baseline; opacity: .55; }
         a.icon.edit-item.mbtb-edit-pencil:hover { opacity: 1; }`;
     document.head.append(style);
     const done = new WeakSet();
@@ -24403,9 +24403,9 @@ if (/^(?:beta\.)?musicbrainz\.org$/i.test(location.hostname) && !mbtbLayoutSetti
             pencil.href = `/${match[1].toLowerCase()}/${match[2].toLowerCase()}/edit`;
             pencil.title = `Edit this ${match[1].toLowerCase().replace('-', ' ')}`;
             done.add(pencil);
-            // Keep it beside the name, after a "(comment)" span when there is one.
-            const after = link.parentElement?.matches('span.mp, bdi') ? link.parentElement : link;
-            after.after(pencil);
+            // BEFORE the name (before its wrapper when it has one).
+            const first = link.parentElement?.matches('span.mp, bdi') ? link.parentElement : link;
+            first.before(pencil);
         }
     }
     add();
