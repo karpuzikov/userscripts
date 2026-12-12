@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.165
+// @version      1.0.166
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23661,25 +23661,27 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         const tracks = release?.allTracks ? [...release.allTracks()] : [];
         const lengths = parse(area.value);
         if (!lengths.length) return tool.setStatus('Paste the lengths first.', 'bad');
-        let set = 0, skipped = [];
+        let set = 0, changed = 0, skipped = [];
         lengths.forEach((value, index) => {
             if (value === null) return skipped.push(index + 1);
             if (!tracks[index]) return;
+            if (tracks[index].formattedLength() !== clock(value)) changed++;
             tracks[index].formattedLength(clock(value));
             set++;
         });
         const extra = lengths.length - tracks.length;
-        tool.setStatus(`${set} length${set === 1 ? '' : 's'} set` +
+        tool.setStatus(`${set} length${set === 1 ? '' : 's'} read, ${changed} changed${changed || !set ? '' : ' (the tracks already had these lengths)'}` +
             (skipped.length ? `; no time in line ${skipped.join(', ')}` : '') +
             (extra > 0 ? `; ${extra} more than tracks` : '') +
             (tracks.length > lengths.length ? `; ${tracks.length - lengths.length} tracks left` : ''),
             skipped.length || extra > 0 ? 'bad' : '');
     });
-    tool.panel.append(area, mbtbUi.buttons(apply));
+    // The status shows inside the window, next to the button.
+    tool.status.style.marginLeft = '8px';
+    tool.panel.append(area, mbtbUi.buttons(apply, tool.status));
     // The tool's own tab is not shown: a button in the tracklist's button row
     // (right after "Track parser") opens the window instead.
     tool.link.hidden = true;
-    tool.status.hidden = true;
     tool.item.style.cssText = 'display:block;float:none;width:0;height:0;margin:0;padding:0;border:0;background:none';
     const place = () => {
         if (document.querySelector('.mbtb-parse-lengths')) return;
