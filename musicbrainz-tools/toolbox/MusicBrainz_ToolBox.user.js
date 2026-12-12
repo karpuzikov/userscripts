@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.163
+// @version      1.0.164
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23649,7 +23649,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     };
 
     const area = mbtbEl('textarea', { rows: 8, placeholder: '3:45\n4:02\n3m 18s\n198' });
-    const tool = mbtbUi.tool({ label: 'Parse lengths', order: 45, panel: true, sticky: true });
+    const tool = mbtbUi.tool({ label: 'Time parser', order: 45, panel: true, sticky: true });
     const apply = mbtbUi.button('Apply', () => {
         const release = page.MB?.releaseEditor?.rootField?.release?.();
         const tracks = release?.allTracks ? [...release.allTracks()] : [];
@@ -23671,7 +23671,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     });
     tool.panel.append(area, mbtbUi.buttons(apply));
     // The tool's own tab is not shown: a button in the tracklist's button row
-    // (after "Swap track titles with artist credits") opens the window instead.
+    // (right after "Track parser") opens the window instead.
     Object.assign(tool.item.style, { width: '0', padding: '0', border: '0', overflow: 'visible', background: 'none' });
     tool.link.hidden = true;
     tool.status.hidden = true;
@@ -23682,8 +23682,8 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         const open = mbtbEl('button', { type: 'button', className: 'mbtb-parse-lengths',
             title: 'Paste track lengths in any format and set them in order', onclick: () => {
                 if (tool.panel.hidden) tool.open(); else tool.close();
-            } }, 'Parse lengths');
-        anchor.parentNode.insertBefore(open, anchor.parentNode.querySelector('button[data-click="swapTitlesWithArtists"]')?.nextSibling || null);
+            } }, 'Time parser');
+        anchor.after(open);
     };
     place();
     new MutationObserver(place).observe(document.body, { childList: true, subtree: true });
