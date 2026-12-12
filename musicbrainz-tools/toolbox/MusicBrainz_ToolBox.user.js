@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.173
+// @version      1.0.174
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -144,6 +144,22 @@ function mbtbEl(tag, props = {}, ...children) {
     element.append(...children.flat().filter(child => child != null && child !== false));
     return element;
 }
+// Icons: only MusicBrainz's own (github.com/metabrainz/musicbrainz-server/tree/master/root/static/images/icons),
+// embedded. The rule for everything MusicBrainz-related: no self-drawn icons, emoji or other sets.
+const MBTB_ICONS = {
+    delete: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAACWklEQVR42qWT7U9SYRiH+1vwQys313pbc81WW80EFT1EICDqIdIjNlozTcdhptlWzoY0PzSxkF6l8kumOWPlS7bUXpmWx0olTuGK0HNAIN0voA3GJL/4bL8vz57renbfu+8tADaVdRcLVVVp81Sl4TNVzsxqSG5GU8p9IlXMFKkwOMtkaRsKXLoq4itFsb/MrQgOOxD6MIHQ+Aj4R91Y0GvxrphgX6vERCpBDJ6roPjlB91Ym/2I8MBDhG0mhC2X8edeB1bHBuCp12NCIeJfybKJJMG8TieIwG7ujg1rjBPhaxfhMxmx1FqH4FUjQm00gi1nEXx8F65TJMaOH3aPSg8K4oIITC82GrDqnIz9uGKm4b1UjUCTLincORLBnpt4m5+FIUkWHRd8oU4y/p5bCNst8LXU4KdakjLLNST41gZ4jLV4RmQycQFToQmEnvQgbDbCd0GP/x2PPBdeqhhLlnY48vcG4oIZUh1YsVsRbNYjcL58Q8GiVomljnYMincmBNNlSsbb0oAVEw3ujCr6MHUU+fA11mOhvhoDwoxECc4SGc1IhQjYu+DTSOHVFq6DWZkIbFEh/LbrGBHvRn/O9kQT36slgjelhNtVWQr/fWusYYtK8T9QngdWKopEDL6rE1Mlkijs7hVuEyQN0mRRLjEuP8rPnVDCf9uK3800PKQC31VyeJsM4G90YlpVgL6cdD4CEylH+aXsCPHi2CF2onA/ftRVw9t2JZZvtafxPHdXFGaj8IbLNCw5kDYkzjQ4iH3M04I93KBwB9efl8H0idINvdlbUy7TpvIXHdLOuRxMTfkAAAAASUVORK5CYII=",
+    search: "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjMDAwMDAwIiBoZWlnaHQ9IjI0IiB2aWV3Qm94PSIwIDAgMjQgMjQiIHdpZHRoPSIyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KICAgIDxwYXRoIGQ9Ik0xNS41IDE0aC0uNzlsLS4yOC0uMjdDMTUuNDEgMTIuNTkgMTYgMTEuMTEgMTYgOS41IDE2IDUuOTEgMTMuMDkgMyA5LjUgM1MzIDUuOTEgMyA5LjUgNS45MSAxNiA5LjUgMTZjMS42MSAwIDMuMDktLjU5IDQuMjMtMS41N2wuMjcuMjh2Ljc5bDUgNC45OUwyMC40OSAxOWwtNC45OS01em0tNiAwQzcuMDEgMTQgNSAxMS45OSA1IDkuNVM3LjAxIDUgOS41IDUgMTQgNy4wMSAxNCA5LjUgMTEuOTkgMTQgOS41IDE0eiIvPgogICAgPHBhdGggZD0iTTAgMGgyNHYyNEgweiIgZmlsbD0ibm9uZSIvPgo8L3N2Zz4K",
+    loading: "data:image/gif;base64,R0lGODlhEAAQAPMPALu7u5mZmTMzM93d3REREQAAAHd3d1VVVWZmZqqqqoiIiO7u7kRERCIiIgARAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQFBwAPACwAAAAAEAAQAEAEcPDJtyg6dUrFetDTIopMoSyFcxxD1krD8AwCkASDIlPaUDQLR6G1Cy0SgqIkE1IQGMrFAKCcGWSBzwPAnAwarcKQ15MpTMJYd1ZyUDXSDGelBY0qIoBh/ZoYGgELCjoxCRRvIQcGD1kzgSAgAACQDxEAIfkEBQcADwAsAAAAAA8AEAAABF3wyfkMkotOJpscRKJJwtI4Q1MAoxQ0RFBw0xEvhGAVRZZJh4JgMAEQW7TWI4EwGFjKR+CAQECjn8DoN0kwDtvBT8FILAKJgfoo1iAGAPNVY9DGJXNMIHN/HJVqIxEAIfkEBQcADwAsAAAAABAADwAABFrwyfmColgiydpaQiY5x9Ith7hURdIl0wBIhpCAjKIIxaAUPQ0hFQsAC7MJALFSFi4SgC4wyHyuCYNWxH3AuhSEotkNGAALAPqqkigG8MWAjAnM4A8594vPUyIAIfkEBQcADwAsAAAAABAAEAAABF3wySkDvdKsddg+APYIWrcg2DIRQAcU6DJICjIsjBEETLEEBYLqYSDdJoCGiHgZwG4LQCCRECEIBAdoF5hdEIWwgBJqDs7DgcKyRHZl3uUwuhm2AbNNW+LV7yd+FxEAIfkEBQcACAAsAAAAABAADgAABEYQyYmMoVgeWQrP3NYhBCgZBdAFRUkdBIAUguVVo1ZsWFcEGB5GMBkEjiCBL2a5ZAi+m2SAURExwKqPiuCafBkvBSCcmiYRACH5BAUHAA4ALAAAAAAQABAAAARs0MnpAKDYrbSWMp0xZIvBKYrXjNmADOhAKBiQDF5gGcICNAyJTwFYTBaDQ0HAkgwSmAUj0OkMrkZM4HBgKK7YTKDRICAo2clAEIheKc9CISjEVTuEQrJASGcSBQcSUFEUDQUXJBgDBW0Zj34RACH5BAUHAA8ALAAAAAAQABAAAARf8Mn5xqBYgrVC4EEmBcOSfAEjSopJMglmcQlgBYjE5NJgZwjCAbO4YBAJjpIjSiAQh5ayyRAIDKvJIbnIagoFRFdkQDQKC0RBsCIUFAWsT7RwG410R8HiiK0WBwJjFBEAIfkEBQcADgAsAQABAA8ADwAABFrQybEWADXJLUHHAMJxIDAgnrOo2+AOibEMh1LN62gIxphzitRoCDAYNcNN6FBLShao4WzwHDQKvVGhoFAwGgtFgQHENhoB7nCwHRAIC0EyUcC8Zw1ha3NIRgAAIfkEBQcADwAsAAAAABAAEAAABGDwyfnWoljaNYYFV+Zx3hCEGEcuypBtMJBISpClAWLfWODymIFiCJwMDMiZBNAAYFqUAaNQ2E0YBIXGURAMCo1AAsFYBBoIScBJEwgSVcmP0li4FwcHz+FpCCQMPCFINxEAIfkEBQcADgAsAAABABAADwAABFzQyemWXYNqaSXY2vVtw3UNmROM4JQowKKlFOsgRI6ASQ8IhSADFAjAMIMAgSYJtByxyQIhcEoaBcSiwegpDgvAwSBJ0AIHBoCQqIAEi/TCIAABGhLG8MbcKBQgEQAh+QQFBwAPACwAAAEAEAAPAAAEXfDJSd+qeK5RB8fDRRWFspyotAAfQBbfNLCVUSSdKDV89gDAwcFBIBgywMRnkWBgcJUDKSZRIKAPQcGwYByAAYTEEJAAJIGbATEQ+B4ExmK9CDhBd8ThdHw/AmUYEQAh+QQFBwAPACwAAAEADwAPAAAEXvBJQIa8+ILSspdHkXxS9wxF4Q3L2aTBeC0sFjhAtuyLIjAMhYc2GBgaSKGuyNoBDp7czFAgeBIKwC6kWCAMxUSAFjtNCAAFGGF5tCQLAaJnWCTqHoREvQuQJAkyGBEAOw==",
+    external: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAMAAAC67D+PAAAAFVBMVEVmmcwzmcyZzP8AZswAZv////////9E6giVAAAAB3RSTlP///////8AGksDRgAAADNJREFUeAElxrEBADAIAjC1wP8nFzFTSobYdtFSodNnmCvpTW8zoLZTg6eWywGflNr1uB9Z7AGbLuTAwgAAAABJRU5ErkJggg==",
+};
+const mbtbIconImg = (name, size, alt = '') => {
+    const img = document.createElement('img');
+    img.src = MBTB_ICONS[name];
+    img.alt = alt;
+    img.width = img.height = size;
+    img.style.cssText = 'display:inline-block;vertical-align:middle;border:0';
+    return img;
+};
 const MBTB_ON_MB = /^(?:beta\.)?musicbrainz\.(?:org|eu)$/i.test(location.hostname);
 const mbtbUi = (() => {
     let list = null;
@@ -277,7 +293,7 @@ const mbtbUi = (() => {
                     box.classList.add('mbtb-float');
                     if (!box.querySelector(':scope > .mbtb-title')) {
                         const title = mbtbEl('div', { className: 'mbtb-title' }, mbtbEl('span', {}, label),
-                            mbtbEl('button', { type: 'button', title: 'Close', onclick: () => close(item) }, '✕'));
+                            mbtbEl('button', { type: 'button', title: 'Close', onclick: () => close(item) }, mbtbIconImg('delete', 12, 'Close')));
                         title.addEventListener('mousedown', event => {
                             if (event.target.closest('button')) return;
                             const rect = box.getBoundingClientRect();
@@ -9657,10 +9673,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             node.setAttribute('role', 'status');
             node.title = 'Checking MusicBrainz...';
             node.setAttribute('aria-label', node.title);
-            node.innerHTML =
-                '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" ' +
-                'fill="none" stroke="currentColor" stroke-width="3" ' +
-                'stroke-dasharray="40 20" stroke-linecap="round"/></svg>';
+            node.append(mbtbIconImg('loading', 16, 'Checking'));
             title.appendChild(node);
         }
 
@@ -10451,17 +10464,14 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
             return link;
         }
 
-        const SPINNER_SVG =
-            '<svg viewBox="0 0 24 24" aria-hidden="true">' +
-            '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" ' +
-            'stroke-width="3" stroke-dasharray="40 20" stroke-linecap="round"/></svg>';
+
 
         function createPendingIndicator(info) {
             const node = document.createElement('span');
             node.className = INDICATOR_CLASS + ' mb-toolbox-pending';
             node.dataset.mbtbKey = encodeURIComponent(info.key);
             node.setAttribute('role', 'status');
-            node.innerHTML = SPINNER_SVG;
+            node.append(mbtbIconImg('loading', 16, 'Checking'));
             node.title = 'Checking MusicBrainz...';
             node.setAttribute('aria-label', node.title);
             return node;
@@ -10998,7 +11008,7 @@ const MBTB_SCRIPT_URL = 'https://github.com/karpuzikov/musicbrainz-toolbox';
                     link.appendChild(icon);
                 } else {
                     link.className = 'mbtb-rel-generic' + (relation.ended ? ' mbtb-rel-ended' : '');
-                    link.textContent = '↗';
+                    link.append(mbtbIconImg('external', 12, 'Link'));
                 }
 
                 cell.appendChild(link);
@@ -15989,7 +15999,7 @@ Leave empty to use the default (${srcName} name, or MB's most-frequent existing 
         rowSearchInputs.set(_entityKey, searchInput);
         const searchBtn = document.createElement("button");
         searchBtn.type = "button";
-        searchBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>';
+        searchBtn.appendChild(mbtbIconImg('search', 14, 'Search'));
         searchBtn.title = "Search MusicBrainz";
         searchBtn.style.cssText = "display:inline-flex;align-items:center;justify-content:center;padding:0 0.45rem;cursor:pointer;color:var(--mbu-text-dim);background:var(--mbu-bg);border:1px solid var(--mbu-border);border-radius:3px;";
         searchRow.appendChild(searchBtn);
