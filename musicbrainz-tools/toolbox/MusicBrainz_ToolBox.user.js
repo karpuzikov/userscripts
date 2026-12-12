@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.174
+// @version      1.0.176
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23596,7 +23596,8 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 
 // Copy credits: before the release artist in the page heading and before every
 // track's artist in the tracklist, a copy icon in the same size, opacity and colours
-// as the page's pencil icons; and, like after titles, a pencil AFTER each artist.
+// as the page's pencil icons, followed by the page's own pencil (edit the artist).
+// Both BEFORE the credit, once per credit (not per artist).
 // The copy icon is MusicBrainz's own (static/images/icons/copy.png, famfamfam Silk).
 // Copy icon: Click = MusicBrainz's own "Copy
 // credits": the artist credit goes to localStorage.copiedArtistCredit, ready for
@@ -23630,9 +23631,9 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         a.icon.mbtb-copy-credits { display: inline-block; min-width: 12px; min-height: 12px; width: 12px; height: 12px;
             background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAQAAAC1+jfqAAAABGdBTUEAAK/INwWK6QAAABl0RVh0U29mdHdhcmUAQWRvYmUgSW1hZ2VSZWFkeXHJZTwAAADHSURBVCjPdZFNbsIwFAa/5B5FuQPCOQ9HQuqCq3SHUAtrrgFCSKQk8Y80XTjYJqiajRfj55GftNBKJtGoRiXSytlAZORzM1ckExjouHEm0LPdqHkTRnruXAgEPGpVq1JVCJ6RB3dOfHFEa7W5RzLx3kjPDse8ZxKisue9JwkByzevPQGZQnD8kHuunEvB43EcyD0dt/kEzzGdLD2/k9Ckb261zs9ZhiggVRO12jzN4Z5C+tQq90T+ETK20/J1tU2xeCOjpT7+APfbTaDnTb/mAAAAAElFTkSuQmCC") center / 12px no-repeat;
             margin: 0 3px 0 0; vertical-align: baseline; opacity: .55; cursor: pointer; }
-        a.icon.edit-item.mbtb-edit-pencil { min-width: 12px; min-height: 12px; width: 12px; height: 12px;
-            background-size: 12px; margin-left: 3px; vertical-align: baseline; opacity: .55; }
-        a.icon.mbtb-copy-credits:hover, a.icon.edit-item.mbtb-edit-pencil:hover { opacity: 1; }`;
+        a.icon.edit-item.mbtb-credit-pencil { min-width: 12px; min-height: 12px; width: 12px; height: 12px;
+            background-size: 12px; margin: 0 3px 0 0; vertical-align: baseline; opacity: .55; }
+        a.icon.mbtb-copy-credits:hover, a.icon.edit-item.mbtb-credit-pencil:hover { opacity: 1; }`;
     document.head.append(style);
     function icon(bdi) {
         const button = mbtbEl('a', { href: '#', title: 'Copy credits', className: 'icon mbtb-copy-credits' });
@@ -23655,7 +23656,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         });
         return button;
     }
-    // The page's own pencil (same classes as after titles), after the artist's name.
+    // The page's own pencil (same classes as after titles): edits the credit's (first) artist.
     function pencil(link) {
         const gid = link.getAttribute('href').match(/[0-9a-f-]{36}/i)[0];
         return mbtbEl('a', { className: 'icon edit-item mbtb-edit-pencil mbtb-credit-pencil',
@@ -23665,12 +23666,10 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         const targets = [document.querySelector('#content p.subheader bdi'),
             ...document.querySelectorAll('table.tbl.medium tbody tr[id] > td:nth-child(3) > bdi')];
         for (const bdi of targets) {
-            if (!bdi || bdi.previousElementSibling?.classList.contains('mbtb-copy-credits')) continue;
-            if (!bdi.querySelector('a[href*="/artist/"]')) continue;
-            for (const link of bdi.querySelectorAll('a[href*="/artist/"]:not(.icon)')) {
-                if (!link.nextElementSibling?.classList.contains('mbtb-credit-pencil')) link.after(pencil(link));
-            }
-            bdi.before(icon(bdi));
+            if (!bdi || bdi.previousElementSibling?.classList.contains('mbtb-credit-pencil')) continue;
+            const first = bdi.querySelector('a[href*="/artist/"]');
+            if (!first) continue;
+            bdi.before(icon(bdi), pencil(first));
         }
     };
     place();
