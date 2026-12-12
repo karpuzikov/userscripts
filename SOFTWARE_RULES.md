@@ -245,6 +245,19 @@ A first-time user must be able to understand every core UI element without prior
 - Every long-running operation must visibly prove that it is active: show the current stage, a progress bar where measurable, processed/total counts, elapsed time, and a compact activity/log area when multiple stages are involved.
 - Software must not appear frozen while doing background work.
 
+## Visible loading and status - mandatory for every piece of software, ever
+
+User's explicit, permanent order (2026-12-12): the user must never have to guess whether something is loading, finished, or stuck. This applies to **all software, all projects, past, current and future**: anything that loads, fetches, pulls, scans, checks, imports, exports, syncs or computes in the background.
+
+- **Show that it is happening.** The instant work is queued or started, the place where the result will appear shows a visible in-progress indicator (spinner, progress bar or "Loading..." text). An empty slot that may later fill in is forbidden: empty must always mean "finished, nothing here".
+- **Show the current status.** Every item and every page-wide batch shows its real state: waiting, in progress, done, nothing found, or still retrying. Show counts for batches (for example "12/30"). Tooltips may carry detail, but the state itself is visible without hovering.
+- **Same state vocabulary everywhere.** Use these states, and never leave a fifth, unlabeled one: queued, working, done, done with nothing found, still retrying.
+- **Retrying is a visible state, not a hidden one.** If a request gets no answer and is retried, the indicator stays in progress and says it is still waiting. It never silently disappears and never turns into a bare error (MusicBrainz wording rules below still apply: no "failed" or "error" for unanswered MusicBrainz requests).
+- **Completion is visible too.** When a batch finishes, the indicator changes to its done state (for example "30/30 ✓"); it does not just vanish.
+- **Stuck must be distinguishable from slow.** Long operations show elapsed time or a moving indicator so that a frozen process looks different from a working one.
+- The indicator follows the UI rules: inline beside existing content, native to the host look, never a full row of its own.
+- Before declaring any user-facing work complete, check with a real screenshot taken **during** loading and one **after** it, and confirm that the two states can be told apart. Record this check in `CONTINUITY.md`; if it was not run, record it as **NOT RUN**.
+
 ## MusicBrainz request reliability
 
 This is a mandatory global rule for **all current and future MusicBrainz-related software**, including userscripts, desktop tools, importers, matchers, lookup utilities, and any other software that sends requests to MusicBrainz.
