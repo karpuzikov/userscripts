@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.160
+// @version      1.0.161
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23572,6 +23572,42 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
         if (!id) return;
         // Leaving the field makes the editor accept the link and offer its types.
         setTimeout(() => { input.blur(); addTypes(id); }, 100);
+    });
+})();
+
+// Copy credits: an icon before the release artist's name in the page heading
+// puts the release's artist credit where MusicBrainz's own "Copy credits"
+// button does, ready for "Paste credits" in any artist credit editor.
+(() => {
+    if (!MBTB_ON_MB) return;
+    const subheader = document.querySelector('#content p.subheader');
+    const first = subheader?.querySelector('bdi');
+    const release = location.pathname.match(/^\/release\/([0-9a-f-]{36})/i)?.[1];
+    if (!first || !release) return;
+    const label = 'Copy credits';
+    const button = mbtbEl('a', { href: '#', title: label, className: 'mbtb-copy-credits',
+        style: 'margin-right:4px;vertical-align:middle;text-decoration:none' });
+    button.innerHTML = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" style="vertical-align:-2px">' +
+        '<path fill="currentColor" d="M3 1h8v2H5v8H3V1zm3 3h7v11H6V4zm2 2v7h3V6H8z"/></svg>';
+    first.before(button);
+    let busy = false;
+    button.addEventListener('click', async event => {
+        event.preventDefault();
+        if (busy) return;
+        busy = true;
+        try {
+            const data = await mbtbWs(`release/${release}?inc=artist-credits`);
+            const names = [];
+            for (const credit of data['artist-credit'] || []) {
+                const artist = await fetch(`/ws/js/entity/${credit.artist.id}`, { credentials: 'same-origin' })
+                    .then(response => response.json());
+                names.push({ artist, joinPhrase: credit.joinphrase || '', name: credit.name || artist.name });
+            }
+            localStorage.setItem('copiedArtistCredit', JSON.stringify({ names }));
+            button.title = 'Copied';
+            button.style.color = '#080';
+            setTimeout(() => { button.title = label; button.style.color = ''; }, 1500);
+        } finally { busy = false; }
     });
 })();
 
