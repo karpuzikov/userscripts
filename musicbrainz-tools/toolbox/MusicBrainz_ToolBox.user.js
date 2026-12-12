@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.172
+// @version      1.0.173
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23587,6 +23587,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
 // Copy credits: before the release artist in the page heading and before every
 // track's artist in the tracklist, a copy icon in the same size, opacity and colours
 // as the page's pencil icons; and, like after titles, a pencil AFTER each artist.
+// The copy icon is MusicBrainz's own (static/images/icons/copy.png, famfamfam Silk).
 // Copy icon: Click = MusicBrainz's own "Copy
 // credits": the artist credit goes to localStorage.copiedArtistCredit, ready for
 // "Paste credits" in any artist credit editor. Credits are read from the page
@@ -23617,7 +23618,7 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     const style = document.createElement('style');
     style.textContent = `
         a.icon.mbtb-copy-credits { display: inline-block; min-width: 12px; min-height: 12px; width: 12px; height: 12px;
-            background: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 61.6 61.6%27%3E%3Crect x=%276%27 y=%274%27 width=%2734%27 height=%2742%27 rx=%274%27 fill=%27%2399A8B4%27/%3E%3Crect x=%278.5%27 y=%276.5%27 width=%2729%27 height=%2737%27 rx=%272.5%27 fill=%27%23C9D6DA%27/%3E%3Crect x=%2720%27 y=%2715%27 width=%2734%27 height=%2742%27 rx=%274%27 fill=%27%23FFB124%27/%3E%3Crect x=%2723%27 y=%2718%27 width=%2728%27 height=%2736%27 rx=%272.5%27 fill=%27%23FFD27A%27/%3E%3Cpath d=%27M27 27h20M27 34h20M27 41h13%27 stroke=%27%23E09E84%27 stroke-width=%273%27 stroke-linecap=%27round%27 fill=%27none%27/%3E%3C/svg%3E") center / 12px no-repeat;
+            background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAQAAAC1+jfqAAAABGdBTUEAAK/INwWK6QAAABl0RVh0U29mdHdhcmUAQWRvYmUgSW1hZ2VSZWFkeXHJZTwAAADHSURBVCjPdZFNbsIwFAa/5B5FuQPCOQ9HQuqCq3SHUAtrrgFCSKQk8Y80XTjYJqiajRfj55GftNBKJtGoRiXSytlAZORzM1ckExjouHEm0LPdqHkTRnruXAgEPGpVq1JVCJ6RB3dOfHFEa7W5RzLx3kjPDse8ZxKisue9JwkByzevPQGZQnD8kHuunEvB43EcyD0dt/kEzzGdLD2/k9Ckb261zs9ZhiggVRO12jzN4Z5C+tQq90T+ETK20/J1tU2xeCOjpT7+APfbTaDnTb/mAAAAAElFTkSuQmCC") center / 12px no-repeat;
             margin: 0 3px 0 0; vertical-align: baseline; opacity: .55; cursor: pointer; }
         a.icon.edit-item.mbtb-edit-pencil { min-width: 12px; min-height: 12px; width: 12px; height: 12px;
             background-size: 12px; margin-left: 3px; vertical-align: baseline; opacity: .55; }
