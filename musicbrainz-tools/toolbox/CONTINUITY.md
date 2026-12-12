@@ -282,3 +282,4 @@ Global rules: `/SOFTWARE_RULES.md`; no separate ToolBox `RULES.md` exists.
 - 1.0.164: Renamed to "Time parser" and placed right after "Track parser".
 - 1.0.165: Time parser no longer adds a tab to the ToolBox line (detached tool: window only, opened by the tracklist button).
 - 1.0.166: Time parser shows its status inside its window (N read, M changed; 'tracks already had these lengths'). Before, the status was hidden, so applying lengths equal to the existing ones looked like nothing happened.
+- 1.0.167: Time parser = jesus2099's track length parser (mb_SUPER-MIND-CONTROL-II-X-TURBO, GPL-3.0-or-later / CC-BY-NC-SA-4.0), button after Track parser in each medium; prompt for the text, Ctrl erases, Shift = all media. My own parser window removed. Tested on the real release add page (signed in, built-in browser): erase and apply both work, nothing submitted.

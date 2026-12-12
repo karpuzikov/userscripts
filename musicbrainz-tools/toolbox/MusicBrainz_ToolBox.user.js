@@ -2,7 +2,7 @@
 // @name         MusicBrainz ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
 // @homepageURL  https://github.com/karpuzikov/musicbrainz-toolbox
-// @version      1.0.166
+// @version      1.0.167
 // @description  Combined MusicBrainz release-editor, recording, barcode, Beatport/BPTopTracker import, Spotify/Apple Music linking, search, cover-art, Disc ID, and duplicate-edit tools.
 // @author       karpuzikov
 // @license      MIT
@@ -23617,85 +23617,62 @@ Script: ${SCRIPT}`, '').replace(noted, '').replace(/\n{3,}/g, '\n\n').trim() : c
     });
 })();
 
-// Length parser: paste durations in any common form, one per line (or the
-// last time on each line of a pasted tracklist), and they are set as the
-// tracks' lengths in order. Release add and edit pages only. Nothing is submitted.
+// Time parser (button after "Track parser" in each medium's button row).
+// Copied from jesus2099's "mb. SUPER MIND CONTROL Ⅱ X TURBO" (track length parser,
+// https://github.com/jesus2099/konami-command/blob/master/mb_SUPER-MIND-CONTROL-II-X-TURBO.user.js),
+// licence GPL-3.0-or-later / CC-BY-NC-SA-4.0. Click: paste a text with the times;
+// they overwrite the medium's track times in order. CONTROL = erase all times,
+// SHIFT = every visible medium.
 (() => {
     if (!MBTB_ON_MB || !/^\/release\/(?:add|[0-9a-f-]{36}\/edit)\/?$/i.test(location.pathname)) return;
-    const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-
-    // Seconds from one time: 3:45, 1:02:03, 3:45.5, 3m45s, 3 min 45 sec, 3.45, 225s, 225.
-    function seconds(text) {
-        const t = text.trim().toLowerCase();
-        let match = t.match(/^(?:(\d+):)?(\d{1,3}):(\d{2})(?:[.,]\d+)?$/);
-        if (match) return Number(match[1] || 0) * 3600 + Number(match[2]) * 60 + Number(match[3]);
-        match = t.match(/^(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?\s*(?:(\d+(?:[.,]\d+)?)\s*s(?:ec(?:ond)?s?)?)?$/);
-        if (match && (match[1] || match[2] || match[3])) {
-            return Number(match[1] || 0) * 3600 + Number(match[2] || 0) * 60 + Math.round(Number((match[3] || '0').replace(',', '.')));
-        }
-        match = t.match(/^(\d{1,3})[.,](\d{2})$/);
-        if (match && Number(match[2]) < 60) return Number(match[1]) * 60 + Number(match[2]);
-        match = t.match(/^(\d+)$/);
-        return match ? Number(match[1]) : NaN;
-    }
-    const TIME = /\d+\s*h(?:ours?|rs?)?(?:\s*\d+\s*m(?:in(?:ute)?s?)?)?(?:\s*\d+(?:[.,]\d+)?\s*s(?:ec(?:ond)?s?)?)?|\d+\s*m(?:in(?:ute)?s?)?(?:\s*\d+(?:[.,]\d+)?\s*s(?:ec(?:ond)?s?)?)?|\d+(?:[.,]\d+)?\s*s(?:ec(?:ond)?s?)?\b|(?:\d+:)?\d{1,3}:\d{2}(?:[.,]\d+)?|\d{1,3}[.,]\d{2}\b/gi;
-    function parse(text) {
-        const lengths = [];
-        for (const line of text.split(/\r?\n/)) {
-            if (!line.trim()) continue;
-            // A bare number counts only when it is the whole line (seconds).
-            const found = (/^\s*\d+\s*$/.test(line) ? [line] : line.match(TIME) || []).map(seconds).filter(Number.isFinite);
-            lengths.push(found.length ? found[found.length - 1] : null);
-        }
-        return lengths;
-    }
-    const clock = total => {
-        const h = Math.floor(total / 3600), m = Math.floor(total / 60) % 60, s = total % 60;
-        return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+    const durationParser = "(?:(?:(\\b\\d\\b)[°h])?(\\b\\d{1,3}\\b)[′’'m])?(\\b\\d{2}\\b)[″”\"s]|(?:(?:(\\b\\d\\b):)?(\\b\\d{1,3}\\b):)(\\b\\d{2}\\b)";
+    const getInputs = (inputCSS, obj, evt) => {
+        let inputs = obj.closest('fieldset.advanced-medium');
+        if (evt.shiftKey) inputs = inputs.parentNode;
+        return inputs.querySelectorAll(inputCSS);
     };
-
-    const area = mbtbEl('textarea', { rows: 8, placeholder: '3:45\n4:02\n3m 18s\n198' });
-    const tool = mbtbUi.tool({ label: 'Time parser', panel: true, sticky: true, detached: true });
-    const apply = mbtbUi.button('Apply', () => {
-        const release = page.MB?.releaseEditor?.rootField?.release?.();
-        const tracks = release?.allTracks ? [...release.allTracks()] : [];
-        const lengths = parse(area.value);
-        if (!lengths.length) return tool.setStatus('Paste the lengths first.', 'bad');
-        let set = 0, changed = 0, skipped = [];
-        lengths.forEach((value, index) => {
-            if (value === null) return skipped.push(index + 1);
-            if (!tracks[index]) return;
-            if (tracks[index].formattedLength() !== clock(value)) changed++;
-            tracks[index].formattedLength(clock(value));
-            set++;
-        });
-        const extra = lengths.length - tracks.length;
-        tool.setStatus(`${set} length${set === 1 ? '' : 's'} read, ${changed} changed${changed || !set ? '' : ' (the tracks already had these lengths)'}` +
-            (skipped.length ? `; no time in line ${skipped.join(', ')}` : '') +
-            (extra > 0 ? `; ${extra} more than tracks` : '') +
-            (tracks.length > lengths.length ? `; ${tracks.length - lengths.length} tracks left` : ''),
-            skipped.length || extra > 0 ? 'bad' : '');
-    });
-    // The status shows inside the window, next to the button.
-    tool.status.style.marginLeft = '8px';
-    tool.panel.append(area, mbtbUi.buttons(apply, tool.status));
-    // The tool's own tab is not shown: a button in the tracklist's button row
-    // (right after "Track parser") opens the window instead.
-    tool.link.hidden = true;
-    tool.item.style.cssText = 'display:block;float:none;width:0;height:0;margin:0;padding:0;border:0;background:none';
+    function handler(event) {
+        const target = event.currentTarget;
+        const erase = event.ctrlKey;
+        const inputs = getInputs("fieldset.advanced-medium > div:not([style*='display: none']) td.length > input.track-length[type='text']:not(.disabled-hint)", target, event);
+        const distitle = document.querySelector("td.length > input.track-length[type='text'].disabled-hint");
+        let times = !erase && prompt("Track length parser\n\nPlease paste your huge text including track times below.\n“1:23” and “1′23″” and even incorrect “1’23”” and “1'23\"” will be parsed.\nYou can for instance copy from your foobar2000 tracklist, minc.or.jp, etc.\nWARNING. You must understand that all current times will be overwritten in the tracklist editor.");
+        if (inputs.length === 0 && distitle) {
+            alert(distitle.getAttribute('title') || 'No track length found.');
+        } else if (erase && confirm('Are you sure you want to ERASE all track times?') || times && (times = times.match(new RegExp(durationParser, 'g')))) {
+            if (erase || inputs.length === times.length || confirm('ACHTUNG, detected times and tracks count mismatch.\nThere are ' + times.length + ' lengths detected in your text, butt\nthere are ' + inputs.length + ' tracks in the tracklist.\nAre you sure to go on?')) {
+                for (let t = 0, i = 0; (erase || t < times.length) && i < inputs.length; t++, i++) {
+                    let time = '';
+                    if (!erase) {
+                        const date = new Date();
+                        const parts = times[t].match(new RegExp(durationParser));
+                        date.setUTCHours(parts[1] || parts[4] || 0);
+                        date.setUTCMinutes(parts[2] || parts[5] || 0);
+                        date.setUTCSeconds(parts[3] || parts[6]);
+                        time = (date.getUTCHours() * 60 + date.getUTCMinutes()) + ':' + (date.getUTCSeconds() < 10 ? '0' : '') + date.getUTCSeconds();
+                    }
+                    inputs[i].style.removeProperty('background-color');
+                    if (inputs[i].value != time) {
+                        inputs[i].value = time;
+                        inputs[i].style.setProperty('background-color', erase ? 'pink' : 'yellow');
+                        inputs[i].focus();
+                        inputs[i].dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                }
+            }
+        }
+    }
     const place = () => {
-        if (document.querySelector('.mbtb-parse-lengths')) return;
-        const anchor = document.querySelector('button.open-track-parser');
-        if (!anchor) return;
-        const open = mbtbEl('button', { type: 'button', className: 'mbtb-parse-lengths',
-            title: 'Paste track lengths in any format and set them in order', onclick: () => {
-                if (tool.panel.hidden) tool.open(); else tool.close();
-            } }, 'Time parser');
-        anchor.after(open);
+        for (const anchor of document.querySelectorAll("button[data-click='openTrackParser']")) {
+            if (anchor.parentNode.querySelector('.mbtb-time-parser')) continue;
+            const button = mbtbEl('button', { type: 'button', className: 'mbtb-time-parser',
+                title: 'CONTROL key to ERASE track times\nSHIFT key to alter all visible tracklists', onclick: handler }, 'Time parser');
+            anchor.after(button);
+        }
     };
     place();
     new MutationObserver(place).observe(document.body, { childList: true, subtree: true });
-    })();
+})();
 
 // Repeat Edit finder: lists your failed or cancelled edits that repeating
 // would still change. Opened from the "Repeatable edits" menu item.
