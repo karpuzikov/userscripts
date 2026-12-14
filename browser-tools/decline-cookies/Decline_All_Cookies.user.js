@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Decline All Cookies
 // @namespace    karpuzikov
-// @version      1.2.1
+// @version      1.2.2
 // @description  Automatically rejects cookie/consent banners (known CMPs + generic text matching). No UI.
 // @match        *://*/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/decline-cookies/Decline_All_Cookies.user.js
@@ -25,7 +25,7 @@
     '.osano-cm-denyAll', '.osano-cm-deny', '#cc-deny', '.cc-deny', '.cc-btn.cc-dismiss.cc-deny',
     '#cookie-law-info-bar .cli_action_button.wt-cli-reject-btn', '.wt-cli-reject-btn',
     '.iubenda-cs-reject-btn', '#iubenda-cs-banner .iubenda-cs-reject-btn',
-    '[data-cookiefirst-action="reject"]', '.cookie-consent__reject', '#reject-cookies'
+    '[data-cookiefirst-action="reject"]', '.cookie-consent__reject', '#reject-cookies', '.cookiesplus-reject'
   ];
 
   const REJECT_RE = new RegExp('^(' + [
@@ -36,7 +36,7 @@
     'отклонить( все)?', 'отказаться( от всех)?', 'только необходимые( cookie| файлы cookie)?', 'не принимать', 'не согласен',
     'alle ablehnen', 'ablehnen', 'nur notwendige( cookies)?', 'nur erforderliche( cookies)?',
     'tout refuser', 'refuser( tout)?', 'continuer sans accepter',
-    'rechazar( todo| todas)?', 'rechazar todas', 'solo necesarias', 'rifiuta( tutti)?', 'rifiuta tutto',
+    'rechazar( todo| todas)?( las)?( cookies)?', 'solo necesarias', 'rifiuta( tutti)?', 'rifiuta tutto',
     'recusar( todos)?', 'rejeitar( todos)?', 'weiger(en)?( alles)?', 'alles weigeren', 'odrzuć( wszystkie)?',
     'odmítnout( vše)?', 'odmietnuť', 'avvisa( alla)?', 'afvis( alle)?', 'avslå( alle)?', 'hylkää( kaikki)?',
     'reddet', 'tümünü reddet', 'απόρριψη( όλων)?', 'відхилити( все)?'
@@ -54,6 +54,16 @@
       if (BANNER_HINT.test((n.id || '') + ' ' + (typeof n.className === 'string' ? n.className : '') + ' ' + (n.getAttribute('role') || '') + ' ' + (n.getAttribute('aria-label') || ''))) return true;
     }
     return false;
+  }
+
+  // Button text without icon-font ligatures ("clear Reject all cookies" -> "Reject all cookies")
+  function label(el) {
+    let t = el.innerText || el.value || el.getAttribute('aria-label') || '';
+    el.querySelectorAll('i, svg, [class*="material-icons"], [class*="material-symbols"]').forEach(icon => {
+      const x = (icon.textContent || '').trim();
+      if (x) t = t.replace(x, '');
+    });
+    return t.replace(/\s+/g, ' ').trim();
   }
 
   function clickEl(el) {
@@ -153,7 +163,7 @@
     }
     for (const el of document.querySelectorAll('button, a[role="button"], [role="button"], input[type="button"], input[type="submit"], a.btn, a')) {
       if (el.dataset.dcDone || !visible(el)) continue;
-      const t = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim();
+      const t = label(el);
       if (t && t.length < 40 && REJECT_RE.test(t) && inBanner(el)) { if (clickEl(el)) return; }
     }
   }
