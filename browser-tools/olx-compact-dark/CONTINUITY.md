@@ -1,7 +1,7 @@
 # OLX - Compact Dark - Continuity
 
 ## Product
-- Version: 1.8.0 - Under construction ⚠️ (user testing in Stylus on their own browser ongoing).
+- Version: 1.8.1 - Under construction ⚠️ (user testing in Stylus on their own browser ongoing).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Style: `browser-tools/olx-compact-dark/OLX_Compact_Dark.user.css` (Stylus UserCSS). Stylus updates via `@updateURL` (raw `main`); bump `@version` on every change.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -15,7 +15,7 @@
 - Listing page: `#listing-filters` and wrappers use `display: contents`, so the form is one grid. Row 1 toolbar: checkboxes | "Зберегти пошук" (outlined text button, heart icon hidden; Ukrainian label replaced only for `html[lang=uk]`, other sites keep OLX wording) | centered count | tabs Всі/Бізнес/Приватні | sort (label kept, box fits text) + list/grid + currency. Row 2: "Скинути фільтри" (small, sidebar top). Row 3: sticky filters (420px, 2 columns, price range full width, `grid-auto-flow: dense`). Results span rows 2-3.
 - Cards: grid `minmax(400px, 1fr)`; photo 150px wide, fills card height; title full width, clamp 3 lines; price left under title with "Договірна" inline; seller badge hidden; meta 12px with 32px right padding for the heart.
 - Ad page: one main column (gallery on top, box takes the photo's own shape, max viewport height; then params + description) | 360px aside. Side-by-side gallery|description was rejected: tiny photo on narrow windows and an empty description column. Hidden: "Купуй безпечно з OLX Доставка" banner (`a:has(> img[src*=dostavka])`). Hidden: duplicate contact block, "Рекламувати/Підняти", second auto-translate notice. Related-ads carousels: surface background on card only (painting the inner `a > div` covered photos).
-- Hidden noise: ad slots (`qa-advert-slot`, `baxter-slot*`), bottom anchor ad (`ins[id*=anchor]`), footer, SEO "similar searches" section, empty ad box after the grid.
+- Hidden noise: ad slots (`qa-advert-slot`, `baxter-slot*`), bottom anchor ad (`ins[id*=anchor]`), footer, SEO "similar searches" section, empty ad box after the grid, everything after the pagination section (category/region accordions, SEO text), category count links (v1.8.1).
 
 - Below 1600px: header chat/profile text labels hidden (icons stay), search `right: 630px`; listing toolbar in two rows (checkboxes | save search | count, then tabs | sort), sidebar 360px.
 
@@ -35,6 +35,8 @@
 - Home page (olx.ua/uk/) at wide widths (about 1400px and up): the centered column has inline `background: #F2F4F5 !important` set by OLX scripts; fixed with a `::before` page-colored layer (v1.6.2). Checked live at 2560px by screenshot; narrow widths were already dark.
 
 - My ads page (/myaccount/) v1.7.1: header block (title, balance, tabs) had a white background (white text on white); made transparent. Checked live at 1833px, logged in. Other account pages not checked.
+
+- v1.8.1 (2026-12-14): hiding below the page switcher. Selectors checked against the user's saved olx.ua search page; not seen live with the full style in Stylus.
 
 ## Known limits
 - Search bar `right: 782px` is fixed; a wider header (long account name, more items on other sites) can overlap.
