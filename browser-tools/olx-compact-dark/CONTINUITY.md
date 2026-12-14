@@ -1,7 +1,7 @@
 # OLX - Compact Dark - Continuity
 
 ## Product
-- Version: 1.8.1 - Under construction ⚠️ (user testing in Stylus on their own browser ongoing).
+- Version: 1.8.2 - Under construction ⚠️ (user testing in Stylus on their own browser ongoing).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Style: `browser-tools/olx-compact-dark/OLX_Compact_Dark.user.css` (Stylus UserCSS). Stylus updates via `@updateURL` (raw `main`); bump `@version` on every change.
 - Rules: root `SOFTWARE_RULES.md`, `UI_UX_RULES.md`, `DESIGN.md`. No project-specific rules file.
@@ -37,6 +37,8 @@
 - My ads page (/myaccount/) v1.7.1: header block (title, balance, tabs) had a white background (white text on white); made transparent. Checked live at 1833px, logged in. Other account pages not checked.
 
 - v1.8.1 (2026-12-14): hiding below the page switcher. Selectors checked against the user's saved olx.ua search page; not seen live with the full style in Stylus.
+
+- v1.8.2: the sticky filter column must keep a fixed `height`, not `max-height`: it scrolls, so it clips the category dropdown when only a few filters make it short. Checked live with only the sidebar rules injected.
 
 ## Known limits
 - Search bar `right: 782px` is fixed; a wider header (long account name, more items on other sites) can overlap.
