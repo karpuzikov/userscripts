@@ -14,6 +14,7 @@ Needs PySide6 (pip install PySide6). APE/WV/TAK/TTA without a rip log also need 
 from __future__ import annotations
 
 import base64
+import difflib
 import hashlib
 import http.client
 import json
@@ -35,16 +36,16 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from PySide6.QtCore import QObject, QSettings, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtGui import QColor, QFont, QPalette, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget,
+    QAbstractItemView, QApplication, QCheckBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView,
+    QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 
 APP_NAME = "CUE Corrector - MusicBrainz DiscID"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 CUECORRECTOR_EXE = Path(r"C:\My_Soft\music\CueCorrectorNET\CueCorrector.exe")
 MB_BASE = "https://musicbrainz.org/ws/2"
 MB_USER_AGENT = f"DiscographyCueCorrector/{APP_VERSION} (MusicBrainz desktop metadata client)"
@@ -991,12 +992,23 @@ def album_value(cue: CueDocument, key: str) -> str:
     return ""
 
 
-def track_rows(cue: CueDocument) -> list[tuple[str, str, str]]:
+# label, CUE key, quoted (None: only when it has a space), grid row, column, column span
+ALBUM_FIELDS = [
+    ("Album artist", "PERFORMER", True, 0, 0, 3), ("Title", "TITLE", True, 0, 3, 5),
+    ("Date", "REM DATE", False, 1, 0, 1), ("Genre", "REM GENRE", None, 1, 1, 2),
+    ("Disc", "REM DISCNUMBER", False, 1, 3, 1), ("Discs", "REM TOTALDISCS", False, 1, 4, 1),
+    ("Label", "REM LABEL", True, 2, 0, 2), ("Catalog #", "REM LABELNUMBER", True, 2, 2, 1),
+    ("Barcode", "CATALOG", False, 2, 3, 2),
+]
+TRACK_KEYS = ("PERFORMER", "TITLE", "SONGWRITER", "REM COMPOSER")
+
+
+def track_rows(cue: CueDocument) -> list[tuple[str, ...]]:
     rows = []
     for track in cue.audio_tracks:
         start, end = cue._track_span(track.number)
         values = []
-        for key in ("PERFORMER", "TITLE"):
+        for key in TRACK_KEYS:
             rx = cue._key_regex(key)
             line = next((x for x in cue.lines[start + 1:end] if rx.match(x)), "")
             values.append(rx.sub("", line, count=1).strip().strip('"'))
@@ -1031,6 +1043,7 @@ class CueJob:
     chosen: Optional[Candidate] = None
     status: str = ""
     error: str = ""
+    draft: Optional[CueDocument] = None  # unsaved edits
 
 
 def button(text: str, slot, tip: str = "") -> QPushButton:
@@ -1090,9 +1103,9 @@ class CandidateDialog(QDialog):
         box = QVBoxLayout(self)
 
         find = QHBoxLayout()
-        self.artist = QLineEdit(album_value(job.cue, "PERFORMER"))
+        self.artist = QLineEdit(album_value(job.draft or job.cue, "PERFORMER"))
         self.artist.setPlaceholderText("Artist")
-        self.title_edit = QLineEdit(album_value(job.cue, "TITLE"))
+        self.title_edit = QLineEdit(album_value(job.draft or job.cue, "TITLE"))
         self.title_edit.setPlaceholderText("Release title (empty = any)")
         for edit in (self.artist, self.title_edit):
             edit.returnPressed.connect(self.search)
@@ -1123,7 +1136,7 @@ class CandidateDialog(QDialog):
             row.addWidget(button("DiscID", lambda: webbrowser.open(f"https://musicbrainz.org/cdtoc/{job.disc_id}"),
                                  "Open the DiscID page"))
         self.open_btn = button("Open", self.open_release, "Open the release page")
-        self.use_btn = button("Use", self.use, "Write this release into the CUE")
+        self.use_btn = button("Use", self.use, "Fill the fields with this release")
         row.addWidget(self.open_btn)
         row.addWidget(self.use_btn)
         row.addWidget(button("Skip", self.reject))
@@ -1210,6 +1223,8 @@ class App(QMainWindow):
         self.settings = QSettings("karpuzikov", "CueCorrectorDiscID")
         self.mb = MusicBrainzClient()
         self.jobs: list[CueJob] = []
+        self.loaded = ""
+        self.shown = self.base = None
         self.busy = False
         self.bridge = Bridge()
         self.bridge.call.connect(lambda fn: fn())
@@ -1225,38 +1240,80 @@ class App(QMainWindow):
         self.folder = QLineEdit(self.settings.value("folder", ""))
         self.folder.setPlaceholderText("Drop a folder or .cue here")
         self.folder.returnPressed.connect(lambda: self.load(self.folder.text()))
+        self.folder.textChanged.connect(lambda _: self.refresh_buttons())
         top.addWidget(self.folder, 1)
         self.browse_btn = button("Browse", self.browse)
         self.scan_btn = button("Scan", lambda: self.load(self.folder.text()))
         self.auto = QCheckBox("Auto")
-        self.auto.setToolTip("After a scan: look up every CUE and save those with one exact DiscID match.\n"
+        self.auto.setToolTip("After a scan: look up every CUE and fill and save those with one exact disc match.\n"
                              "The others are only cleaned (comments, FILE names, UTF-8).")
         self.auto.setChecked(self.settings.value("auto", "true") == "true")
         self.auto.toggled.connect(lambda on: self.settings.setValue("auto", "true" if on else "false"))
         self.all_box = QCheckBox("All")
         self.all_box.clicked.connect(self.tick_all)
-        self.lookup_btn = button("Lookup", self.lookup_all, "Look up every CUE on MusicBrainz")
-        self.apply_btn = button("Apply", self.process_ticked, "Write MusicBrainz data into the ticked CUEs")
+        self.lookup_btn = button("Lookup", self.lookup_all, "Search MusicBrainz for every CUE")
+        self.apply_btn = button("Apply", self.process_ticked, "Fill and save the ticked CUEs from MusicBrainz")
         self.names_btn = button("Fix names", self.fix_names, "Ticked CUEs: fix FILE lines, drop comments, save as UTF-8")
-        self.review_btn = button("Review", self.review_current, "Pick the release for the highlighted CUE")
-        self.discid_btn = button("DiscID", self.open_discid, "Open the DiscID page")
-        self.edit_btn = button("Edit", self.open_in_cuecorrector, "Open the highlighted CUE in CueCorrector")
         self.stop_btn = button("Stop", self.mb.stop.set)
         self.progress = QProgressBar()
         self.progress.setFixedWidth(110)
         self.status = QLabel("")
         for w in (self.browse_btn, self.scan_btn, self.auto, self.all_box, self.lookup_btn, self.apply_btn,
-                  self.names_btn, self.review_btn, self.discid_btn, self.edit_btn, self.stop_btn,
-                  self.progress, self.status):
+                  self.names_btn, self.stop_btn, self.progress, self.status):
             top.addWidget(w)
         box.addLayout(top)
 
-        self.table = make_table(["Release / CUE", "TOC source", "DiscID", "Matches", "Selected release", "Status"],
-                                [360, 150, 230, 65, 230, 200])
+        self.table = make_table(["CUE", "Status", "Release"], [420, 380, 200])
         self.table.itemChanged.connect(lambda *_: self.refresh_buttons())
-        self.table.itemSelectionChanged.connect(self.refresh_buttons)
         self.table.cellDoubleClicked.connect(lambda *_: self.review_current())
-        self.tracks = make_table(["#", "Performer", "Title"], [40, 180, 200])
+
+        editor = QWidget()
+        col = QVBoxLayout(editor)
+        col.setContentsMargins(0, 0, 0, 0)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        self.fields: dict[str, QLineEdit] = {}
+        for label, key, _quoted, row, column, span in ALBUM_FIELDS:
+            pair = QVBoxLayout()
+            pair.setSpacing(2)
+            caption = QLabel(label)
+            caption.setObjectName("caption")
+            edit = QLineEdit()
+            edit.setAccessibleName(label)
+            edit.textEdited.connect(lambda text, k=key: self.edit_album(k, text))
+            caption.setBuddy(edit)
+            pair.addWidget(caption)
+            pair.addWidget(edit)
+            grid.addLayout(pair, row, column, 1, span)
+            self.fields[key] = edit
+        for column in range(8):
+            grid.setColumnStretch(column, 1)
+
+        self.get_btn = button("Get data", self.review_current, "Pick a MusicBrainz release and fill these fields")
+        self.save_btn = button("Save", self.save_current, "Write the CUE (UTF-8). The original stays in .cue.bak")
+        self.revert_btn = button("Revert", self.revert_current, "Drop unsaved edits")
+        self.more_btn = QPushButton("More")
+        menu = QMenu(self.more_btn)
+        self.act_names = menu.addAction("Fix names and clean", self.fix_current)
+        self.act_discid = menu.addAction("Open DiscID page", self.open_discid)
+        self.act_edit = menu.addAction("Open in CueCorrector", self.open_in_cuecorrector)
+        self.act_rescan = menu.addAction("Rescan folder", lambda: self.load(self.folder.text()))
+        self.more_btn.setMenu(menu)
+        self.changes_box = QCheckBox("Changes")
+        self.changes_box.setToolTip("Mark lines that differ from the original CUE")
+        self.changes_box.setChecked(True)
+        self.changes_box.toggled.connect(lambda _: self.show_preview())
+        actions = QHBoxLayout()
+        actions.addStretch(1)
+        for w in (self.get_btn, self.save_btn, self.revert_btn, self.more_btn, self.changes_box):
+            actions.addWidget(w)
+        grid.addLayout(actions, 2, 5, 1, 3, Qt.AlignBottom)
+        col.addLayout(grid)
+
+        self.tracks = make_table(["#", "Artist", "Title", "Songwriter", "Composer"], [40, 160, 260, 130, 130])
+        self.tracks.setEditTriggers(QAbstractItemView.AllEditTriggers)
+        self.tracks.setSelectionBehavior(QAbstractItemView.SelectItems)
+        self.tracks.itemChanged.connect(self.edit_track)
         self.text = QPlainTextEdit()
         self.text.setReadOnly(True)
         self.text.setLineWrapMode(QPlainTextEdit.NoWrap)
@@ -1264,29 +1321,165 @@ class App(QMainWindow):
         views = QSplitter(Qt.Horizontal)
         views.addWidget(self.tracks)
         views.addWidget(self.text)
-        views.setSizes([600, 700])
-        split = QSplitter(Qt.Vertical)
-        split.addWidget(self.table)
-        split.addWidget(views)
-        split.setSizes([200, 500])
-        split.setStretchFactor(1, 1)
-        box.addWidget(split, 1)
+        views.setSizes([760, 520])
+        col.addWidget(views, 1)
+
+        self.split = QSplitter(Qt.Vertical)
+        self.split.addWidget(self.table)
+        self.split.addWidget(editor)
+        self.split.setStretchFactor(1, 1)
+        self.editor = editor
+        box.addWidget(self.split, 1)
         self.table.itemSelectionChanged.connect(self.show_cue)
 
+    # ---- editor
+
     def show_cue(self) -> None:
+        """Load the highlighted CUE (or its unsaved draft) into the fields."""
         job = self.current()
-        cue = None
+        cue = base = None
         if job:
             try:
-                cue = CueDocument(job.path)
+                cue = job.draft or CueDocument(job.path)
+                bak = job.path.with_name(job.path.name + ".bak")
+                base = CueDocument(bak if bak.exists() else job.path)
             except OSError:
                 pass
-        self.text.setPlainText("\n".join(cue.lines) if cue else "")
+        self.shown, self.base = cue, base
+        for key, edit in self.fields.items():
+            value = album_value(cue, key) if cue else ""
+            if edit.text() != value:
+                edit.setText(value)
+                edit.setCursorPosition(0)
         rows = track_rows(cue) if cue else []
+        self.tracks.blockSignals(True)
         self.tracks.setRowCount(len(rows))
         for r, values in enumerate(rows):
             for c, value in enumerate(values):
-                self.tracks.setItem(r, c, cell(value))
+                item = cell(value)
+                if c == 0:
+                    item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                self.tracks.setItem(r, c, item)
+        self.tracks.blockSignals(False)
+        self.mark_changes()
+        self.show_preview()
+        self.refresh_buttons()
+
+    def mark_changes(self) -> None:
+        """Amber on every value that differs from the original; the tooltip shows the old one."""
+        cue, base = self.shown, self.base
+        for key, edit in self.fields.items():
+            old = album_value(base, key) if base else ""
+            changed = bool(cue) and old != album_value(cue, key)
+            edit.setProperty("changed", changed)
+            edit.setToolTip(f"Was: {old or '(empty)'}" if changed else "")
+            edit.style().unpolish(edit)
+            edit.style().polish(edit)
+        before = {row[0]: row for row in track_rows(base)} if base else {}
+        self.tracks.blockSignals(True)
+        for r in range(self.tracks.rowCount()):
+            old_row = before.get(self.tracks.item(r, 0).text())
+            for c in range(1, self.tracks.columnCount()):
+                item = self.tracks.item(r, c)
+                old = old_row[c] if old_row else ""
+                changed = old != item.text()
+                item.setForeground(QColor("#f0b35a" if changed else "#e6e8eb"))
+                item.setToolTip(f"Was: {old or '(empty)'}" if changed else item.text())
+        self.tracks.blockSignals(False)
+
+    def show_preview(self) -> None:
+        """The CUE as it will be saved; with Changes on, removed lines in red and new ones in green."""
+        self.text.clear()
+        cue, base = self.shown, self.base
+        if not cue:
+            return
+        old, new = (base.lines if base else cue.lines), cue.lines
+        if not self.changes_box.isChecked():
+            old = new
+        cursor = self.text.textCursor()
+        plain, gone, added = QTextCharFormat(), QTextCharFormat(), QTextCharFormat()
+        plain.setForeground(QColor("#e6e8eb"))
+        gone.setForeground(QColor("#ff8a80"))
+        gone.setFontStrikeOut(True)
+        added.setForeground(QColor("#8fd694"))
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+            if tag in ("delete", "replace"):
+                for line in old[i1:i2]:
+                    cursor.insertText(line + "\n", gone)
+            for line in new[j1:j2]:
+                cursor.insertText(line + "\n", plain if tag == "equal" else added)
+        self.text.moveCursor(QTextCursor.Start)
+
+    def draft_of(self, job: CueJob) -> CueDocument:
+        if job.draft is None:
+            job.draft = CueDocument(job.path)
+        self.shown = job.draft
+        return job.draft
+
+    def edited(self) -> None:
+        self.mark_changes()
+        self.show_preview()
+        self.refresh_buttons()
+
+    def edit_album(self, key: str, value: str) -> None:
+        job = self.current()
+        if not job or self.busy:
+            return
+        draft = self.draft_of(job)
+        quoted = next(q for _, k, q, *_ in ALBUM_FIELDS if k == key)
+        value = value.strip()
+        draft.set_album_tag(key, value, quoted=" " in value if quoted is None else quoted)
+        draft.order_header()
+        self.edited()
+
+    def edit_track(self, item: QTableWidgetItem) -> None:
+        job = self.current()
+        if not job or self.busy or item.column() == 0:
+            return
+        number = int(self.tracks.item(item.row(), 0).text())
+        self.draft_of(job).set_track_tag(number, TRACK_KEYS[item.column() - 1], item.text().strip())
+        self.edited()
+
+    def unsaved(self, job: CueJob) -> bool:
+        try:
+            return bool(job.draft) and render(job.draft.lines) != job.path.read_bytes()
+        except OSError:
+            return False
+
+    def save_current(self) -> None:
+        job = self.current()
+        if not job or self.busy:
+            return
+        draft = job.draft or CueDocument(job.path)
+        try:
+            written = draft.save()
+        except OSError as e:
+            QMessageBox.warning(self, APP_NAME, f"Could not save {job.name}:\n{e}")
+            return
+        job.draft, job.cue = None, draft
+        job.status = "Saved" if written else "Already up to date"
+        self.update_row(job)
+        self.summary()
+        self.refresh_buttons()
+
+    def revert_current(self) -> None:
+        if job := self.current():
+            job.draft = None
+            if job.status.startswith("Not saved"):
+                job.status = "Edits dropped"
+            self.update_row(job)
+            self.refresh_buttons()
+
+    def fix_current(self) -> None:
+        if (job := self.current()) and job.cue:
+            self.run_worker([job], self.clean_job)
+
+    def keep_edits(self) -> bool:
+        """True when the user does not want to throw away unsaved edits."""
+        count = sum(self.unsaved(j) for j in self.jobs)
+        return bool(count) and QMessageBox.question(
+            self, APP_NAME, f"Discard unsaved edits in {count} CUE?",
+            QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Discard
 
     # ---- rows
 
@@ -1299,6 +1492,8 @@ class App(QMainWindow):
         return self.jobs[row] if 0 <= row < len(self.jobs) else None
 
     def tick_all(self, on: bool) -> None:
+        if len(self.jobs) < 2:
+            return
         for i in range(self.table.rowCount()):
             self.table.item(i, 0).setCheckState(Qt.Checked if on else Qt.Unchecked)
 
@@ -1306,32 +1501,52 @@ class App(QMainWindow):
         if job not in self.jobs:
             return
         row = self.jobs.index(job)
-        values = [job.toc.source if job.toc else "", job.disc_id,
-                  len(job.candidates) if job.looked_up else "",
-                  job.chosen.display_title if job.chosen else "",
-                  job.status + (f": {job.error}" if job.error else "")]
+        values = [job.status + (f": {job.error}" if job.error else ""),
+                  job.chosen.display_title if job.chosen else ""]
+        self.table.blockSignals(True)
         for col, value in enumerate(values, 1):
             self.table.setItem(row, col, cell(value))
+        if job.chosen:
+            self.table.setColumnHidden(2, False)
+        if job.disc_id:
+            self.table.item(row, 1).setToolTip(f"{values[0]}\nDiscID {job.disc_id}\nTOC from {job.toc.source}")
+        self.table.blockSignals(False)
         if row == self.table.currentRow():
             self.show_cue()
 
     def refresh_buttons(self) -> None:
+        if not hasattr(self, "editor"):
+            return
         idle = not self.busy
-        ticked = any(j.cue for j in self.ticked())
+        many = len(self.jobs) > 1
+        ticked = many and any(j.cue for j in self.ticked())
         cur = self.current()
+        dirty = bool(cur) and self.unsaved(cur)
+        path = self.folder.text().strip().strip('"')
         self.folder.setEnabled(idle)
+        self.editor.setEnabled(idle and bool(cur))
         for widget, show in (
-            (self.browse_btn, idle), (self.scan_btn, idle), (self.auto, idle),
-            (self.all_box, idle and bool(self.jobs)),
-            (self.lookup_btn, idle and any(j.cue and not j.looked_up for j in self.jobs)),
+            (self.browse_btn, idle), (self.scan_btn, idle and bool(path) and path != self.loaded),
+            (self.auto, idle), (self.all_box, idle and many),
+            (self.lookup_btn, idle and many and any(j.cue and not j.looked_up for j in self.jobs)),
             (self.apply_btn, idle and ticked),
             (self.names_btn, idle and ticked),
-            (self.review_btn, idle and bool(cur and cur.cue)),
-            (self.discid_btn, bool(cur and cur.disc_id)),
-            (self.edit_btn, idle and bool(cur) and CUECORRECTOR_EXE.exists()),
+            (self.get_btn, bool(cur and cur.cue)),
+            (self.save_btn, dirty), (self.revert_btn, bool(cur and cur.draft)),
             (self.stop_btn, self.busy), (self.progress, self.busy),
         ):
             widget.setVisible(show)
+        self.act_names.setVisible(bool(cur and cur.cue))
+        self.act_discid.setVisible(bool(cur and cur.disc_id))
+        self.act_edit.setVisible(bool(cur) and CUECORRECTOR_EXE.exists())
+        self.act_rescan.setVisible(bool(self.loaded))
+        # the one next step is the blue button
+        primary = self.save_btn if dirty else self.get_btn if cur and not cur.chosen else None
+        for b in (self.get_btn, self.save_btn):
+            if b.property("primary") != (b is primary):
+                b.setProperty("primary", b is primary)
+                b.style().unpolish(b)
+                b.style().polish(b)
 
     # ---- worker
 
@@ -1371,9 +1586,8 @@ class App(QMainWindow):
         threading.Thread(target=worker, daemon=True).start()
 
     def summary(self, prefix: str = "") -> None:
-        saved = sum(j.status.startswith(("Saved", "Already")) for j in self.jobs)
-        review = sum(j.status.startswith("Review") for j in self.jobs)
-        self.status.setText(f"{prefix}{len(self.jobs)} CUE, {saved} done, {review} to review")
+        filled = sum(bool(j.chosen) and j.status.startswith(("Filled", "Saved", "Already")) for j in self.jobs)
+        self.status.setText(f"{prefix}{len(self.jobs)} CUE, {filled} filled" if len(self.jobs) > 1 else prefix.strip())
 
     # ---- loading
 
@@ -1404,6 +1618,9 @@ class App(QMainWindow):
         else:
             self.status.setText("Pick a folder or .cue")
             return
+        if self.keep_edits():
+            return
+        self.loaded = str(root)
         self.folder.setText(str(root))
         self.settings.setValue("folder", str(root))
         self.table.setRowCount(0)
@@ -1412,12 +1629,17 @@ class App(QMainWindow):
         for i, job in enumerate(self.jobs):
             self.table.insertRow(i)
             item = cell(job.name)
-            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-            item.setCheckState(Qt.Unchecked)
+            if len(cues) > 1:
+                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                item.setCheckState(Qt.Unchecked)
             self.table.setItem(i, 0, item)
         self.table.blockSignals(False)
+        self.table.setColumnHidden(2, True)
         self.table.selectRow(0)
         self.show_cue()
+        # the list only takes the height its rows need
+        height = 34 + 30 * max(1, min(len(cues), 8))
+        self.split.setSizes([height, max(200, self.split.height() - height)])
         self.all_box.setChecked(False)
         self.run_worker(list(self.jobs), self.scan_job, self.after_scan)
 
@@ -1425,7 +1647,7 @@ class App(QMainWindow):
         job.cue = CueDocument(job.path)
         # Reconcile FILE names in memory so the TOC can be measured. Nothing is written here.
         fixes, warnings = job.cue.correct_file_names()
-        job.status = f"Scanned ({fixes} FILE fix pending)" if fixes else "Scanned"
+        job.status = f"Not filled ({fixes} FILE fix pending)" if fixes else "Not filled"
         job.error = "; ".join(warnings)
         try:
             job.toc = calculate_toc(job.cue)
@@ -1452,30 +1674,45 @@ class App(QMainWindow):
             if title:
                 found += find_by_name(self.mb, artist, title, job.disc_id, tracks, {c.release_id for c in found})
         job.candidates, job.looked_up, job.chosen = found, True, None
-        exact = sum(c.exact_disc for c in found)
         job.error = ""
-        job.status = f"Review ({len(found)} match, {exact} by DiscID)" if found else "Review (not found on MusicBrainz)"
+        job.status = (f"Not filled: {len(found)} possible release{'s' if len(found) > 1 else ''}" if found
+                      else "Not filled: not found on MusicBrainz")
 
-    def apply_job(self, job: CueJob) -> None:
+    def fill_job(self, job: CueJob) -> CueDocument:
+        """The chosen release applied to the CUE (with any edits), not yet written."""
         release = self.mb.release_lookup(job.chosen.release_id)
         if not release:
             raise RuntimeError("Release is no longer on MusicBrainz")
-        # Re-read right before writing, so edits made after the scan are kept.
+        # Re-read right before changing, so edits made after the scan are kept.
         cue = CueDocument(job.path)
-        renamed, warnings = apply_musicbrainz_to_cue(cue, release, job.chosen, job.disc_id)
-        written = cue.save()
-        job.cue = cue
+        if job.draft:
+            cue.lines = list(job.draft.lines)
+            cue._parse_structure()
+        _renamed, warnings = apply_musicbrainz_to_cue(cue, release, job.chosen, job.disc_id)
         job.error = "; ".join(warnings)
-        job.status = f"Saved ({renamed} FILE fixed)" if written else "Already up to date"
+        return cue
+
+    def preview_job(self, job: CueJob) -> None:
+        job.draft = self.fill_job(job)
+        job.status = "Not saved: filled from MusicBrainz, check and Save"
+
+    def apply_job(self, job: CueJob) -> None:
+        cue = self.fill_job(job)
+        written = cue.save()
+        job.cue, job.draft = cue, None
+        job.status = "Filled from MusicBrainz and saved" if written else "Already up to date"
 
     def clean_job(self, job: CueJob) -> None:
         cue = CueDocument(job.path)
-        renamed, warnings = cue.correct_file_names()
+        if job.draft:
+            cue.lines = list(job.draft.lines)
+            cue._parse_structure()
+        _renamed, warnings = cue.correct_file_names()
         cue.clean()
         written = cue.save()
-        job.cue = cue
+        job.cue, job.draft = cue, None
         job.error = "; ".join(warnings)
-        job.status = f"Saved ({renamed} FILE fixed)" if written else "Already up to date"
+        job.status = "Saved: cleaned" if written else "Already up to date"
 
     def auto_job(self, job: CueJob) -> None:
         self.lookup_job(job)
@@ -1486,7 +1723,7 @@ class App(QMainWindow):
         # No certain release: still clean, fix FILE names and save as UTF-8; wait for review.
         status = job.status
         self.clean_job(job)
-        job.status = status
+        job.status = status + " (cleaned, saved)"
 
     def lookup_all(self) -> None:
         self.run_worker([j for j in self.jobs if j.cue and not j.looked_up], self.lookup_job)
@@ -1505,7 +1742,8 @@ class App(QMainWindow):
         else:
             choose_and_apply()
 
-    def pick(self, job: CueJob) -> bool:
+    def pick(self, job: CueJob, then=None) -> bool:
+        then = then or self.apply_job
         """Release dialog. True when a listed release was chosen; a pasted link applies by itself."""
         dialog = CandidateDialog(self, job)
         code = dialog.exec()
@@ -1515,22 +1753,22 @@ class App(QMainWindow):
             self.update_row(job)
             return True
         if code == CandidateDialog.LINK:
-            self.apply_link(job, release_id_from(dialog.url.text()))
+            self.apply_link(job, release_id_from(dialog.url.text()), then)
         return False
 
-    def apply_link(self, job: CueJob, release_id: str) -> None:
+    def apply_link(self, job: CueJob, release_id: str, then) -> None:
         def add(job: CueJob) -> None:
             release = self.mb.release_review_lookup(release_id)
             found = candidates_from_lookup({"releases": [release]}, job.disc_id, len(job.cue.audio_tracks))
             if not found:
-                job.status, job.error = "Review (link has no disc with this track count)", ""
+                job.status, job.error = "Not filled: that link has no disc with this track count", ""
                 return
             job.candidates, job.looked_up = found, True
             if len(found) == 1:
                 job.chosen = found[0]
-                self.apply_job(job)
+                then(job)
             else:
-                job.status, job.error = "Review (pick the disc)", ""
+                job.status, job.error = "Not filled: press Get data and pick the disc", ""
         self.run_worker([job], add)
 
     def review_current(self) -> None:
@@ -1539,8 +1777,8 @@ class App(QMainWindow):
             return
 
         def show():
-            if self.pick(job):
-                self.run_worker([job], self.apply_job)
+            if self.pick(job, self.preview_job):
+                self.run_worker([job], self.preview_job)
 
         if job.looked_up:
             show()
@@ -1562,6 +1800,9 @@ class App(QMainWindow):
                 QMessageBox.warning(self, APP_NAME, str(e))
 
     def closeEvent(self, event) -> None:
+        if self.keep_edits():
+            event.ignore()
+            return
         self.mb.stop.set()
         super().closeEvent(event)
 
@@ -1586,6 +1827,9 @@ def apply_dark(app: QApplication) -> None:
         "QHeaderView::section{background:#23262b;border:0;padding:5px 6px}"
         "QTableView::indicator,QCheckBox::indicator{width:13px;height:13px;border:1px solid #6b727c;border-radius:3px}"
         "QTableView::indicator:checked,QCheckBox::indicator:checked{background:#5b9bd5;border-color:#5b9bd5}"
+        "QLabel#caption{color:#a3abb6}"
+        "QLineEdit[changed=\"true\"]{border-color:#f0b35a;color:#f0b35a}"
+        "QPushButton[primary=\"true\"]{background:#2f6fb0;border-color:#5b9bd5}"
     )
 
 
