@@ -1,0 +1,2729 @@
+# Auto Crop Bars v0.05.01 - Under construction
+# Removes phone/app UI (status bars, app headers, nav bars, story backgrounds, frame margins) around a photo.
+# Also straightens tilted scans and trims bright edge lines.
+# "Auto Crop Bars.jsx" (Photoshop) runs this file with --analyze, so keep both in one folder.
+# Double-click on Windows. Missing packages install automatically on first start.
+from __future__ import annotations
+
+import base64
+import concurrent.futures
+import datetime as dt
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import uuid
+from pathlib import Path
+
+VERSION = "0.07.25"
+PRODUCT = "Auto Crop Bars"
+OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
+LEVEL_SUFFIX = "_Leveled"        # when Crop is off
+SPLIT_SUFFIX = "_Split"          # when only Split is on
+RESULT_SUFFIXES = (OUTPUT_SUFFIX, LEVEL_SUFFIX, SPLIT_SUFFIX)
+SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".jpe", ".png", ".webp", ".bmp", ".tif", ".tiff"}
+REQUIRED_PACKAGES = {"numpy": "numpy", "cv2": "opencv-python-headless", "PIL": "Pillow", "PySide6": "PySide6"}
+
+
+def findAutoCropBarsDataFolder():
+    return Path.home() / "Documents" / "Karpuzikov Tools" / PRODUCT
+
+
+def createAutoCropBarsLogPath(operation):
+    folder = findAutoCropBarsDataFolder() / "logs"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now().strftime("%Y-%m-%d-%H-%M-%S")
+    return folder / f"{operation}-{stamp}-{uuid.uuid4().hex[:8]}.log"
+
+
+def installMissingAutoCropBarsPackages():
+    missing = [package for module, package in REQUIRED_PACKAGES.items() if importlib.util.find_spec(module) is None]
+    if not missing:
+        return
+    # shortcut: installs silently with no progress window; add a splash if first start feels frozen.
+    logPath = createAutoCropBarsLogPath("dependencies")
+    with logPath.open("w", encoding="utf-8") as logFile:
+        result = subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", *missing],
+                                stdout=logFile, stderr=subprocess.STDOUT,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if result.returncode != 0:
+        raise RuntimeError(f"Could not install {', '.join(missing)}. Details: {logPath}")
+    importlib.invalidate_caches()
+
+
+installMissingAutoCropBarsPackages()
+
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+from PIL import Image, ImageOps  # noqa: E402
+from PIL import JpegImagePlugin
+
+Image.MAX_IMAGE_PIXELS = None
+
+# ---------------------------------------------------------------- GPU
+# Same idea as ArchiveMedia: detect the GPU, benchmark it against the CPU once, keep the result until the
+# hardware, driver, OpenCV or script version changes, and use whichever is faster. Only the rotation can
+# run on the GPU (OpenCL, any vendor). AUTOCROPBARS_REBENCHMARK=1 forces a new benchmark.
+
+BENCHMARK_SIDE = 3000
+useGpu = False
+
+
+def benchmarkWarp():
+    """Milliseconds for one rotation on each device, plus what starting the GPU costs a new process."""
+    image = np.random.default_rng(0).integers(0, 256, (BENCHMARK_SIDE, BENCHMARK_SIDE, 3), np.uint8)
+    matrix = cv2.getRotationMatrix2D((BENCHMARK_SIDE / 2, BENCHMARK_SIDE / 2), 0.7, 1)
+
+    def measure(onGpu):
+        started = time.perf_counter()
+        result = cv2.warpAffine(cv2.UMat(image) if onGpu else image, matrix, image.shape[1::-1], flags=cv2.INTER_CUBIC)
+        if onGpu:
+            result.get()
+        return (time.perf_counter() - started) * 1000
+
+    first = measure(True)
+    gpu, cpu = min(measure(True) for _ in range(5)), min(measure(False) for _ in range(5))
+    return {"cpu": round(cpu, 1), "gpu": round(gpu, 1), "start": round(max(0.0, first - gpu), 1)}
+
+
+def chooseWarpDevice(imageCount):
+    """Sets useGpu for a run of imageCount images and returns one line saying what was chosen and why."""
+    global useGpu
+    useGpu = False
+    try:
+        cv2.ocl.setUseOpenCL(True)
+        device = cv2.ocl.Device_getDefault() if cv2.ocl.haveOpenCL() else None
+        if device is None or not device.type() & cv2.ocl.Device_TYPE_GPU:
+            return "No usable GPU found: using CPU"
+        key = f"{device.name()}|{device.driverVersion()}|{cv2.__version__}|{VERSION}"
+        path = findAutoCropBarsDataFolder() / "benchmark.json"
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        if saved.get("key") != key or os.environ.get("AUTOCROPBARS_REBENCHMARK") == "1":
+            saved = {"key": key, **benchmarkWarp()}
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(saved), encoding="utf-8")
+        useGpu = (saved["cpu"] - saved["gpu"]) * imageCount > saved["start"]  # must repay the GPU start-up
+        return (f"{device.name()}: rotation {saved['gpu']} ms, CPU {saved['cpu']} ms, GPU start {saved['start']} ms"
+                f" -> using {'GPU' if useGpu else 'CPU'} for {imageCount} image(s)")
+    except Exception as error:  # a broken driver must never stop the cropping
+        return f"GPU unusable ({error}): using CPU"
+
+
+def warpImage(image, matrix, size, border):
+    global useGpu
+    if useGpu:
+        try:
+            return cv2.warpAffine(cv2.UMat(np.ascontiguousarray(image)), matrix, size, flags=cv2.INTER_CUBIC,
+                                  borderValue=border).get()
+        except cv2.error:
+            useGpu = False
+    return cv2.warpAffine(image, matrix, size, flags=cv2.INTER_CUBIC, borderValue=border)
+
+
+# ---------------------------------------------------------------- detection
+# Idea: walk inward from each edge. UI lines (bars) are flat; the photo is not.
+# The crop goes on the last straight full-width seam before the photo starts.
+
+UNIFORM_TOLERANCE = 4           # max channel distance from the line's median colour
+UI_LINE_MIN_UNIFORM_FRACTION = 0.75
+SEAM_MIN_COVERAGE = 0.45        # fraction of the line that must change across a seam
+SEAM_MIN_STEP = 8
+PHOTO_WINDOW_FRACTION = 0.03    # window used to decide "we've hit the photo"
+PHOTO_WINDOW_NON_UI_SHARE = 0.8
+GENERATED_BACKGROUND_MAX_NOISE = 0.4
+REPEAT_TOLERANCE = 2
+REPEAT_MIN_FRACTION = 0.9
+BAR_MIN_UI_LINE_SHARE = 0.5      # status bars/headers hold text, so half the lines may be busy
+TILT_MAX_DEGREES = 5
+TILT_EDGE_CONTRAST = 40
+TILT_MIN_GAIN = 1.02             # edges must line up this much better than unrotated
+LINE_THRESHOLD = 6               # brightness above the surroundings that reads as a line
+LINE_MAX_DEPTH = 40
+LINE_GAP = 4
+LINE_PARTS = 4                   # pieces per edge, to catch partial or slanted lines
+THIN_LINE_MAX = 8                # a brighter band wider than this is part of the item (case edge, design)
+LINE_EVEN = 40                   # how much a thin line's brightness may differ along its side
+THIN_LINE_MIN_LEVEL = 100        # and a dim one does not read as a white line
+TILT_MIN_APPLIED = 0.05          # 0.08 degrees still shows across a booklet spread
+PAPER_MIN_BRIGHTNESS = 215       # scanner lid / paper: bright and nearly colourless
+PAPER_MAX_COLOR_SPREAD = 25
+PAPER_TOLERANCE = 18             # difference from the paper colour that counts as artwork
+
+
+def measureLineUniformity(rgbLines):
+    """rgbLines: (lines, pixels, 3). Fraction of each line close to its own median colour."""
+    median = np.median(rgbLines, axis=1, keepdims=True)
+    return (np.abs(rgbLines - median).max(2) < UNIFORM_TOLERANCE).mean(1)
+
+
+def measureSimilarityToPreviousLine(rgbLines):
+    """Fraction of each line equal to the line before it. Side margins of story cards are vertical
+    gradients, so they are not uniform along a column but every column repeats its neighbour."""
+    similarity = (np.abs(rgbLines[1:] - rgbLines[:-1]).max(2) < REPEAT_TOLERANCE).mean(1)
+    similarity = np.r_[similarity[:1], similarity]
+    # Rescale so the shared UI threshold means "at least REPEAT_MIN_FRACTION repeated".
+    return similarity * UI_LINE_MIN_UNIFORM_FRACTION / REPEAT_MIN_FRACTION
+
+
+def measureSeamCoverage(rgbLines, depth=3):
+    """Per line: fraction of positions where the mean of `depth` lines before differs from the mean after.
+    Averaging keeps weak but straight boundaries (gradient bar -> sky) while ignoring pixel noise."""
+    cumulative = np.cumsum(np.concatenate([np.zeros((1,) + rgbLines.shape[1:]), rgbLines]), axis=0)
+    count = len(rgbLines)
+    boundary = cumulative[depth:count - depth + 1]
+    before = (boundary - cumulative[:count - 2 * depth + 1]) / depth
+    after = (cumulative[2 * depth:] - boundary) / depth
+    coverage = np.zeros(count)
+    coverage[depth:count - depth + 1] = (np.abs(after - before).max(2) > SEAM_MIN_STEP).mean(1)
+    return coverage
+
+
+def snapToSharpestBoundary(rgbLines, approximate):
+    lo, hi = max(1, approximate - 2), min(len(rgbLines) - 1, approximate + 2)
+    steps = [np.abs(rgbLines[k] - rgbLines[k - 1]).max(1).mean() for k in range(lo, hi + 1)]
+    return lo + int(np.argmax(steps))
+
+
+def findBarEnd(rgbLines, maxDepth, measureUiLikeness=measureLineUniformity):
+    """Walk inward from line 0; return the last strong seam before the photo starts (0 = no bar)."""
+    count = len(rgbLines)
+    isUiLine = measureUiLikeness(rgbLines) >= UI_LINE_MIN_UNIFORM_FRACTION
+    seamCoverage = measureSeamCoverage(rgbLines)
+    window = max(8, int(count * PHOTO_WINDOW_FRACTION))
+    nonUiInLastWindow = np.convolve(~isUiLine, np.ones(window))[:count] / window
+    seams = []
+    photoStart = None
+    for line in range(1, min(maxDepth + window, count)):
+        # A seam counts only next to a bar (outside it, or right inside a thin frame edge), not inside photo texture.
+        if seamCoverage[line] >= SEAM_MIN_COVERAGE and (isUiLine[:line].mean() >= BAR_MIN_UI_LINE_SHARE or isUiLine[line + 1:line + 5].all()):
+            seams.append(line)
+        if line >= window and nonUiInLastWindow[line] >= PHOTO_WINDOW_NON_UI_SHARE:
+            # The photo fills >= 80% of the window, so it began within the window's first 20%.
+            latestPhotoStart = line - window + 1 + round(window * (1 - PHOTO_WINDOW_NON_UI_SHARE)) + 3
+            seams = [seam for seam in seams if seam <= latestPhotoStart]
+            recentNonUi = ~isUiLine[line - window + 1:line + 1]
+            photoStart = line - window + 1 + next(
+                k for k in range(window) if recentNonUi[k] and recentNonUi[k:].mean() >= PHOTO_WINDOW_NON_UI_SHARE)
+            break
+    barEnd = max([seam for seam in seams if seam <= maxDepth], default=0)
+    if barEnd and photoStart and photoStart - barEnd >= 5 and photoStart <= maxDepth:
+        # A computer-drawn background (story card) can touch a dark/tilted photo with no clean seam.
+        # Natural sky/walls are never this noise-free, so only then cut where the photo begins.
+        gap = rgbLines[barEnd + 2:photoStart]
+        if measureUiLikeness is measureSimilarityToPreviousLine:
+            gapNoise = np.abs(gap[1:] - gap[:-1]).max(2).mean()
+        else:
+            gapNoise = np.abs(gap - np.median(gap, axis=1, keepdims=True)).max(2).mean()
+        if gapNoise < GENERATED_BACKGROUND_MAX_NOISE:
+            return photoStart
+    return snapToSharpestBoundary(rgbLines, barEnd) if barEnd else 0
+
+
+EMBED_BUSY = 6                    # a pixel differing this much from its neighbours holds something
+EMBED_GAP = 4                     # flat lines that end one block of a screen and start the next
+EMBED_MIN_AREA = 0.12             # of the screen: a smaller picture is an icon or an avatar
+
+
+def longestBlock(flags):
+    """(start, end) of the longest run of set flags, gaps up to EMBED_GAP bridged."""
+    best, start, last = (0, 0), None, 0
+    for index in np.flatnonzero(flags):
+        if start is None or index - last > EMBED_GAP:
+            start = index
+        last = index
+        if last + 1 - start > best[1] - best[0]:
+            best = (int(start), int(last) + 1)
+    return best
+
+
+def findEmbeddedPhoto(rgb):
+    """(left, top, right, bottom) of the photo set into a screenshot's flat interface, or None. The screen is
+    split at its empty rows and columns down to its largest block, which counts only when each of its sides is
+    a straight edge against flat interface, with more interface above or below it."""
+    height, width = rgb.shape[:2]
+    kernel = np.ones((3, 3), np.uint8)
+    busy = (cv2.dilate(rgb, kernel).astype(np.int16) - cv2.erode(rgb, kernel)).max(2) > EMBED_BUSY
+    left, top, right, bottom = 0, 0, width, height
+    for _ in range(6):
+        before = left, top, right, bottom
+        rim = (right - left) // 20
+        start, end = longestBlock(busy[top:bottom, left + rim:right - rim].mean(1) > 0.01)
+        top, bottom = top + start, top + end
+        rim = (bottom - top) // 20
+        start, end = longestBlock(busy[top + rim:bottom - rim, left:right].mean(0) > 0.01)
+        left, right = left + start, left + end
+        if before == (left, top, right, bottom):
+            break
+    if (right - left) * (bottom - top) < EMBED_MIN_AREA * width * height or (left, top, right, bottom) == (0, 0, width, height):
+        return None
+    picture = rgb.astype(np.int16)
+    views = (picture, picture[::-1], picture.transpose(1, 0, 2), picture.transpose(1, 0, 2)[::-1])
+    depths = [top, height - bottom, left, width - right]
+    spans = ((left, right), (left, right), (top, bottom), (top, bottom))
+    for side, (view, (start, end)) in enumerate(zip(views, spans)):
+        depth = depths[side]
+        if depth <= 2:  # the picture runs off the screen here
+            depths[side] = 0
+            continue
+        margin = (end - start) // 20  # rounded corners
+        lines = view[:, start + margin:end - margin]
+        if depth + 17 >= len(lines):
+            return None
+        steps = [(np.abs(lines[k] - lines[k - 1]).max(1) > EMBED_BUSY).mean() for k in range(depth - 2, depth + 15)]
+        strong = [index for index, value in enumerate(steps) if value >= 0.75]
+        if not strong:
+            return None
+        edge = strong[0]
+        for later in strong[1:]:  # a frame line in front of the picture: go on past it, but not into the picture
+            line = lines[depth - 2 + edge]
+            if later - edge <= 2 and (np.abs(line[1:] - line[:-1]).max(1) <= EMBED_BUSY).mean() >= 0.97:
+                edge = later
+        k = depth - 2 + edge
+        outside = lines[k - 1]
+        if (np.abs(outside[1:] - outside[:-1]).max(1) <= EMBED_BUSY).mean() < 0.9:
+            return None  # no flat interface against this side
+        # half picture, half interface: the line where the two were blended goes with the interface
+        here = np.abs(lines[k] - lines[k + 1]).mean()
+        if here > 10 and here > 3 * np.abs(lines[k + 1] - lines[k + 2]).mean():
+            k += 1
+        depths[side] = k
+    if not depths[0] and not depths[1]:  # a screenshot has its interface above or below the picture
+        return None
+    left, top, right, bottom = depths[2], depths[0], width - depths[3], height - depths[1]
+    around = np.ones((height, width), bool)
+    around[top:bottom, left:right] = False
+    # something to be seen around it, yet mostly flat: an interface, not more of a photograph
+    return (left, top, right, bottom) if 0.005 <= busy[around].mean() <= 0.4 else None
+
+
+def detectPhotoBox(rgb):
+    """rgb: HxWx3 uint8. Returns (left, top, right, bottom) of the photo inside screenshot UI."""
+    image = cv2.GaussianBlur(rgb, (3, 3), 0).astype(np.int16)
+    height, width = image.shape[:2]
+    top = findBarEnd(image, height // 2)
+    bottom = height - findBarEnd(image[::-1], height // 2)
+    columns = image[top:bottom].transpose(1, 0, 2)
+    left = findBarEnd(columns, int(width * 0.15), measureSimilarityToPreviousLine)
+    right = width - findBarEnd(columns[::-1], int(width * 0.15), measureSimilarityToPreviousLine)
+    return left, top, right, bottom
+
+
+def measureTilt(rgb):
+    """Degrees of tilt (positive = clockwise): the angle at which straight edges line up best."""
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    if gray.shape[1] > 1500:
+        gray = cv2.resize(gray, (1500, round(gray.shape[0] * 1500 / gray.shape[1])), interpolation=cv2.INTER_AREA)
+    gray = gray.astype(np.int16)
+    gy = np.abs(gray[2:, 1:-1] - gray[:-2, 1:-1])
+    gx = np.abs(gray[1:-1, 2:] - gray[1:-1, :-2])
+    acrossY, acrossX = np.nonzero((gy > TILT_EDGE_CONTRAST) & (gy > gx * 2))
+    downY, downX = np.nonzero((gx > TILT_EDGE_CONTRAST) & (gx > gy * 2))
+
+    def sharpness(angle):
+        slope = np.tan(np.radians(angle))
+        total = 0.0
+        for lines in (acrossY - acrossX * slope, downX + downY * slope):
+            if len(lines):
+                bins = np.round(lines - lines.min()).astype(np.int64)
+                total += float((np.bincount(bins).astype(np.float64) ** 2).sum())
+        return total
+
+    best = max(np.arange(-TILT_MAX_DEGREES, TILT_MAX_DEGREES + 0.1, 0.2), key=sharpness)
+    best = max(np.arange(best - 0.2, best + 0.21, 0.02), key=sharpness)
+    if abs(best) < 0.04 or sharpness(best) < sharpness(0) * TILT_MIN_GAIN:
+        return 0.0
+    return round(float(best), 2)
+
+
+# ---------------------------------------------------------------- edges
+# A flatbed scan is the item lying on the lid. From every side of the picture each column is followed
+# inwards until the lid ends: the first sharp step (the item's edge and its contact shadow). Those depths
+# give the tilt (the straight line most of them lie on) and, once level, where to cut.
+
+WORK_SIDE = 3500             # edges are measured on a copy no longer than this
+LID_MIN_BRIGHTNESS = 36
+EDGE_RIM = 0.004             # scanners leave noise and lid lines right at the border
+EDGE_STEP = 10               # jump between neighbouring bands that ends the lid
+EDGE_STEP_GREY = 30          # grey and dark lids shade and catch shadows of their own
+EDGE_DRIFT = 60              # a soft edge: this far from the colour the column started with
+EDGE_DRIFT_GREY = 120        # a grey lid shades this much by itself
+EDGE_REACH = 0.75            # share of the picture searched from each side
+EDGE_FRAME = 0.05            # deepest dark scanner frame along a border
+EDGE_FRAME_RUN = 0.02        # lid that must follow it
+EDGE_LID_ZONE = 0.08         # share of a side where the lid's own dark lines can lie
+EDGE_LID_LINE = 0.012        # and how thin they are
+EDGE_SUPPORT = 0.2           # share of a side that must end at one depth before it is cut
+EDGE_LINE_SUPPORT = 0.25     # share of a side on one straight line before it sets the tilt
+EDGE_TRUSTED_TOP = 0.35      # the top edge alone sets the tilt when this much of it is straight
+EDGE_MAX_TILT = 20
+EDGE_MIN_SKEW = 0.05
+EDGE_MAX_SKEW = 0.8
+
+
+def fourSides(image):
+    """The image seen from top, bottom, left and right: row 0 is the border."""
+    turned = image.transpose(1, 0, 2)
+    return image, image[::-1], turned, turned[::-1]
+
+
+def findBackground(rgb):
+    """(lowest, highest) colour of the scanner lid around the item, or None when the item fills the picture."""
+    starts = []
+    for side in fourSides(rgb):
+        rim = max(2, round(side.shape[0] * EDGE_RIM))
+        starts.append(np.median(side[rim:rim + 4].astype(np.float32), axis=0))
+    everywhere = np.concatenate(starts)
+    white = (everywhere.min(1) > PAPER_MIN_BRIGHTNESS - 10) & (np.ptp(everywhere, axis=1) < PAPER_MAX_COLOR_SPREAD + 5)
+    if white.mean() >= 0.08:
+        colour = np.median(everywhere[white], axis=0)
+        return colour - 35, colour + 35
+    corners = np.concatenate([part for line in starts
+                              for part in (line[:len(line) // 12 + 1], line[-len(line) // 12 - 1:])])
+    if np.median(corners.max(1)) < LID_MIN_BRIGHTNESS:
+        return None  # near black is printed art: even a dark lid reflects more than this
+    grey = np.ptp(corners, axis=1) < PAPER_MAX_COLOR_SPREAD
+    if grey.mean() >= 0.7:
+        low, high = np.percentile(corners[grey], (2, 98), axis=0)
+        return low - 30, high + 30
+    return None  # a lid is white, grey or black; corners of any one colour are printed art
+
+
+def lidColour(background):
+    return tuple(int(value) for value in np.clip((background[0] + background[1]) / 2, 0, 255))
+
+
+def removeFrame(band, rows, low, high):
+    """Paints over the dark frame a scanner leaves along a border: a short dark stretch with a good run of
+    white lid right behind it, seen along most of the side."""
+    reach, run = int(rows * EDGE_FRAME), max(8, int(rows * EDGE_FRAME_RUN))
+    part = band[:reach + run]
+    if len(part) <= run:
+        return
+    lid = ((part >= low) & (part <= high)).all(2).astype(np.float32)
+    share = cv2.boxFilter(lid, -1, (1, run), anchor=(0, 0), borderType=cv2.BORDER_CONSTANT)
+    begins = share[:-run] > 0.999
+    begins &= np.abs(part[run:] - part[:-run]).max(2) < EDGE_STEP
+    first = begins.argmax(0)
+    dark = np.maximum.accumulate(part.max(2) < 90, axis=0)
+    columns = np.arange(part.shape[1])
+    framed = begins.any(0) & dark[first, columns] & (first > 0) & (lid[0] == 0)  # lid at the border: that dark is print
+    if framed.mean() < 0.6:
+        return
+    paint = (np.arange(len(part))[:, None] < first[None]) & framed[None]
+    part[paint] = np.broadcast_to(part[first, columns], part.shape)[paint]
+
+
+def cleanLid(rgb, background):
+    """A copy for measuring, without a white lid's own dark frame and lines along the border. Done before
+    any turning, while they still run parallel to it."""
+    low, high = background
+    if low.min() <= PAPER_MIN_BRIGHTNESS - 50:
+        return rgb
+    clean = rgb.copy()
+    for side in fourSides(clean):
+        rows = side.shape[0]
+        near = int(rows * EDGE_LID_ZONE)
+        band = side[:near].astype(np.float32)
+        removeFrame(band, rows, low, high)
+        line = np.ones((max(3, int(rows * EDGE_LID_LINE)), 1), np.uint8)
+        closed = cv2.morphologyEx(band, cv2.MORPH_CLOSE, line, borderType=cv2.BORDER_REPLICATE)
+        dark = (closed - band).max(2) > 80
+        band[dark] = closed[dark]
+        side[:near] = band.astype(np.uint8)
+    return clean
+
+
+def edgeDepths(side, background):
+    """Rows of lid above the item in every column: 0 where the item reaches the border, nan where
+    no edge was met."""
+    low, high = background
+    white = low.min() > PAPER_MIN_BRIGHTNESS - 50
+    # a white lid is already cleaned, so the search starts right at the border and sees even a thin sliver
+    rim = 2 if white else max(2, round(side.shape[0] * EDGE_RIM))
+    band = side[rim:rim + int(side.shape[0] * EDGE_REACH)].astype(np.float32)
+    band = cv2.blur(band, (5, 1))
+    start = np.median(band[:4], axis=0)
+    onLid = ((start >= low) & (start <= high)).all(1)
+    ahead = cv2.boxFilter(band, -1, (1, 4), anchor=(0, 0), borderType=cv2.BORDER_REPLICATE)
+    step = np.zeros(band.shape[:2], np.float32)
+    step[4:] = np.abs(ahead[4:] - ahead[:-4]).max(2)
+    hit = (step > (EDGE_STEP if white else EDGE_STEP_GREY)) | (np.abs(band - start).max(2) > (EDGE_DRIFT if white else EDGE_DRIFT_GREY))
+    found = hit.any(0)
+    first = hit.argmax(0)
+    near = np.clip(first[None] + np.arange(7)[:, None], 0, len(band) - 1)
+    jump = np.zeros(band.shape[:2], np.float32)
+    jump[1:] = np.abs(np.diff(band, axis=0)).max(2)
+    exact = near[jump[near, np.arange(band.shape[1])].argmax(0), np.arange(band.shape[1])]
+    depth = np.where(found, exact + rim, np.nan)
+    depth[~onLid] = 0.0
+    return depth
+
+
+def fitSideLine(depth, rows):
+    """(slope, columns on it) of the straight item edge among a side's depths."""
+    x = np.nonzero(depth > rows * EDGE_RIM + 1)[0].astype(np.float64)
+    if len(x) < EDGE_LINE_SUPPORT * len(depth):
+        return None
+    y = depth[x.astype(int)]
+    pairs = np.random.default_rng(0).integers(0, len(x), (600, 2))
+    run = x[pairs[:, 1]] - x[pairs[:, 0]]
+    wide = np.abs(run) > len(depth) * 0.1
+    pairs, run = pairs[wide], run[wide]
+    slopes = (y[pairs[:, 1]] - y[pairs[:, 0]]) / run
+    level = np.abs(slopes) < np.tan(np.radians(EDGE_MAX_TILT))
+    pairs, slopes = pairs[level], slopes[level]
+    if not len(slopes):
+        return None
+    offsets = y[pairs[:, 0]] - slopes * x[pairs[:, 0]]
+    counts = (np.abs(y[None] - slopes[:, None] * x[None] - offsets[:, None]) <= 2.5).sum(1)
+    best = int(counts.argmax())
+    keep = np.abs(y - slopes[best] * x - offsets[best]) <= 2.5
+    if keep.sum() < EDGE_LINE_SUPPORT * len(depth):
+        return None
+    for limit in (2.0, 1.5):
+        slope, offset = np.polyfit(x[keep], y[keep], 1)
+        keep = np.abs(y - slope * x - offset) <= limit
+        if keep.sum() < 2:
+            return None
+    return float(slope), int(keep.sum())
+
+
+def measureTiltFromEdges(rgb, background):
+    """(rotation, skew) that makes the item's edges level and upright, or None without straight edges."""
+    lines, runsOff = [], False
+    for side, sign in zip(fourSides(rgb), (1, -1, -1, 1)):
+        depth = edgeDepths(side, background)
+        runsOff = runsOff or np.mean(depth == 0) > 0.6
+        fit = fitSideLine(depth, side.shape[0])
+        lines.append((sign * float(np.degrees(np.arctan(fit[0]))), fit[1] / side.shape[1]) if fit else None)
+    found = [line for line in lines if line]
+    if runsOff and len(found) == 1 and found[0][1] < EDGE_TRUSTED_TOP:
+        return None  # one short line in a picture that runs off the scan is a shape in the artwork
+
+    def agreed(pair):
+        found = sorted((line for line in pair if line), key=lambda line: -line[1])
+        if not found:
+            return None
+        near = [line for line in found if abs(line[0] - found[0][0]) < 0.5]
+        total = sum(weight for _, weight in near)
+        return sum(angle * weight for angle, weight in near) / total, total
+
+    level, upright = agreed(lines[:2]), agreed(lines[2:])
+    if lines[0] and lines[0][1] >= EDGE_TRUSTED_TOP:  # the top edge is the reference when it shows
+        level = lines[0]
+    if not level and not upright:
+        return None
+    if level and upright and level[1] < EDGE_TRUSTED_TOP and upright[1] > 2 * level[1]:
+        return upright[0], 0.0
+    if not level or not upright:
+        return (level or upright)[0], 0.0
+    skew = upright[0] - level[0]
+    return level[0], skew if EDGE_MIN_SKEW <= abs(skew) < EDGE_MAX_SKEW else 0.0
+
+
+def sideCut(side, background):
+    """Rows to cut from a levelled side: the outermost depth that a good share of the columns agree on.
+    Flaps and lower panels stay; a ragged edge is trimmed to where most of it is."""
+    depth = edgeDepths(side, background)
+    values = np.sort(depth[~np.isnan(depth)])
+    # a narrow item (a spine) covers little of its short side: then most of the columns that meet an edge
+    needed = int(max(0.05 * len(depth), min(EDGE_SUPPORT * len(depth), 0.6 * len(values))))
+    if len(values) < max(needed, 2):
+        return 0
+    slack = max(6.0, 0.008 * side.shape[0])
+    ends = np.searchsorted(values, values + slack, side="right")
+    enough = np.nonzero(ends - np.arange(len(values)) >= needed)[0]
+    if not len(enough):
+        return 0
+    group = values[enough[0]:ends[enough[0]]]
+    cut = float(np.percentile(group, 92))
+    touching = np.mean(depth == 0)
+    if touching > 0.08:
+        # the item reaches this border, so what looks like lid is its own white print -- unless only a corner
+        # of it does and the rest ends at one even depth
+        inside = depth[depth > 0]
+        inside = inside[~np.isnan(inside)]
+        if touching >= 0.2 or not len(inside) or np.mean(np.abs(inside - cut) <= max(3, 0.35 * cut)) < 0.8:
+            return 0
+    cut = int(np.ceil(cut)) + 1 if cut > side.shape[0] * EDGE_RIM + 1 else 0
+    low, high = background
+    inside = side[max(2, round(side.shape[0] * EDGE_RIM)):int(cut * 0.9) - 3]
+    if low.min() > PAPER_MIN_BRIGHTNESS - 50 and len(inside) > 8:
+        gray = cv2.cvtColor(inside, cv2.COLOR_RGB2GRAY).astype(np.int16)
+        # A white lid is blank and ends at one straight edge. Print all over the strip, or some print in a
+        # strip whose columns do not agree where it ends, means it is the item's own white page.
+        printed = ((np.median(gray) - gray) > 40).any(0).mean()
+        agree = np.mean(np.abs(values - cut) <= max(6.0, 0.008 * side.shape[0]))
+        if printed > 0.2 or (printed > 0.02 and agree < 0.7):
+            return 0
+    return cut
+
+
+# ---------------------------------------------------------------- discs
+# A CD can lie at any angle and has no straight edge; only its printed text says which way is up.
+# Windows' own text recognition reads the disc at every 5 degrees; the readings that agree win.
+
+DISC_STEP = 5
+LOGO_MIN_READS = 5            # turns at which the same word must come out before a logo is believed
+PAGE_TILT_KEPT = 1.0          # degrees: a picture with no lid around it is not turned by less than this
+SPREAD_DISAGREE = 0.15        # degrees between the two pages of a spread before the one needing less turn wins
+SPREAD_MAX_TILT = 2.0         # degrees: a page of a booklet may lie this crooked in a flattened spread
+BOOKLET_SHAPE = (1.85, 2.15)  # width to height of two square CD booklet pages side by side
+CROP_GAPS = True              # turning a page leaves corners with no picture: cut them off, or leave them white
+MIN_PICTURE_SIDE = 1000      # smaller pictures that are not scans are left as they are
+TEXT_SIDE = 1600             # picture size for finding which way up the print is
+TEXT_MIN_LETTERS = 45
+TEXT_LEAD = 3                # times the letters read as scanned
+DISC_MIN_LETTERS = 20      # letters recognised at one orientation before it is believed
+DISC_LABEL_LETTERS = 200  # a printed label: it is never turned around on a weak lead
+OCR_SCRIPT = r"""
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
+$null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics,ContentType=WindowsRuntime]
+$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+function Wait-Op($op, $type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $t.Wait(); $t.Result }
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+foreach ($file in Get-ChildItem -LiteralPath $env:ACB_OCR_FOLDER -Filter *.png) {
+    $f = Wait-Op ([Windows.Storage.StorageFile]::GetFileFromPathAsync($file.FullName)) ([Windows.Storage.StorageFile])
+    $stream = Wait-Op ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    $decoder = Wait-Op ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $bitmap = Wait-Op ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $r = Wait-Op ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+    $text = ($r.Lines | ForEach-Object { $_.Words } | ForEach-Object { "$($_.Text)@$([int]($_.BoundingRect.X + $_.BoundingRect.Width / 2))" }) -join ' '
+    [Console]::Out.WriteLine("$($file.BaseName)`t$($r.TextAngle)`t$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text)))")
+    $stream.Dispose()
+}
+"""
+
+
+class DiscFill(tuple):
+    """Background colour of a disc scan: turn it about the centre and keep the scan's own size."""
+
+
+def findCompactDisc(gray):
+    """(x, y, radius) of a CD: a large circle with its centre hole. None for anything else."""
+    height, width = gray.shape
+    side = min(height, width)
+    filling = max(height, width) <= side * 1.15
+    scale = min(1.0, 1000 / side)
+    small = cv2.GaussianBlur(cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA), (5, 5), 0)
+    found = cv2.HoughCircles(small, cv2.HOUGH_GRADIENT, 2, small.shape[1], param1=60, param2=30,
+                             minRadius=int(min(small.shape) * (0.35 if filling else 0.15)), maxRadius=int(min(small.shape) * 0.52))
+    if found is None:
+        return None
+    x, y, radius = (float(value) for value in found[0][0])
+    magnitude = cv2.magnitude(cv2.Sobel(small, cv2.CV_32F, 1, 0), cv2.Sobel(small, cv2.CV_32F, 0, 1))
+    magnitude = cv2.dilate(magnitude, np.ones((7, 7), np.uint8))
+    turns = np.linspace(0, 2 * np.pi, 360, endpoint=False)
+
+    def support(r):
+        xs, ys = np.round(x + r * np.cos(turns)).astype(int), np.round(y + r * np.sin(turns)).astype(int)
+        inside = (xs >= 0) & (ys >= 0) & (xs < small.shape[1]) & (ys < small.shape[0])
+        return float((magnitude[ys[inside], xs[inside]] > 40).sum()) / len(turns)
+
+    hole = max(support(radius * share) for share in np.arange(0.11, 0.145, 0.005))  # 15 mm of 120 mm
+    if support(radius) < (0.5 if filling else 0.75) or hole < 0.6:
+        return None
+    return x / scale, y / scale, radius / scale
+
+
+def fitDiscOutline(rgb, disc, background):
+    """The disc's real outline: (x, y, radius). The circle finder's is only rough and can cut the rim."""
+    x, y, radius = disc
+    height, width = rgb.shape[:2]
+    difference = np.abs(cv2.GaussianBlur(rgb, (5, 5), 0).astype(np.int16) - np.array(background, np.int16)).max(2)
+    rows, columns = np.ogrid[:height, :width]
+    around = difference[np.hypot(columns - x, rows - y) > radius * 1.04]
+    noise = np.percentile(around, 75) if len(around) else 0  # white paper is less even than a black lid
+    different = difference > min(30, max(8, 2 * noise))
+    turns = np.linspace(0, 2 * np.pi, 720, endpoint=False)[:, None]
+    reach = np.arange(radius * 1.12, radius * 0.93, -1.0)  # from outside inwards
+    xs, ys = np.round(x + reach * np.cos(turns)).astype(int), np.round(y + reach * np.sin(turns)).astype(int)
+    inside = (xs >= 6) & (ys >= 6) & (xs < width - 6) & (ys < height - 6)  # scanners leave noise at the border
+    hits = different[ys.clip(0, height - 1), xs.clip(0, width - 1)] & inside
+    solid = hits[:, :-3] & hits[:, 1:-2] & hits[:, 2:-1] & hits[:, 3:]  # not a speck of dust
+    rays = np.nonzero(solid.any(1) & ~solid[:, 0])[0]
+    if len(rays) < 180:
+        return disc
+    first = solid[rays].argmax(1)
+    points = np.stack((xs[rays, first], ys[rays, first]), axis=1).astype(np.float64)
+    def circle(chosen):
+        system = np.column_stack((2 * chosen, np.ones(len(chosen))))
+        a, b, c = np.linalg.lstsq(system, (chosen ** 2).sum(1), rcond=None)[0]
+        return a, b, np.sqrt(max(c + a * a + b * b, 0))
+
+    best = None  # the circle most rays agree on; a case edge or a shadow only disturbs some of them
+    for trio in np.random.default_rng(0).integers(0, len(points), (800, 3)):
+        a, b, fitted = circle(points[trio])
+        if abs(fitted - radius) > radius * 0.08 or np.hypot(a - x, b - y) > radius * 0.08:
+            continue
+        keep = np.abs(np.hypot(points[:, 0] - a, points[:, 1] - b) - fitted) <= 3
+        if best is None or keep.sum() > best.sum():
+            best = keep
+    if best is None or best.sum() < 180:
+        return disc
+    a, b, fitted = circle(points[best])
+    # the clear rim shows only where the light catches it, so take the outer edge wherever it was seen
+    distance = np.hypot(points[:, 0] - a, points[:, 1] - b)
+    outer = np.percentile(distance[(distance > fitted - 4) & (distance < fitted * 1.025)], 97)
+    return float(a), float(b), float(max(fitted, outer))
+
+
+def recogniseText(images):
+    """{name: (text angle or None, [(word, centre x)])} from Windows' own text recognition."""
+    with tempfile.TemporaryDirectory() as folder:
+        for name, image in images:
+            Image.fromarray(image).save(os.path.join(folder, f"{name}.png"), compress_level=1)
+        try:
+            answer = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                 base64.b64encode(OCR_SCRIPT.encode("utf-16-le")).decode()],
+                env={**os.environ, "ACB_OCR_FOLDER": folder}, capture_output=True, timeout=120, stdin=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.decode("ascii", "replace")
+        except (OSError, subprocess.SubprocessError):
+            return {}
+    found = {}
+    for line in answer.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        words = [word.rsplit("@", 1) for word in base64.b64decode(parts[2]).decode("utf-8", "replace").split(" ") if "@" in word]
+        found[parts[0]] = (float(parts[1].replace(",", ".")) if parts[1] else None,
+                           [(word, float(centre)) for word, centre in words])
+    return found
+
+
+def isReadable(word):
+    if set(word) <= set("01689OoIlHNSXZsxz"):  # reads the same upside down, so it says nothing about which way is up
+        return False
+    return bool(re.fullmatch(r"\d{4,}|[A-Z]{3,}|[A-Z]?[a-z]{2,}", word))
+
+
+def readHubAngle(gray, disc):
+    """The data side of a disc only has the matrix number around the hub. The ring is unrolled into a
+    straight strip and read; the disc is then turned so that the number stands upright."""
+    x, y, radius = disc
+    perPixel = 1.0 / (radius * 0.39)  # radians per strip column, at the middle of the ring
+    radii = np.arange(radius * 0.52, radius * 0.26, -1.0)
+    turns = np.arange(0, 2 * np.pi * 1.2, perPixel) - np.pi  # a fifth repeated, so the seam cuts no text
+    strip = cv2.remap(gray, (x + radii[:, None] * np.sin(turns[None])).astype(np.float32),
+                      (y - radii[:, None] * np.cos(turns[None])).astype(np.float32), cv2.INTER_CUBIC)
+    piece = len(turns) // 4
+    pieces = {}
+    for number in range(5):
+        start = max(0, number * piece - 60)
+        part = strip[:, start:(number + 1) * piece + 60]
+        if part.shape[1] < 100:
+            continue
+        part = cv2.createCLAHE(2.0, (8, 8)).apply(part)
+        for side, image in (("o", part), ("i", part[::-1, ::-1])):  # tops outwards, tops inwards
+            pieces[f"{side}{number}"] = (start, part.shape[1], cv2.resize(image, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC))
+    best = None
+    for name, (_, words) in recogniseText([(name, item[2]) for name, item in pieces.items()]).items():
+        readable = [(word, centre) for word, centre in words  # small stamped digits: a 2 may read as Z
+                    if isReadable(word) or (len(word) >= 5 and sum(c.isdigit() for c in word) >= 4)]
+        letters = sum(len(word) for word, _ in readable)
+        if letters >= 5 and (best is None or (letters, name[0] == "o") > (best[0], best[1][0] == "o")):
+            best = letters, name, sum(len(word) * centre for word, centre in readable) / letters
+    if not best:
+        return None
+    _, name, centre = best
+    start, width, _ = pieces[name]
+    column = centre / 3 if name[0] == "o" else width - centre / 3
+    position = np.degrees((start + column) * perPixel - np.pi)  # clockwise from 12 o'clock
+    angle = position if name[0] == "o" else position - 180
+    return round(float((angle + 180) % 360 - 180), 2)
+
+
+def readDiscAngle(gray, disc):
+    """Degrees to pass to straightenImage so that the disc's text reads level, or None when unsure."""
+    scale = min(1.0, 2000 / max(gray.shape))
+    small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    x, y, radius = (value * scale for value in disc)
+    rows, columns = np.mgrid[:small.shape[0], :small.shape[1]]
+    distance = np.hypot(columns - x, rows - y) / radius
+    ring = (distance > 0.4) & (distance < 0.8)
+    small = small.copy()
+    small[(distance > 0.86) | (distance < 0.36)] = int(np.median(small[ring]))  # rim text runs in a circle
+    turned = ((f"{turn:03d}", cv2.warpAffine(small, cv2.getRotationMatrix2D((x, y), -turn, 1), small.shape[::-1],
+                                             flags=cv2.INTER_CUBIC)) for turn in range(0, 360, DISC_STEP))
+    readings = []  # (clockwise turn that levels the text, letters)
+    for name, (textAngle, words) in recogniseText(turned).items():
+        letters = sum(len(word) for word, _ in words if isReadable(word))
+        if letters and textAngle is not None:
+            readings.append(((int(name) - textAngle) % 360, letters))
+    if not readings:
+        return None
+
+    def apart(a, b):
+        return (a - b + 180) % 360 - 180
+
+    def total(centre):
+        return sum(letters for turn, letters in readings if abs(apart(turn, centre)) <= 4)
+
+    best = max((turn for turn, _ in readings), key=total)
+    other = max((turn for turn, _ in readings if abs(apart(turn, best)) > 12), key=total, default=best)
+    rival = total(other) if abs(apart(other, best)) > 12 else 0
+    # A printed label in another alphabet reads as noise upside down, so two opposite ways can score alike.
+    # Then the one nearer to how the disc was scanned wins: never a half turn on a weak lead.
+    unsure = total(best) >= DISC_LABEL_LETTERS and total(best) < rival * 2
+    if unsure:
+        best = min((best, other), key=lambda turn: abs(apart(turn, 0)))
+    agreeing = sorted((apart(turn, best), letters) for turn, letters in readings if abs(apart(turn, best)) <= 4)
+    if total(best) < DISC_MIN_LETTERS or len(agreeing) < 3 or (not unsure and total(best) < rival * 2):
+        return None
+    middle = np.cumsum([letters for _, letters in agreeing])
+    turn = best + agreeing[int(np.searchsorted(middle, middle[-1] / 2))][0]
+    angle = float(apart(0, turn))
+    # recognition is only good to a few degrees; the lines of the print itself give the rest
+    levelled = cv2.warpAffine(small, cv2.getRotationMatrix2D((x, y), angle, 1), small.shape[::-1], flags=cv2.INTER_CUBIC)
+    return round(angle + measureTilt(cv2.cvtColor(levelled, cv2.COLOR_GRAY2RGB)), 2)
+
+
+def readLogoAngle(gray, disc):
+    """For a disc whose only readable print is a slanted title logo: the angle that levels it, or None.
+    Noise reads as a different word at every turn; a real word comes out the same at many, so each
+    quarter of the disc is read at every 5 degrees and only words that keep coming back count."""
+    x, y, radius = disc
+    edge = 0.1 * radius
+
+    def apart(a, b):
+        return (a - b + 180) % 360 - 180
+
+    def picture(quarter, side):
+        dx, dy = quarter
+        part = gray[max(0, int(y + min(0, dy) * radius - edge)):int(y + max(0, dy) * radius + edge),
+                    max(0, int(x + min(0, dx) * radius - edge)):int(x + max(0, dx) * radius + edge)]
+        scale = side / max(part.shape)
+        return cv2.resize(part, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+
+    def turnedBy(image, turn):
+        height, width = image.shape
+        big = int(np.hypot(height, width)) + 4
+        matrix = cv2.getRotationMatrix2D((width / 2, height / 2), -turn, 1)
+        matrix[0, 2] += (big - width) / 2
+        matrix[1, 2] += (big - height) / 2
+        return cv2.warpAffine(image, matrix, (big, big), flags=cv2.INTER_CUBIC, borderValue=255)
+
+    quarters = ((-1, -1), (1, -1), (-1, 1), (1, 1))
+    pictures = [picture(quarter, 1400) for quarter in quarters]
+    turned = ((f"{number}_{turn:03d}", turnedBy(image, turn))
+              for number, image in enumerate(pictures) for turn in range(0, 360, DISC_STEP))
+    words = {}  # (quarter, word) -> [(turn that levels it, turn it was read at)]
+    for name, (textAngle, found) in recogniseText(turned).items():
+        if textAngle is None:
+            continue
+        number, turn = (int(value) for value in name.split("_"))
+        for word, _ in found:
+            if len(word) >= 4 and word.isalpha():
+                words.setdefault((number, word.lower()), []).append(((turn - textAngle) % 360, turn))
+    best = None  # (turns it was read at, quarter, word, rough levelling turn)
+    for (number, word), readings in words.items():
+        for centre, _ in readings:
+            times = len({turn for level, turn in readings if abs(apart(level, centre)) <= 6})
+            if times >= LOGO_MIN_READS and (best is None or times > best[0]):
+                best = times, number, word, centre
+    if not best:
+        return None
+    _, number, _, rough = best
+    wanted = {word for quarter, word in words if quarter == number
+              and len({turn for level, turn in words[quarter, word] if abs(apart(level, rough)) <= 6}) >= LOGO_MIN_READS}
+    # slanted lettering gives only a few degrees' accuracy at coarse steps: read around it again, finely
+    closer = [picture(quarters[number], side) for side in (1400, 1000)]
+    turned = ((f"{size}_{step + 100}", turnedBy(image, round(rough) + step))
+              for size, image in enumerate(closer) for step in range(-14, 15, 2))
+    levels = []
+    for name, (textAngle, found) in recogniseText(turned).items():
+        if textAngle is not None and any(word.lower() in wanted for word, _ in found):
+            levels.append(apart(round(rough) + int(name.split("_")[1]) - 100 - textAngle, rough))
+    turn = rough + (float(np.median(levels)) if levels else 0.0)
+    return round(float(apart(0, turn)), 2)
+
+
+# ---------------------------------------------------------------- debug mode
+
+DEBUG_LOG = "debug log.txt"      # also marks a folder as one of ours: a folder run never reads its pictures
+debugging = threading.local()    # each worker thread records its own image
+
+
+class DebugRecord:
+    """A folder beside the picture, named after it: every step as a numbered picture, and the log."""
+
+    def __init__(self, source):
+        number = 1
+        while True:  # an earlier record is kept, so "step 5" always means one run
+            folder = source.with_name(source.stem if number == 1 else f"{source.stem} ({number})")
+            try:
+                folder.mkdir()
+                break
+            except FileExistsError:
+                number += 1
+        self.folder, self.number = folder, 0
+        self.log = (folder / DEBUG_LOG).open("w", encoding="utf-8")
+
+    def note(self, text):
+        self.log.write(f"       {text}\n")
+        self.log.flush()
+
+    def add(self, title, suffix):
+        """The next step's file, entered in the log."""
+        self.number += 1
+        name = f"{self.number:02d} {title}{suffix}"
+        self.log.write(f"{name}\n")
+        self.log.flush()
+        return self.folder / name
+
+
+def debugRecording():
+    return getattr(debugging, "record", None)
+
+
+def debugNote(text):
+    if debugRecording():
+        debugRecording().note(text)
+
+
+def debugFile(title, path):
+    """A step that is a file as it stands: copied byte for byte."""
+    if debugRecording():
+        shutil.copy2(path, debugRecording().add(title, path.suffix))
+
+
+def debugStep(title, pixels, keep=None):
+    """One step's picture. keep lists the (left, top, right, bottom) areas that survive: the rest is tinted red."""
+    record = debugRecording()
+    if not record:
+        return
+    picture = np.asarray(pixels)
+    if picture.ndim == 2:
+        picture = cv2.cvtColor(picture, cv2.COLOR_GRAY2RGB)
+    picture = np.array(picture[..., :3])
+    target = record.add(title, ".jpg")  # named first, so what is noted stands under its step
+    if keep is not None:
+        cut = np.ones(picture.shape[:2], bool)
+        for left, top, right, bottom in keep:
+            cut[max(0, top):max(0, bottom), max(0, left):max(0, right)] = False
+        picture[cut] = (picture[cut] * 0.35 + np.array((255, 0, 0)) * 0.65).astype(np.uint8)
+        record.note(f"kept (left, top, right, bottom): {[tuple(int(v) for v in box) for box in keep]} of "
+                    f"{picture.shape[1]}x{picture.shape[0]}; red is cut")
+    Image.fromarray(picture).save(target, quality=95, subsampling=0)
+
+
+# The Compact Disc Digital Audio logo is stamped on nearly every disc, always the right way up: where it is found
+# it is the surest sign of how the disc should lie. Its shape is matched at every angle, by the direction of
+# the edges rather than their brightness, so a faint embossing counts as much as black ink.
+LOGO_PNG = (
+    "iVBORw0KGgoAAAANSUhEUgAAAHIAAABOCAAAAADZDh13AAAUpElEQVRo3j1aaXMc13V9a3fPisFGEgS3SExEx4lTifMpVan8n/zM"
+    "5Fs+uFKOXY5kS5TEDQSxzd7LW3LOfaOAIGYw3f2Wu5x7zn3Qf8jJ5qyUVklnjReVFd4klQ2u6JwPH2q5LeuMF4P7+ZV5qzEJL5rX"
+    "lLIq4kNc53AyHn5TMkbg77zglHyQZULNmXDVRI6FV5WTUuVB/EwYmd8qZaPKHVxNShgVL7wtZ8xkcCtXIfdgXIU1cGYMn41NuNnw"
+    "biWDZT6rFWdUlh9iHQYryTIbd497EveIzyLH5Le2hoMZXsyypJTlYT4uhsq0R7mX83MtiablHGXGyA1gwdiX4WicTK5xWAxnLB+S"
+    "+zNXgDtxPWaxVC725t607EWWUgxpLYZ0qlyWqRTv4T9zeAiGphUwUBQ70/J8XpyjZSjaMZXlY0oxnypGwa/msDFZMh42fO/UYZbD"
+    "Nc7K6ICh4FJ+XkKL09Ca8Al8hwhCcDHIMKPYEUHEgMMNRsZgiOGFS04SgLwny2ROi4MkiPDGJIlRnSLeMUwjxoarNIw9wK7G2JAj"
+    "duWt6mFJa40JOUXr7BC1DS5m78wGVxos2YTBDtpWps9BJRdKPLisi6sY0aZ4A17tcQsCHm6tK6Pr9n6tBjWaNs5u1t2Q/KTx/uY6"
+    "N9NjZ/Rd1AututuTfF+pGSZ/98lPXo2t6a/aOOSnzqv7q3Q2zc7Cv9kphm9KVrJLMk8Zt7sZuQFzDst3R994re7+NDraXIfnX9v4"
+    "7vOFTz/tvnqdPvwuHH/V1OrjHzcXfzPK3938tt5/v/zqq/mn/1qbs+OJVT+8e2XDjXauqX7Y/5tLju6HLyV4JR4YfPAfNn3/cNRE"
+    "7eGx77pL3wzfb/9urm9vmmS+vL144avxfy77ur0d35wG3f7lz/rUuHgzNLM36ePt67TML9btkMzu3fnTadz2VX908erKjhhrJQlo"
+    "WUuf5xJ5xrnNjskWlXuyUBNl7DraoJ+8eTp21w9zmOTZxUY5e3EZb/fq81XtA4KkC20cPx4d+eWPz/711/4qmm4NO5nJzOh+PDJV"
+    "ZL4Uo0pmS0Thi8GqdUs7M2PVzLfAqt72OgbMrfZcXW8bn7vt8W9eXn/Y3Vy+QsJhhKDaXXf6dHR/O5u/0Df3CCqfcwiMsS7lXhIH"
+    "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"
+    "MVzE+QAAAABJRU5ErkJggg=="
+)
+LOGO_WIDTH = 114 / 735.0          # of the disc's radius
+LOGO_WORK = 500                   # the disc's radius in pixels while it is searched
+LOGO_ANGLE_STEP = 6
+LOGO_SCALES = (0.85, 1.0, 1.18)
+LOGO_MIN_SCORE = 0.33             # false finds on discs without it stayed under 0.29, real ones were over 0.37
+LOGO_MIN_LEAD = 1.08              # and the best must stand clear of the best somewhere else
+
+
+def logoField(image):
+    """Edge directions, doubled so that an edge and its mirror image agree, weighted by how strong each edge is
+    compared with the ones around it: (cos, sin, weight)."""
+    blurred = cv2.GaussianBlur(image.astype(np.float32), (0, 0), 1.2)
+    gx, gy = cv2.Sobel(blurred, cv2.CV_32F, 1, 0), cv2.Sobel(blurred, cv2.CV_32F, 0, 1)
+    strength = np.hypot(gx, gy) + 1e-3
+    weight = np.minimum(strength / (cv2.GaussianBlur(strength, (0, 0), 10.0) + 3.0), 3.0)
+    doubled = (gx + 1j * gy) ** 2 / (strength * strength)
+    return ((weight * doubled.real).astype(np.float32), (weight * doubled.imag).astype(np.float32),
+            weight.astype(np.float32))
+
+
+def logoMatches(gray, disc, work, angles, scales, centre=None, reach=None):
+    """[(score, angle, scale, x, y)] best first: the logo turned counter-clockwise by angle, found at (x, y)."""
+    x, y, radius = disc
+    ratio = work / radius
+    small = cv2.resize(gray, None, fx=ratio, fy=ratio, interpolation=cv2.INTER_AREA)
+    cos, sin, weight = logoField(small)
+    template = cv2.imdecode(np.frombuffer(base64.b64decode(LOGO_PNG), np.uint8), cv2.IMREAD_GRAYSCALE)
+    unit = LOGO_WIDTH * work / template.shape[1]
+    rows, columns = np.mgrid[:small.shape[0], :small.shape[1]]
+    found = []
+    for scale in scales:
+        sized = cv2.resize(template, None, fx=unit * scale, fy=unit * scale, interpolation=cv2.INTER_AREA)
+        tc, ts, _ = logoField(sized)
+        height, width = sized.shape
+        side = int(np.hypot(height, width)) + 4
+        crowd = cv2.matchTemplate(weight * weight, np.ones((side, side), np.float32), cv2.TM_CCORR)
+        mapRows, mapColumns = rows[:crowd.shape[0], :crowd.shape[1]], columns[:crowd.shape[0], :crowd.shape[1]]
+        far = np.hypot(mapColumns + side / 2 - x * ratio, mapRows + side / 2 - y * ratio) / work
+        allowed = (far > 0.3) & (far < 0.93)
+        if centre is not None:
+            allowed = np.hypot(mapColumns + side / 2 - centre[0] * ratio,
+                               mapRows + side / 2 - centre[1] * ratio) < reach * ratio
+        for angle in angles:
+            matrix = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
+            matrix[0, 2] += (side - width) / 2
+            matrix[1, 2] += (side - height) / 2
+            c = cv2.warpAffine(tc, matrix, (side, side), flags=cv2.INTER_LINEAR)
+            s = cv2.warpAffine(ts, matrix, (side, side), flags=cv2.INTER_LINEAR)
+            turn = np.radians(-2 * angle)  # the edge directions turn with the picture
+            c, s = (c * np.cos(turn) - s * np.sin(turn)).astype(np.float32), (c * np.sin(turn) + s * np.cos(turn)).astype(np.float32)
+            own = float(np.sqrt((c * c + s * s).sum()))
+            score = (cv2.matchTemplate(cos, c, cv2.TM_CCORR) + cv2.matchTemplate(sin, s, cv2.TM_CCORR)) / (
+                own * np.sqrt(np.maximum(crowd, 0)) + 1e-6)
+            score = np.where(allowed & np.isfinite(score), score, -1)
+            _, best, _, place = cv2.minMaxLoc(score)
+            found.append((float(best), angle, scale, (place[0] + side / 2) / ratio, (place[1] + side / 2) / ratio))
+    return sorted(found, reverse=True)
+
+
+def readCdLogoAngle(gray, disc):
+    """Degrees to pass to straightenImage so that the disc's Compact Disc logo stands level, or None when it
+    is not found."""
+    found = logoMatches(gray, disc, LOGO_WORK, range(0, 360, LOGO_ANGLE_STEP), LOGO_SCALES)
+    best = found[0]
+    rival = next((other for other in found if abs((other[1] - best[1] + 180) % 360 - 180) > 20
+                  or np.hypot(other[3] - best[3], other[4] - best[4]) > disc[2] * 0.12), None)
+    debugNote(f"Compact Disc logo: best match {best[0]:.2f} at {-best[1] % 360} degrees, "
+              f"next best {rival[0] if rival else 0:.2f}")
+    if best[0] < LOGO_MIN_SCORE or (rival and best[0] < rival[0] * LOGO_MIN_LEAD):
+        return None
+    # found roughly: look again, finely, in the small patch around it
+    near = logoMatches(gray, disc, 700, [best[1] + step for step in range(-6, 7)],
+                       [best[2] * factor for factor in (0.94, 1.0, 1.06)], (best[3], best[4]), disc[2] * 0.1)
+    angle = near[0][1] if near else best[1]
+    return round(float((-angle + 180) % 360 - 180), 2)
+
+
+def refineDiscAngle(rgb, disc, angle):
+    """The logo and text readers are good to about a degree: the straight print inside the rim text settles
+    the rest."""
+    x, y, radius = disc
+    reach = int(radius * 0.75)
+    rows, columns = np.ogrid[:2 * reach, :2 * reach]
+    for _ in range(2):
+        matrix = cv2.getRotationMatrix2D((x, y), angle, 1)
+        matrix[:, 2] += (reach - x, reach - y)
+        inner = cv2.warpAffine(rgb, matrix, (2 * reach, 2 * reach), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+        inner[np.hypot(columns - reach, rows - reach) > reach] = 128
+        rest = measureTilt(inner)
+        if not rest or abs(rest) > 1.5:
+            break
+        angle = round(angle + rest, 2)
+    return angle
+
+
+def discBox(rgb, centre, radius, fill):
+    """(left, top, right, bottom) around the disc as it is seen, side by side: a scan is rarely quite round.
+    A side never comes more than 2% inside the circle, so a clear rim that hardly shows is not shaved."""
+    height, width = rgb.shape[:2]
+    x, y = centre
+    rows, columns = np.ogrid[:height, :width]
+    distance = np.hypot(columns - x, rows - y)
+    difference = np.abs(cv2.GaussianBlur(rgb, (3, 3), 0).astype(np.int16) - np.array(fill, np.int16)).max(2)
+    around = difference[distance > radius * 1.04]
+    noise = np.percentile(around, 75) if len(around) else 0
+    seen = ((difference > min(30, max(8, 2 * noise))) & (distance <= radius * 1.02)).astype(np.uint8)
+    seen = cv2.morphologyEx(seen, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    across, down = np.flatnonzero(seen.sum(0) >= 3), np.flatnonzero(seen.sum(1) >= 3)
+    if not len(across) or not len(down):
+        across, down = (0, width - 1), (0, height - 1)
+    inset = radius * 0.98
+    return (max(0, int(min(across[0] - 2, x - inset))), max(0, int(min(down[0] - 2, y - inset))),
+            min(width, int(np.ceil(max(across[-1] + 3, x + inset)))),
+            min(height, int(np.ceil(max(down[-1] + 3, y + inset)))))
+
+
+def analyzeDisc(rgb, level, crop):
+    """analyzeImage's answer for a CD, otherwise None. A disc is never cut: without readable text it keeps
+    its angle and is cropped to its outline."""
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    disc = findCompactDisc(gray)
+    if not disc:
+        return None
+    height, width = gray.shape
+    rows, columns = np.ogrid[:height, :width]
+    outside = rgb[np.hypot(columns - disc[0], rows - disc[1]) > disc[2] * 1.04]
+    hub = gray[np.hypot(columns - disc[0], rows - disc[1]) < disc[2] * 0.11]
+    spread = np.percentile(hub, 95) - np.percentile(hub, 5)
+    if spread > 40:  # a CD shows bare background through its hole; a round design does not
+        return None
+    if len(outside) < 500:  # the disc fills the scan
+        outside = np.concatenate((rgb[1], rgb[-2], rgb[:, 1], rgb[:, -2]))
+    fill = DiscFill(int(value) for value in np.median(outside, axis=0))
+    if (np.abs(outside.astype(np.int16) - np.array(fill, np.int16)).max(1) < 25).mean() < 0.6:
+        return None  # and lies on a plain background
+    if max(fill) - min(fill) > 40:  # a lid is never coloured: this is a round design on a printed page
+        return None
+    debugStep("disc found", rgb, [(int(disc[0] - disc[2]), int(disc[1] - disc[2]),
+                                   int(disc[0] + disc[2]), int(disc[1] + disc[2]))])
+    angle = 0.0
+    if level:
+        angle, reader = readCdLogoAngle(gray, disc), "the Compact Disc logo"
+        if angle is None:
+            angle, reader = readDiscAngle(gray, disc), "the printed text"
+        if angle is not None:
+            angle = refineDiscAngle(rgb, disc, angle)
+        if angle is None:
+            angle, reader = readHubAngle(gray, fitDiscOutline(rgb, disc, fill)), "the print around the hole"
+        if angle is None:
+            angle, reader = readLogoAngle(gray, disc), "the title logo"
+        debugNote(f"disc angle {angle} read from {reader}" if angle is not None else "disc: no readable text")
+        angle = angle or 0.0
+    angle = angle if abs(angle) >= TILT_MIN_APPLIED else 0.0
+    box = (0, 0, width, height)
+    if crop:
+        matrix = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
+        centreX, centreY, radius = fitDiscOutline(rgb, disc, fill)
+        turned = cv2.warpAffine(rgb, matrix, (width, height), borderValue=fill)
+        box = discBox(turned, matrix @ (centreX, centreY, 1), radius, fill)
+    if debugRecording():
+        matrix = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
+        debugStep(f"disc turned {angle}, crop", cv2.warpAffine(rgb, matrix, (width, height), borderValue=fill), [box])
+    return angle, width, height, box, fill, 0.0
+
+
+def straightSize(width, height, angle, paper=None, skew=0.0):
+    """(width, height) of straightenImage's result."""
+    if isinstance(paper, DiscFill) or not (angle or skew):
+        return width, height
+    sin, cos = abs(np.sin(np.radians(angle))), np.cos(np.radians(angle))
+    canvasWidth, canvasHeight = int(np.ceil(width * cos + height * sin)), int(np.ceil(height * cos + width * sin))
+    if paper:
+        return canvasWidth, canvasHeight
+    lean = abs(np.tan(np.radians(skew))) * height / 2
+    marginX = int(np.ceil((canvasWidth - (width * cos - height * sin)) / 2 + lean)) + 1
+    marginY = int(np.ceil((canvasHeight - (height * cos - width * sin)) / 2)) + 1
+    return canvasWidth - 2 * marginX, canvasHeight - 2 * marginY
+
+
+def straightenImage(image, angle, paper=None, skew=0.0, replicate=False):
+    """Rotate upright. The blank wedges are filled with paper colour, or cut off when there is no paper."""
+    height, width = image.shape[:2]
+    if isinstance(paper, DiscFill):
+        matrix = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
+        return warpImage(image, matrix, (width, height), paper)
+    sin, cos = abs(np.sin(np.radians(angle))), np.cos(np.radians(angle))
+    canvasWidth, canvasHeight = int(np.ceil(width * cos + height * sin)), int(np.ceil(height * cos + width * sin))
+    matrix = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
+    matrix[0, 2] += (canvasWidth - width) / 2
+    matrix[1, 2] += (canvasHeight - height) / 2
+    if skew:  # shear rows until the uprights are vertical; one resample together with the rotation
+        slope = float(np.tan(np.radians(skew)))
+        matrix[0] += slope * matrix[1]
+        matrix[0, 2] -= slope * canvasHeight / 2
+    if replicate and paper:
+        return cv2.warpAffine(image, matrix, (canvasWidth, canvasHeight), flags=cv2.INTER_CUBIC,
+                              borderMode=cv2.BORDER_REPLICATE)
+    rotated = warpImage(image, matrix, (canvasWidth, canvasHeight), paper or 0)
+    if paper:
+        return rotated
+    lean = abs(np.tan(np.radians(skew))) * height / 2
+    marginX = int(np.ceil((canvasWidth - (width * cos - height * sin)) / 2 + lean)) + 1
+    marginY = int(np.ceil((canvasHeight - (height * cos - width * sin)) / 2)) + 1
+    return rotated[marginY:canvasHeight - marginY, marginX:canvasWidth - marginX]
+
+
+def countBrightLines(gray, maxDepth=LINE_MAX_DEPTH, partCount=LINE_PARTS, minLevel=None, page=False):
+    """Lines to cut from the top of gray: each is brighter than the pixels just inside it."""
+    depth = min(maxDepth, gray.shape[0] // 4)
+    parts = np.array_split(gray[:depth + LINE_GAP], partCount, axis=1)
+    medians = np.stack([np.median(part, axis=1) for part in parts], axis=1)
+    bright = (medians[:depth] - medians[LINE_GAP:depth + LINE_GAP] > LINE_THRESHOLD).any(1)
+    if minLevel is not None:  # edge of a scan with no paper strip: cut a thin white line or nothing
+        if page:  # on a page lying on a lid, noise in a dark print is no line
+            bright &= medians[:depth].max(axis=1) >= minLevel
+        count = depth if bright.all() else int(np.argmin(bright))
+        if not (0 < count <= THIN_LINE_MAX and medians[:count].max() >= minLevel):
+            return 0
+        # a scanner's line looks alike all along the side; print that reaches the edge does not
+        return count if not page or np.ptp(medians[min(1, count - 1)]) <= LINE_EVEN else 0
+    return depth if bright.all() else int(np.argmin(bright))
+
+
+def isScan(image):
+    """Scanners record 150 dpi or more; screenshots say 72, 96, 144 or nothing."""
+    return float(image.info.get("dpi", (0, 0))[0]) >= 150
+
+
+def isBlank(strip):
+    """True when a strip along a border (rows from it, columns along it) holds next to nothing."""
+    if len(strip) < 4:
+        return True
+    shades = strip.astype(np.int16)
+    return float((np.abs(shades - np.median(shades)) > 40).any(0).mean()) <= 0.2
+
+
+def analyzeImage(rgb, scanned=False, level=True, crop=True):
+    """Returns (angle, straightened width, height, (left, top, right, bottom) inside the straightened image,
+    paper colour or None, skew)."""
+    if not scanned and max(rgb.shape[:2]) < MIN_PICTURE_SIDE:  # a small web cover: no scanner, no lid
+        debugNote(f"small picture that is not a scan (under {MIN_PICTURE_SIDE} px): left as it is")
+        return 0.0, rgb.shape[1], rgb.shape[0], (0, 0, rgb.shape[1], rgb.shape[0]), None, 0.0
+    found = analyzeDisc(rgb, level, crop)
+    if found:
+        return found
+    height, width = rgb.shape[:2]
+    scale = min(1.0, WORK_SIDE / max(height, width))
+    work = cv2.resize(rgb, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else rgb
+    background = findBackground(work)
+    plain = work  # the real pixels: the thin-line trim must not see the lid cleaning
+    debugStep("measuring copy", work)
+    if background:
+        work = cleanLid(work, background)
+        debugStep("scanner lid found and cleaned", work)
+    else:
+        debugNote("no scanner lid found")
+    angle, skew = 0.0, 0.0
+    if level:
+        tilt = measureTiltFromEdges(work, background) if background else None
+        angle, skew = tilt if tilt else (measureTilt(work), 0.0)
+        debugNote(f"tilt {angle:.2f}, skew {skew:.2f}, measured from the {'item edges' if tilt else 'printed lines'}")
+        rows, columns = work.shape[:2]
+        if columns > rows * 1.5:
+            pages = measureTilt(work[:, :columns // 2]), measureTilt(work[:, columns // 2:])
+            debugNote(f"wide picture: left page tilt {pages[0]:.2f}, right page tilt {pages[1]:.2f}")
+            if abs(pages[0] - pages[1]) > SPREAD_DISAGREE:
+                angle, skew = min(pages, key=abs), 0.0
+        angle = round(angle, 2) if abs(angle) >= TILT_MIN_APPLIED or skew else 0.0
+        skew = round(skew, 2)
+    # A picture already cut to its own page has no lid to cut as it stands. Turning it would only tip it and
+    # open empty slivers, which would then pass for lid.
+    if not scanned and abs(angle) < PAGE_TILT_KEPT and not (
+            background and any(sideCut(side, background) for side in fourSides(work))):
+        angle, skew = 0.0, 0.0
+        debugNote("not a scan, small tilt and no lid to cut: not turned")
+    debugNote(f"turn applied to the whole picture: {angle}, skew {skew}")
+    fill = lidColour(background) if background else None
+    if not crop and fill is None:  # level only: never cut anything, fill the wedges with the colour around
+        fill = tuple(int(value) for value in np.median(np.concatenate(
+            (rgb[1], rgb[-2], rgb[:, 1], rgb[:, -2])), axis=0))
+    # the same turn on the small copy, the wedges continuing the lid so they make no edge of their own
+    straight = straightenImage(work, angle, fill, skew, replicate=True) if angle or skew else work
+    fullWidth, fullHeight = straightSize(width, height, angle, fill, skew)
+    box = (0, 0, fullWidth, fullHeight)
+    if not crop:
+        return angle, fullWidth, fullHeight, box, fill, skew
+    rows, columns = straight.shape[:2]
+    if angle or skew:
+        debugStep("measuring copy turned", straight)
+    cuts = [sideCut(side, background) for side in fourSides(straight)] if background else [0] * 4
+    if background and angle:  # where the item runs off the scan, turning leaves slanted wedges: cut them
+        slant = abs(np.sin(np.radians(angle)))
+        for index, side in enumerate(fourSides(work)):
+            if np.mean(edgeDepths(side, background) == 0) > 0.6:
+                wedge = int(np.ceil(slant * (work.shape[0] if index > 1 else work.shape[1]))) + 1
+                cuts[index] = max(cuts[index], wedge)
+    if background:
+        debugStep("lid strips", straight, [(cuts[2], cuts[0], columns - cuts[3], rows - cuts[1])])
+    inner = straight[cuts[0]:rows - cuts[1], cuts[2]:columns - cuts[3]]
+    if inner.shape[0] < rows * 0.05 or inner.shape[1] < columns * 0.05:
+        cuts, inner = [0] * 4, straight
+    left, top, right, bottom = 0, 0, inner.shape[1], inner.shape[0]
+    if not scanned and not any(cuts):  # a screenshot: cut the app's bars off the photo
+        left, top, right, bottom = detectPhotoBox(inner)
+        shades = cv2.cvtColor(inner, cv2.COLOR_RGB2GRAY)
+        # a bar is blank; a strip with print all over it is part of the picture
+        if not isBlank(shades[:top]): top = 0
+        if not isBlank(shades[bottom:]): bottom = inner.shape[0]
+        if not isBlank(shades[:, :left].T): left = 0
+        if not isBlank(shades[:, right:].T): right = inner.shape[1]
+        debugStep("app bars", inner, [(left, top, right, bottom)])
+    if work is not plain:
+        real = straightenImage(plain, angle, fill, skew, replicate=True) if angle or skew else plain
+        inner = real[cuts[0]:rows - cuts[1], cuts[2]:columns - cuts[3]]
+    gray = cv2.cvtColor(inner[top:bottom, left:right], cv2.COLOR_RGB2GRAY)
+    lines = [0 if cut else countBrightLines(side, minLevel=THIN_LINE_MIN_LEVEL, page=bool(background))  # a thin white line
+             for side, cut in zip((gray, gray[::-1], gray.T, gray.T[::-1]), cuts)]
+    if any(lines):
+        debugStep("thin edge lines", inner[top:bottom, left:right],
+                  [(lines[2], lines[0], right - left - lines[3], bottom - top - lines[1])])
+    else:
+        debugNote("no thin edge lines")
+    cutTop, cutBottom, cutLeft, cutRight = (
+        cut + edge + line for cut, edge, line in zip(cuts, (top, inner.shape[0] - bottom, left, inner.shape[1] - right), lines))
+    across, down = fullWidth / columns, fullHeight / rows
+    box = (int(np.ceil(cutLeft * across)), int(np.ceil(cutTop * down)),
+           fullWidth - int(np.ceil(cutRight * across)), fullHeight - int(np.ceil(cutBottom * down)))
+    return angle, fullWidth, fullHeight, box, fill, skew
+
+
+def findTextTurn(rgb):
+    """90, 180 or 270 when the print reads far better turned that far counter-clockwise, otherwise 0."""
+    scale = min(1.0, TEXT_SIDE / max(rgb.shape[:2]))
+    gray = cv2.cvtColor(cv2.resize(rgb, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY)
+    answers = recogniseText([(str(k), np.ascontiguousarray(np.rot90(gray, k))) for k in range(4)])
+    scores = [0] * 4
+    for name, (textAngle, words) in answers.items():
+        if textAngle is None or abs(textAngle) < 20:
+            scores[int(name)] = sum(len(word) for word, _ in words if isReadable(word))
+    best = int(np.argmax(scores))
+    return best * 90 if best and scores[best] >= TEXT_MIN_LETTERS and scores[best] >= TEXT_LEAD * scores[0] else 0
+
+
+def findTurn(rgb):
+    """Degrees (counter-clockwise) still to turn a straightened, cropped picture: a disc to where its text
+    reads level, anything else by quarter turns."""
+    height, width = rgb.shape[:2]
+    if max(height, width) <= min(height, width) * 1.1:
+        disc = analyzeDisc(rgb, True, False)
+        if disc:
+            return disc[0]
+    turn = findTextTurn(rgb)
+    if turn % 180 and BOOKLET_SHAPE[0] <= width / height <= BOOKLET_SHAPE[1]:
+        return 0  # two square pages side by side: print running up a page is how it was designed
+    return turn
+
+
+def turnImage(image, degrees):
+    """Quarter turns move pixels unchanged; a disc's in-between angle turns about the centre, same size."""
+    if degrees % 90 == 0:
+        return np.ascontiguousarray(np.rot90(image, int(degrees // 90) % 4))
+    height, width = image.shape[:2]
+    edge = np.concatenate((image[1], image[-2], image[:, 1], image[:, -2]))
+    fill = np.median(edge, axis=0)
+    fill = float(fill) if image.ndim == 2 else tuple(float(value) for value in fill)
+    return warpImage(image, cv2.getRotationMatrix2D((width / 2, height / 2), degrees, 1), (width, height), fill)
+
+
+# ---------------------------------------------------------------- several items on one scan
+
+SPLIT_MIN_SIDE = 0.12            # an item is at least this share of the scan's longer side, both ways
+SPLIT_MARGIN = 0.05              # background kept around each item while it is measured
+
+
+def findItems(rgb):
+    """One (mask) per separate item lying on a plain background, in reading order. [] when fewer than two."""
+    height, width = rgb.shape[:2]
+    edges = np.concatenate((rgb[2], rgb[-3], rgb[:, 2], rgb[:, -3])).astype(np.int16)
+    paper = np.median(edges, axis=0)
+    if (np.abs(edges - paper).max(1) <= PAPER_TOLERANCE).mean() < 0.5:
+        return [], None
+    blurred = cv2.GaussianBlur(rgb, (5, 5), 0).astype(np.int16)
+    mask = (np.abs(blurred - paper.astype(np.int16)).max(2) > PAPER_TOLERANCE).astype(np.uint8)
+    size = max(3, max(height, width) // 400) | 1
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((size, size), np.uint8))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    smallest = max(height, width) * SPLIT_MIN_SIDE
+    items = [contour for contour in contours if min(cv2.boundingRect(contour)[2:]) >= smallest
+             # a cover or a disc fills its own outline; a stray line or a patch of texture does not
+             and cv2.contourArea(contour) >= 0.7 * np.prod(cv2.minAreaRect(contour)[1])]
+    if len(items) < 2:
+        return [], None
+    areas = [cv2.contourArea(contour) for contour in items]
+    boxes = [cv2.boundingRect(contour) for contour in items]
+    touching = any(a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+                   for index, a in enumerate(boxes) for b in boxes[index + 1:])
+    if touching or min(areas) < 0.2 * max(areas):  # parts of one design on a white page, not separate items
+        return [], None
+
+    def order(contour):  # rows from the top, left to right within a row
+        x, y, w, h = cv2.boundingRect(contour)
+        return round((y + h / 2) / (height * 0.3)), x + w / 2
+
+    return sorted(items, key=order), tuple(int(value) for value in paper)
+
+
+def splitItems(pixels):
+    """The scan cut into one picture per item, each on a margin of background with its neighbours painted out."""
+    rgb = pixels if pixels.ndim == 3 and pixels.shape[2] == 3 else cv2.cvtColor(
+        pixels, cv2.COLOR_GRAY2RGB if pixels.ndim == 2 else cv2.COLOR_RGBA2RGB)
+    items, paper = findItems(rgb)
+    if not items:
+        return []
+    height, width = rgb.shape[:2]
+    margin = int(max(height, width) * SPLIT_MARGIN)
+    masks = [cv2.drawContours(np.zeros((height, width), np.uint8), [item], 0, 1, cv2.FILLED) for item in items]
+    fill = paper[0] if pixels.ndim == 2 else paper + (255,) * (pixels.shape[2] - 3)
+    pieces = []
+    for index, item in enumerate(items):
+        x, y, w, h = cv2.boundingRect(item)
+        left, top, right, bottom = x - margin, y - margin, x + w + margin, y + h + margin
+        inside = (max(0, left), max(0, top), min(width, right), min(height, bottom))
+        piece = pixels[inside[1]:inside[3], inside[0]:inside[2]].copy()
+        for other, mask in enumerate(masks):
+            if other != index:
+                near = cv2.dilate(mask[inside[1]:inside[3], inside[0]:inside[2]], np.ones((9, 9), np.uint8))
+                piece[(near > 0) & (masks[index][inside[1]:inside[3], inside[0]:inside[2]] == 0)] = fill
+        piece = cv2.copyMakeBorder(piece, inside[1] - top, bottom - inside[3], inside[0] - left, right - inside[2],
+                                   cv2.BORDER_CONSTANT, value=fill)
+        pieces.append(piece)
+    return pieces
+
+
+# ---------------------------------------------------------------- files
+
+def findOutputFolder(sourceFolder, suffix=OUTPUT_SUFFIX):
+    """Next to the source folder. A drive root has no name, so its results go inside it."""
+    if not sourceFolder.name:
+        return sourceFolder / suffix
+    return sourceFolder.with_name(sourceFolder.name + suffix)
+
+
+def findResultSuffix(level, crop):
+    return OUTPUT_SUFFIX if crop else LEVEL_SUFFIX if level else SPLIT_SUFFIX
+
+
+def collectAutoCropBarsImages(sourceFolder):
+    return sorted((path for path in sourceFolder.rglob("*")
+                   if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
+                   and not path.stem.endswith(TEMP_SUFFIX)
+                   and not re.search(f"({'|'.join(RESULT_SUFFIXES)})(_\\d+)?$", path.stem)
+                   and not any((folder / DEBUG_LOG).is_file() for folder in path.parents
+                               if sourceFolder in folder.parents)  # debug records
+                   and not any(part.endswith(RESULT_SUFFIXES) or part == "CROPPED"  # earlier results
+                               for part in path.relative_to(sourceFolder).parts[:-1])), key=lambda path: str(path).lower())
+
+
+def planAutoCropBarsJobs(paths, replace, crop=True, level=True):
+    """(source, destination, label) for every image in the dropped files and folders."""
+    jobs = {}
+    suffix = findResultSuffix(level, crop)
+    for path in paths:
+        if path.is_dir():
+            for source in collectAutoCropBarsImages(path):
+                relative = source.relative_to(path)
+                jobs[source] = (source if replace else findOutputFolder(path, suffix) / relative, str(relative))
+        elif path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS:
+            beside = path.with_name(path.stem + suffix + path.suffix)
+            jobs[path] = (path if replace else beside, path.name)
+    return [(source, destination, label) for source, (destination, label) in jobs.items()]
+
+
+# ---------------------------------------------------------------- undo
+
+TEMP_SUFFIX = "_acbtmp"
+UNDO_LIMIT = 100                 # files; the oldest are forgotten first
+
+
+class UndoBuffer:
+    """What the last runs wrote, with a copy of every file they overwrote. Kept on disk across restarts."""
+
+    def __init__(self):
+        self.folder = findAutoCropBarsDataFolder() / "undo"
+        self.journal = self.folder / "journal.json"
+
+    def load(self):
+        try:
+            return json.loads(self.journal.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+
+    def save(self, runs):
+        self.folder.mkdir(parents=True, exist_ok=True)
+        partial = self.journal.with_suffix(".part")
+        partial.write_text(json.dumps(runs), encoding="utf-8")
+        partial.replace(self.journal)
+
+    def count(self):
+        return len(self.load()[-1]) if self.load() else 0
+
+    LOCK = threading.RLock()
+
+    def write(self, run, destination, produce):
+        """Runs produce(temporaryPath), then moves the result onto destination, remembering how to undo it."""
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        partial = destination.with_name(destination.stem + TEMP_SUFFIX + destination.suffix)
+        try:
+            produce(partial)
+            backup = None
+            if destination.exists():
+                self.folder.mkdir(parents=True, exist_ok=True)
+                backup = uuid.uuid4().hex + destination.suffix
+                shutil.copy2(destination, self.folder / backup)
+            partial.replace(destination)
+        finally:
+            partial.unlink(missing_ok=True)
+        stat = destination.stat()
+        self.record(run, {"run": run, "path": str(destination), "backup": backup,
+                          "stamp": [stat.st_size, stat.st_mtime_ns]})
+
+    def record(self, run, entry):
+        with self.LOCK:
+            runs = self.load()
+            if not runs or runs[-1][0]["run"] != run:
+                runs.append([])
+            runs[-1].append(entry)
+            while sum(map(len, runs)) > UNDO_LIMIT:
+                forgotten = runs[0].pop(0)
+                if forgotten["backup"]:
+                    (self.folder / forgotten["backup"]).unlink(missing_ok=True)
+                if not runs[0]:
+                    runs.pop(0)
+            self.save(runs)
+
+    def remove(self, run, path):
+        """Deletes a file that was replaced by several, keeping a copy to bring it back."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        backup = uuid.uuid4().hex + path.suffix
+        shutil.copy2(path, self.folder / backup)
+        path.unlink()
+        self.record(run, {"run": run, "path": str(path), "backup": backup, "stamp": None})
+
+    def undo(self):
+        """Reverts the last run. Returns (label, error_or_None) lines. Files changed since are left alone."""
+        runs = self.load()
+        if not runs:
+            return []
+        results, kept = [], []
+        for entry in reversed(runs.pop()):
+            path = Path(entry["path"])
+            backup = self.folder / entry["backup"] if entry["backup"] else None
+            try:
+                if path.exists():
+                    stat = path.stat()
+                    if [stat.st_size, stat.st_mtime_ns] != entry["stamp"]:
+                        results.append((entry["path"], "changed since, left alone"))
+                        continue  # its backup stays in the undo folder
+                if backup:
+                    shutil.copy2(backup, path)
+                    backup.unlink()
+                else:
+                    path.unlink(missing_ok=True)
+                    for parent in path.parents:  # drop output folders this leaves empty
+                        if not any(s in str(parent) for s in RESULT_SUFFIXES) or any(parent.iterdir()):
+                            break
+                        parent.rmdir()
+                results.append((entry["path"], None))
+            except OSError as error:  # locked or unplugged: keep it for another try
+                results.append((entry["path"], str(error)))
+                kept.insert(0, entry)
+        if kept:
+            runs.append(kept)
+        self.save(runs)
+        return results
+
+
+def saveCroppedImage(image, destination, original):
+    options = {}
+    if original.info.get("icc_profile"):
+        options["icc_profile"] = original.info["icc_profile"]
+    if original.info.get("dpi"):
+        options["dpi"] = original.info["dpi"]
+    exif = original.getexif() if destination.suffix.lower() not in {".tif", ".tiff"} else None  # a TIFF keeps its own tags
+    if exif:
+        exif[0x0112] = 1  # pixels are already rotated upright
+        options["exif"] = exif.tobytes()
+    suffix = destination.suffix.lower()
+    if suffix in {".jpg", ".jpeg", ".jpe"}:
+        image = image.convert("RGB") if image.mode not in {"RGB", "L"} else image
+        if original.format in {"JPEG", "MPO"}:  # the original's own compression: same quality, same size class
+            options.update(qtables=original.quantization, subsampling=JpegImagePlugin.get_sampling(original),
+                           optimize=True)
+        else:
+            options.update(quality=100, subsampling=0, optimize=True)
+    elif suffix == ".webp":
+        options.update(lossless=True, method=6)
+    elif suffix in {".tif", ".tiff"}:
+        options.update(compression="tiff_lzw")
+    image.save(destination, **options)
+
+
+def foldStep(gray):
+    """Rows the left page of a spread must move down to meet the right one at the fold, from the rules and
+    bands that run across both. The median across a page's inner part keeps those and drops text."""
+    height, width = gray.shape
+    fold, gap, span = width // 2, max(12, width // 150), width // 4
+    pages = []
+    for part in (gray[:, fold - gap - span:fold - gap], gray[:, fold + gap:fold + gap + span]):
+        rise = cv2.Sobel(part, cv2.CV_32F, 0, 1)
+        pages.append(np.clip(np.median(rise, axis=1), -200, 200))
+    left, right = pages
+    reach = max(2, round(height * 0.02))
+    scores = {}
+    for step in range(-reach, reach + 1):
+        a, b = left[reach:-reach], right[reach + step:len(right) - reach + step]
+        scores[step] = float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-6))
+    best = max(scores, key=scores.get)
+    debugNote(f"match across the fold: {scores[best]:.2f} at {best} px, {scores[0]:.2f} unmoved")
+    return best if scores[best] > 0.15 and scores[best] - scores[0] > 0.05 else 0
+
+
+def stripDepth(side, slant):
+    """Depth of the scanner strip along one side of a page. side is indexed [depth, along the side]; the
+    page's edge is a straight line lying at slant degrees to the border, so a strip that widens is found
+    as surely as an even one. Returns the depth at the middle of the side, 0 when there is no strip."""
+    depth, length = min(48, side.shape[0]), side.shape[1]
+    parts = 120
+    profile = np.stack([np.median(side[:depth, i * length // parts:(i + 1) * length // parts], 1)
+                        for i in range(parts)], 1).astype(np.float32)
+    steps = np.abs(cv2.Sobel(profile, cv2.CV_32F, 0, 1, ksize=1))
+    along = (np.arange(parts) + 0.5) * length / parts - length / 2
+    best = np.zeros(depth)
+    for off in (-0.1, -0.05, 0.0, 0.05, 0.1):
+        shift = along * np.tan(np.radians(slant + off))
+        for middle in range(depth):
+            rows = np.round(middle + shift).astype(int)
+            inside = (rows >= 2) & (rows < depth - 1)
+            if inside.sum() > parts * 0.3:
+                best[middle] = max(best[middle], (steps[rows[inside], np.flatnonzero(inside)] >= 4).mean())
+    found = -1
+    for middle in range(depth):
+        if best[middle] >= 0.65:
+            if found >= 0 and np.median(profile[:max(1, found)]) < 200:  # not the lid outside it: print
+                break
+            found = middle
+        elif middle - found > 3:
+            break
+    return found + 3 if found >= 0 else 0
+
+
+RIM_STEP = 12        # brightness jump that ends a line lying along a border
+RIM_PARTS = 48       # places along a side where the line's width is read
+
+
+def edgeLine(side, reach):
+    """The thin line a border of a page leaves, the lid or the paper's shadow. side is indexed [depth, along
+    the side]. Its width is read all along the side: a line that widens means the page lies crooked.
+    Returns (slant in degrees, None when it cannot be told; weight; places along; widths), or None."""
+    length = side.shape[1]
+    profile = np.stack([np.median(side[:reach + 1, i * length // RIM_PARTS:(i + 1) * length // RIM_PARTS], 1)
+                        for i in range(RIM_PARTS)], 1).astype(np.float32)
+    jumps = np.abs(np.diff(profile, axis=0)) > RIM_STEP
+    widths = np.zeros(RIM_PARTS)
+    for i in range(RIM_PARTS):
+        found = np.flatnonzero(jumps[:, i])
+        if len(found):
+            end = found[0]
+            for depth in found[1:]:
+                if depth - end > 3:
+                    break
+                end = depth
+            if end + 1 <= reach - 2:  # anything deeper is the picture, not a line along the border
+                widths[i] = end + 1
+    if (widths > 0).sum() < 8:
+        return None
+    along = (np.arange(RIM_PARTS) + 0.5) * length / RIM_PARTS
+    best = None
+    for slant in np.arange(-1.5, 1.501, 0.02):  # widths = max(0, offset + slope * along)
+        slope = np.tan(np.radians(slant))
+        offsets = widths - slope * along
+        errors = np.minimum(np.abs(widths - np.maximum(0, offsets[:, None] + slope * along)), 4).mean(1)
+        pick = int(errors.argmin())
+        score = errors[pick] + 0.002 * abs(slant)  # a level line wins a tie
+        if best is None or score < best[0]:
+            best = score, float(slant), float(errors[pick]), np.maximum(0, offsets[pick] + slope * along)
+    _, slant, error, fitted = best
+    on = (widths > 0) & (np.abs(widths - fitted) <= 1.5)
+    told = error <= 0.6 and on.sum() >= 8
+    if told and abs(slant) >= TILT_MIN_APPLIED:
+        # a slant must run a long way and show as a line that really gets wider, by about what the slant says:
+        # print dots, or a short stretch of something else near one end, would otherwise pass for one
+        order = np.argsort(fitted[on], kind="stable")
+        third = len(order) // 3
+        seen, meant = (values[order][-third:].mean() - values[order][:third].mean()
+                       for values in (widths[on], fitted[on]))
+        told = np.ptp(along[on]) >= 0.4 * length and seen >= max(0.5, 0.6 * meant)
+    if told:
+        weight = on.sum() / (error + 0.2)
+    else:  # no single slant, but it may still be a line to cut
+        slant, weight = None, 0.0
+    return slant, weight, along[widths > 0], widths[widths > 0]
+
+
+def levelPages(pixels):
+    """A spread whose two pages lie at different angles. Each page is turned by itself about the fold, cut
+    at its own measured edges and set level with the other by the print that crosses the fold. None when
+    one turn serves both pages."""
+    height, width = pixels.shape[:2]
+    if width <= height * 1.5:
+        return None
+    scale = min(1.0, WORK_SIDE / width)
+    work = cv2.resize(pixels, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else pixels
+    fold = width // 2
+    printed = [measureTilt(work[:, :work.shape[1] // 2, :3]), measureTilt(work[:, work.shape[1] // 2:, :3])]
+    debugNote(f"two-page check: left page tilt {printed[0]:.2f}, right page tilt {printed[1]:.2f} by the print")
+    gray = cv2.cvtColor(pixels, cv2.COLOR_RGB2GRAY)
+    booklet = BOOKLET_SHAPE[0] <= width / height <= BOOKLET_SHAPE[1]
+    reach = max(8, round(height * 0.012))
+    lines, angles = [], []  # per page: the lines along its top, bottom and outer side
+    for number, page in enumerate((gray[:, :fold], gray[:, fold:])):
+        outward = page.T if number == 0 else page.T[::-1]
+        found = [edgeLine(side, reach) if booklet else None for side in (page, page[::-1], outward)]
+        signs = (1, -1, -1 if number == 0 else 1)
+        seen = [(sign * line[0], line[1]) for sign, line in zip(signs, found) if line and line[0] is not None]
+        angle = printed[number]
+        if abs(angle) < 0.2 and seen:  # no long print to go by: the lines along the border tell the slant
+            angle = sum(slant * weight for slant, weight in seen) / sum(weight for _, weight in seen)
+        for name, line in zip(("top", "bottom", "outer side"), found):
+            if line:
+                slant = "no single slant" if line[0] is None else f"slant {line[0]:.2f}"
+                debugNote(f"{'left' if number == 0 else 'right'} page, {name}: line up to "
+                          f"{line[3].max():.0f} px wide, {slant}")
+        lines.append(found)
+        angles.append(angle if abs(angle) >= TILT_MIN_APPLIED else 0.0)
+    nothing = not any(line for found in lines for line in found)
+    largest = max(map(abs, angles))
+    if largest >= SPREAD_MAX_TILT or nothing and (abs(printed[0] - printed[1]) <= SPREAD_DISAGREE or largest < 0.2):
+        debugNote("pages not levelled separately")
+        return None
+    debugNote(f"pages turned: left {angles[0]:.2f}, right {angles[1]:.2f}")
+    debugStep("split into two pages", pixels, [(0, 0, fold - 2, height), (fold + 2, 0, width, height)])
+    matrices = [cv2.getRotationMatrix2D((fold, height / 2), angle, 1) for angle in angles]
+    edges = []  # per page: its outer side, top and bottom, as they lie after the turn
+    for number, (angle, matrix) in enumerate(zip(angles, matrices)):
+        page = gray[:, :fold] if number == 0 else gray[:, fold:]
+        outer = stripDepth(page.T if number == 0 else page.T[::-1], -angle if number == 0 else angle)
+        top, bottom = stripDepth(page, angle), stripDepth(page[::-1], -angle)
+        middle = fold / 2 if number == 0 else fold + (width - fold) / 2
+        top = int(np.ceil(matrix[1] @ (middle, top, 1)))
+        under = int(np.floor(matrix[1] @ (middle, height - bottom, 1)))
+        # the thin lines, followed through the turn: whatever is left of them is cut
+        start = 0 if number == 0 else fold
+        for side, line in enumerate(lines[number]):
+            if not line:
+                continue
+            along, deep, ones = line[2], line[3], np.ones_like(line[2])
+            if side == 0:
+                depths = matrix[1] @ np.stack([start + along, deep, ones])
+            elif side == 1:
+                depths = height - matrix[1] @ np.stack([start + along, height - deep, ones])
+            else:
+                columns = matrix[0] @ np.stack([deep if number == 0 else width - deep, along, ones])
+                depths = columns if number == 0 else width - columns
+            # turned level, a real line lies at one depth; readings elsewhere are the picture
+            depths = depths[np.abs(depths - np.median(depths)) <= 2]
+            if len(depths) < 8:
+                continue
+            cut = int(np.ceil(depths.max()))
+            if cut <= 0:  # the turn alone takes it out of the picture
+                continue
+            debugNote(f"line cut {cut} px from the {'left' if number == 0 else 'right'} page's "
+                      f"{('top', 'bottom', 'outer side')[side]}")
+            if side == 0:
+                top = max(top, cut)
+            elif side == 1:
+                under = min(under, height - cut)
+            else:
+                outer = max(outer, cut)
+        edges.append((outer, top, under))
+
+    def turned(number, lower, first, rows):
+        """One page after its turn, moved down by lower rows, showing rows of the result from first, and where
+        it holds picture: not beyond the scan, not past the page's own edges."""
+        left, right = (edges[0][0], fold) if number == 0 else (fold, width - edges[1][0])
+        matrix = matrices[number].copy()
+        matrix[0, 2] -= left
+        matrix[1, 2] += lower - first
+        size = (right - left, rows)
+        page = cv2.warpAffine(pixels, matrix, size, flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
+        real = cv2.warpAffine(np.ones((height, width), np.uint8), matrix, size, flags=cv2.INTER_NEAREST,
+                              borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        real = cv2.erode(real, np.ones((3, 3), np.uint8), iterations=2).astype(bool)
+        real[:max(0, edges[number][1] + lower - first)] = False
+        real[max(0, edges[number][2] + lower - first):] = False
+        return page, real
+
+    debugNote(f"border strips (outer side, top, bottom after the turn): left {edges[0]}, right {edges[1]}")
+    trial = np.hstack([turned(number, 0, 0, height)[0] for number in (0, 1)])
+    across = fold - edges[0][0]
+    debugStep("each page turned, border strips", trial, [(0, edges[0][1], across, edges[0][2]),
+                                                         (across, edges[1][1], trial.shape[1], edges[1][2])])
+    step = foldStep(cv2.cvtColor(trial, cv2.COLOR_RGB2GRAY))
+    first = min(edges[0][1] + step, edges[1][1])
+    last = max(edges[0][2] + step, edges[1][2])
+    built = [turned(0, step, first, last - first), turned(1, 0, first, last - first)]
+    pages, real = [page for page, _ in built], np.hstack([mask for _, mask in built])
+    debugNote(f"left page moved down {step} px to meet the right one")
+    joined = np.hstack(pages)
+
+    def tidy(result):
+        inner = trimSliver(cv2.cvtColor(result[..., :3], cv2.COLOR_RGB2GRAY))
+        if inner == (0, 0, result.shape[1], result.shape[0]):
+            return result
+        debugStep("thin bright edge lines", result, [inner])
+        return result[inner[1]:inner[3], inner[0]:inner[2]].copy()
+
+    if CROP_GAPS:
+        # the largest square-cornered part with picture everywhere: the side with most gap goes first
+        left, top, right, bottom = 0, 0, real.shape[1], real.shape[0]
+        missing = ~real
+        rowsOut, columnsOut = missing[:, left:right].sum(1), missing[top:bottom].sum(0)
+        while right - left > width * 0.05 and bottom - top > height * 0.05:
+            counts = (rowsOut[top], rowsOut[bottom - 1], columnsOut[left], columnsOut[right - 1])
+            worst = int(np.argmax(counts))
+            if counts[worst] == 0:
+                break
+            if worst == 0:
+                columnsOut[left:right] -= missing[top, left:right]
+                top += 1
+            elif worst == 1:
+                bottom -= 1
+                columnsOut[left:right] -= missing[bottom, left:right]
+            elif worst == 2:
+                rowsOut[top:bottom] -= missing[top:bottom, left]
+                left += 1
+            else:
+                right -= 1
+                rowsOut[top:bottom] -= missing[top:bottom, right]
+        debugNote(f"gaps cropped: {left} px left, {top} top, {real.shape[1] - right} right, {real.shape[0] - bottom} bottom")
+        debugStep("pages aligned on the common print", joined, [(left, top, right, bottom)])
+        return tidy(joined[top:bottom, left:right].copy())
+    joined[~real] = 255  # no picture there: white paper
+    debugStep("pages aligned on the common print, gaps left white", joined)
+    pages = [joined[:, :pages[0].shape[1]], joined[:, pages[0].shape[1]:]]
+    spans = [(edges[0][1] + step - first, edges[0][2] + step - first), (edges[1][1] - first, edges[1][2] - first)]
+
+    def blank(row):
+        """Whether no page that really reaches this row has print in it."""
+        return all(page[row, ..., :3].min() > 200 for page, (upper, under) in zip(pages, spans)
+                   if upper <= row < under)
+
+    # where one page overhangs the other, blank paper is trimmed; print is kept
+    upper, under = 0, last - first
+    while upper < max(span[0] for span in spans) and blank(upper):
+        upper += 1
+    while under > min(span[1] for span in spans) and blank(under - 1):
+        under -= 1
+    debugStep("blank overhang trimmed", joined, [(0, upper, width, under)])
+    return tidy(joined[upper:under].copy())
+
+
+EDGE_BLEND_MAX = 8               # px at full size: how far the item's edge and the white lid can run together
+
+
+def trimEdgeBlend(gray, box, lid):
+    """box drawn in past the soft edge a scan leaves where the item's cut meets the white lid: a few pixels
+    that are neither, seen as a thin pale line round a dark print, or as a thin dark shadow line round a pale
+    one. A real edge falls away steeply: a slow fade just inside it is the print, and stays."""
+    left, top, right, bottom = box
+    inside = gray[top:bottom, left:right]
+    cuts = []
+    for side in (inside, inside[::-1], inside.T, inside.T[::-1]):
+        depth, length, parts = EDGE_BLEND_MAX * 3, side.shape[1], 200
+        cut = 0
+        if side.shape[0] > depth and length >= parts:
+            profile = np.stack([np.median(side[:depth, i * length // parts:(i + 1) * length // parts], 1)
+                                for i in range(parts)], 1).astype(np.float32)
+            body = np.median(profile[EDGE_BLEND_MAX + 4:], 0)
+            steep = np.zeros_like(profile, bool)
+            steep[:-1] = profile[:-1] - profile[1:] >= np.maximum(3, 0.05 * (lid - body))
+            pale = (profile - body > np.maximum(12, 0.12 * (lid - body))) & steep
+            run = np.argmin(pale, axis=0)  # pale pixels in a row from the border
+            judged = (lid - body > 60) & ~pale.all(0) & (run <= EDGE_BLEND_MAX)
+            if judged.mean() >= 0.1:
+                widest = int(np.percentile(run[judged], 95))
+                cut = widest + 1 if widest else 0
+            # the dark shadow of a pale item's cut: a thin line, with the item's own pale body just inside it
+            dark = profile[:EDGE_BLEND_MAX + 1] < (body - 40)
+            shadow = dark.any(0) & (body > lid - 70) & ~(profile[EDGE_BLEND_MAX + 1:EDGE_BLEND_MAX + 5] < body - 25).any(0)
+            if shadow.mean() >= 0.5:
+                deepest = np.where(dark[:, shadow], np.arange(EDGE_BLEND_MAX + 1)[:, None], -1).max(0)
+                cut = max(cut, int(np.percentile(deepest, 95)) + 1)
+        cuts.append(cut)
+    debugNote(f"soft edge cut further (top, bottom, left, right): {cuts} px")
+    return left + cuts[2], top + cuts[0], right - cuts[3], bottom - cuts[1]
+
+
+BAR_DEPTH = 0.015                 # of the picture: the widest blank bar looked for beside a straight print edge
+
+
+def trimSideBars(gray, box, lid):
+    """box drawn in past a narrow blank bar lying between a border and a straight edge of print or paper.
+    The edge may be slanted, so the bar widens: the whole of it goes. Print inside the bar keeps it."""
+    left, top, right, bottom = box
+    inside = gray[top:bottom, left:right]
+    cuts = []
+    for side in (inside, inside[::-1], inside.T, inside.T[::-1]):
+        depth = min(90, round(side.shape[0] * BAR_DEPTH))
+        length, parts = side.shape[1], 200
+        cut = 0
+        if lid > 215 and depth > 6 and side.shape[0] > depth + 12 and length >= parts:
+            profile = np.stack([np.median(side[:depth + 12, i * length // parts:(i + 1) * length // parts], 1)
+                                for i in range(parts)], 1)
+            dark = profile < min(200, lid - 45)
+            dark[:3] = False  # the scanner's own hairline right at the border
+            first = np.where(dark.any(0), dark.argmax(0), depth + 12)
+            x = np.flatnonzero((first > 3) & (first < depth))
+            if len(x) >= parts // 4 and np.mean(first == 3) < 0.1:
+                y = first[x].astype(np.float64)
+                pairs = np.random.default_rng(0).integers(0, len(x), (600, 2))
+                pairs = pairs[np.abs(x[pairs[:, 1]] - x[pairs[:, 0]]) > parts // 10]
+                slopes = (y[pairs[:, 1]] - y[pairs[:, 0]]) / (x[pairs[:, 1]] - x[pairs[:, 0]])
+                offsets = y[pairs[:, 0]] - slopes * x[pairs[:, 0]]
+                # steeper than 1 degree is no edge of a levelled item
+                keep = np.abs(slopes) <= np.tan(np.radians(1.0)) * length / parts
+                slopes, offsets = slopes[keep], offsets[keep]
+                if len(slopes):
+                    fits = np.abs(y[None] - slopes[:, None] * x[None] - offsets[:, None]) <= 2.5
+                    best = int(fits.sum(1).argmax())
+                    on = x[fits[best]]
+                    line = slopes[best] * np.arange(parts) + offsets[best]
+                    printed = np.mean(first < np.minimum(line - 4, depth))
+                    if len(on) >= parts // 4 and printed < 0.04:
+                        edge = first[on]
+                        # a thin line with paper behind it: that is the edge of the sheet, it goes as well
+                        behind = np.array([np.argmin(dark[f:f + 12, i]) for f, i in zip(edge, on)])
+                        width = int(np.percentile(behind[behind > 0], 90)) + 1 if np.median(behind) > 0 else 0
+                        cut = min(depth, int(np.ceil(max(line[0], line[-1])))) + width
+        cuts.append(cut)
+    debugNote(f"blank bar beside a straight edge cut (top, bottom, left, right): {cuts} px")
+    return left + cuts[2], top + cuts[0], right - cuts[3], bottom - cuts[1]
+
+
+def trimSliver(gray):
+    """(left, top, right, bottom) inside a hairline of lid along a border: a few pixels brighter than what
+    lies just inside them, along a good part of the side, even a slanted or broken one."""
+    cuts = []
+    for side in (gray, gray[::-1], gray.T, gray.T[::-1]):
+        length, parts, cut = side.shape[1], 40, 0
+        if side.shape[0] > 48 and length >= 200:
+            profile = np.stack([np.median(side[:20, i * length // parts:(i + 1) * length // parts], 1)
+                                for i in range(parts)], 1).astype(np.float32)
+            body = np.stack([np.median(profile[d + 3:d + 9], 0) for d in range(10)])
+            line = profile[:10] - body > 18
+            # a line only shows where the picture beside it is dark: there it must run along most of the side
+            seen = body < 200
+            share = [max(np.mean(line[d]), np.sum(line[d] & seen[d]) / max(1, np.sum(seen[d]))
+                         if np.sum(seen[d]) >= 3 else 0) for d in range(10)]
+            starts = [d for d in range(2) if share[d] >= (0.2 if np.mean(line[d]) >= 0.2 else 0.6)]
+            if starts:
+                end = starts[0]
+                while end < 8 and share[end] >= 0.15:
+                    end += 1
+                cut = end if end < 8 else 0  # deeper than this it is no line but part of the picture
+        cuts.append(cut)
+    debugNote(f"thin bright edge lines cut (top, bottom, left, right): {cuts} px")
+    return cuts[2], cuts[0], gray.shape[1] - cuts[3], gray.shape[0] - cuts[1]
+
+
+WEDGE_REACH = 0.012              # of the shorter side: a flat border deeper than this is a margin, not a leftover
+
+
+def flatWedge(side, reach):
+    """Depth of a flat one-colour strip that widens in a straight line along a border (side is indexed [depth,
+    along it]): the fill an earlier turn or skew left behind. No scanner lid and no print is that even.
+    0 when there is none."""
+    band = side[:reach].astype(np.int16)
+    length = band.shape[1]
+    colours, counts = np.unique(band[0], axis=0, return_counts=True)
+    same = (np.abs(band - colours[counts.argmax()]) <= 5).all(2)  # a resaved JPEG blurs the fill a little
+    depth = np.where(same.all(0), reach, same.argmin(0))
+    along = np.flatnonzero((depth > 0) & (depth < reach))
+    if len(along) < 0.2 * length or np.ptp(along) < 0.25 * length or depth[along].max() < 4:
+        return 0
+    slope, offset = np.polyfit(along, depth[along], 1)
+    on = np.abs(depth[along] - slope * along - offset) <= 1.5
+    if on.mean() < 0.9 or not np.tan(np.radians(0.15)) <= abs(slope) <= np.tan(np.radians(3)):
+        return 0
+    return int(depth[along][on].max())  # off the line is the picture, not the wedge
+
+
+def stripToPrint(side, reach):
+    """Rows from a border to where the print starts, in the places where a grey strip shows against it."""
+    length, parts = side.shape[1], 100
+    profile = np.stack([np.median(side[:reach + 8, i * length // parts:(i + 1) * length // parts], 1)
+                        for i in range(parts)], 1)
+    body = np.median(profile[reach:], 0)
+    away = np.abs(profile - body).sum(2)
+    edge = profile[0]
+    judged = (np.ptp(edge, axis=1) <= 20) & (edge.mean(1) > 100) & (away[0] > 60)
+    near = away[:reach] <= 0.4 * away[0]
+    held = near[:-2] & near[1:-1] & near[2:]  # the print holds for three rows
+    found = judged & held.any(0)
+    if found.sum() < 0.1 * parts:
+        return 0
+    # the strip ends on a straight line, even a slanted one: depths off that line are the artwork
+    along, depth = np.flatnonzero(found), held.argmax(0)[found]
+    first, second = np.triu_indices(len(along), 1)
+    slope = np.median((depth[second] - depth[first]) / (along[second] - along[first]))
+    off = depth - slope * along
+    return int(depth[np.abs(off - np.median(off)) <= 3].max(initial=-2)) + 2  # and the soft rim
+
+
+def blankWedgeBox(rgb):
+    """(left, top, right, bottom) inside what an earlier turn or skew of this picture left along its borders,
+    or None when it carries no such wedge."""
+    height, width = rgb.shape[:2]
+    reach = max(8, round(min(height, width) * WEDGE_REACH))
+    if min(height, width) < 8 * reach:
+        return None
+    turned = rgb.transpose(1, 0, 2)
+    sides = rgb, rgb[::-1], turned, turned[::-1]
+    wedges = [flatWedge(side, reach) for side in sides]
+    if not any(wedges):
+        return None
+    top, bottom, left, right = [max(wedge, stripToPrint(side, reach)) for wedge, side in zip(wedges, sides)]
+    debugNote(f"blank wedges left by an earlier turn: {wedges} px; cut (top, bottom, left, right): "
+              f"{[top, bottom, left, right]} px")
+    return left, top, width - right, height - bottom
+
+
+STRIP_DEEPEST = 0.01             # of the side across: a thin strip of lid along a border is no deeper than this
+STRIP_UNEVEN = 3                 # px of change along a side before its strip is straightened, not just cut
+
+
+def stripProfile(side, cap):
+    """Depth, all along a border, of the thin strip of lid on it (side is indexed [depth, along it, channel]).
+    Zeros when there is none, None when lid reaches deeper than a strip, as round an item not yet cut out."""
+    length = side.shape[1]
+    band = side[:cap + 12].astype(np.float32)
+    lid, body = band[0], np.median(band[cap:], 0)
+    bright = (lid.mean(1) >= 130) & (np.ptp(lid, axis=1) <= 30)
+    judged = bright & (np.abs(lid - body).sum(1) > 60)
+    inside = np.abs(band - body).sum(2) < np.abs(band - lid).sum(2)  # nearer to the print than to the lid
+    depth = np.where(inside.any(0), inside.argmax(0), cap + 12)
+    none = np.zeros(length)
+    if judged.mean() < 0.4:
+        return none
+    if np.mean(depth[judged] > cap) > 0.2:
+        return None
+    # a strip changes gently: far deeper than usual is pale print running off the edge
+    judged &= depth <= min(cap, 2 * np.median(depth[judged]) + 8)
+    places, spots = [], []
+    for part in np.array_split(np.arange(length), 200):
+        here = part[judged[part]]
+        if len(here) >= 5:
+            places.append(here.mean())
+            spots.append(np.median(depth[here]))
+    if len(spots) < 20 or np.mean(np.array(spots) >= 1) < 0.9:
+        return none
+    padded = np.pad(spots, 12, mode="edge")  # wide enough to pass over a short stretch of something pale
+    smooth = np.median([padded[i:i + len(spots)] for i in range(25)], 0)
+    return np.interp(np.arange(length), places, smooth) + 2  # and the soft rim
+
+
+def unevenStrips(rgb):
+    """[top, bottom, left, right] strip depths of a picture already cut down to thin, uneven strips of lid,
+    or None when it is not one."""
+    height, width = rgb.shape[:2]
+    if min(height, width) < 800:
+        return None
+    turned = rgb.transpose(1, 0, 2)
+    profiles = []
+    for side in (rgb, rgb[::-1], turned, turned[::-1]):
+        profile = stripProfile(side, round(min(height, width) * STRIP_DEEPEST))
+        if profile is None:
+            return None
+        profiles.append(profile)
+    if max(np.ptp(profile) for profile in profiles) < STRIP_UNEVEN:
+        return None
+    return profiles
+
+
+def straightenStrips(pixels, profiles):
+    """(pixels, box): every strip cut along its own uneven edge, the few pixels' difference stretched out, so
+    no print is cut away to make the edge straight."""
+    height, width = pixels.shape[:2]
+    top, bottom, left, right = profiles
+    box = (int(round(np.median(left))), int(round(np.median(top))),
+           width - int(round(np.median(right))), height - int(round(np.median(bottom))))
+    columns, rows = box[2] - box[0], box[3] - box[1]
+    x, y = np.linspace(0, 1, columns, dtype=np.float32), np.linspace(0, 1, rows, dtype=np.float32)
+    at = lambda profile, share: np.interp(share * (len(profile) - 1), np.arange(len(profile)), profile).astype(np.float32)
+    start, end = at(left, y), width - 1 - at(right, y)
+    mapX = start[:, None] + x[None] * (end - start)[:, None]
+    start, end = at(top, x), height - 1 - at(bottom, x)
+    mapY = start[None] + y[:, None] * (end - start)[None]
+    result = cv2.remap(pixels, mapX, mapY, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    debugNote("uneven strips straightened and cut; depth from-to (top, bottom, left, right): "
+              + ", ".join(f"{profile.min():.0f}-{profile.max():.0f}" for profile in profiles) + " px")
+    return result, box
+
+
+def thinStrips(rgb, cuts):
+    """unevenStrips held to what the straight cut would take: cuts is that cut's [top, bottom, left, right]. A
+    side it leaves alone is not touched and no strip is followed deeper than it cuts. None when the straight
+    cut is no thin trim, or following the strips would not keep more of the print."""
+    if not any(cuts) or max(cuts) > min(rgb.shape[:2]) * STRIP_DEEPEST:
+        return None
+    profiles = unevenStrips(rgb)
+    if not profiles:
+        return None
+    profiles = [np.minimum(profile, cut) for profile, cut in zip(profiles, cuts)]
+    saved = [cut - np.median(profile) for cut, profile in zip(cuts, profiles) if profile.any()]
+    return profiles if sum(saved) >= 4 else None
+
+
+CRISP_REACH = 20                 # px: the widest blank strip measured exactly
+
+
+def crispStrips(rgb):
+    """Per side (top, bottom, left, right), the exact width of a white strip that stops dead at the print, or
+    None. No shadow, no grey rim: the cut of such a side need not go any deeper."""
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    widths = []
+    for side in (gray, gray[::-1], gray.T, gray.T[::-1]):
+        band = side[:CRISP_REACH + 10].astype(np.int16)
+        if len(band) < CRISP_REACH + 10:
+            widths.append(None)
+            continue
+        run = (band >= 200).argmin(0)  # leading white pixels; 0 also when there is none or no end
+        along = np.arange(band.shape[1])
+        run = np.minimum(run, CRISP_REACH)
+        sharp = (run > 0) & (run < CRISP_REACH) & (band[run + 1, along] < 225)
+        sharp &= np.abs(band[run + 1, along] - band[run + 9, along]) <= 25  # print goes on: not a thin rim
+        if sharp.mean() < 0.15:
+            widths.append(None)
+            continue
+        middle = np.median(run[sharp])
+        near = np.abs(run[sharp] - middle) <= 1
+        widths.append(int(np.ceil(np.percentile(run[sharp][near], 90))) if near.mean() >= 0.85 else None)
+    return widths
+
+
+def keepToCrispStrips(rgb, box):
+    """box, pulled back out on the sides where it was cut deeper than a crisp white strip is wide."""
+    height, width = rgb.shape[:2]
+    top, bottom, left, right = crispStrips(rgb)
+    return (box[0] if left is None else min(box[0], left), box[1] if top is None else min(box[1], top),
+            box[2] if right is None else max(box[2], width - right),
+            box[3] if bottom is None else max(box[3], height - bottom))
+
+
+def processImage(upright, scanned, level, crop):
+    """(result, box) for one upright picture; (None, box) when there was nothing to change."""
+    worth = crop and (scanned or max(upright.size) >= MIN_PICTURE_SIDE)  # a small web cover is left as it is
+    inner = blankWedgeBox(np.asarray(upright.convert("RGB"))) if worth else None
+    if inner:
+        debugStep("leftovers of an earlier turn cut", upright.convert("RGB"), [inner])
+        piece = upright.crop(inner)
+        result, box = processPicture(piece, scanned, level, crop)
+        left, top = inner[:2]
+        return (piece if result is None else result), (box[0] + left, box[1] + top, box[2] + left, box[3] + top)
+    result, box = processPicture(upright, scanned, level, crop)
+    if scanned or not (worth and level) or result is None or result.mode not in {"RGB", "RGBA", "L"}:
+        return result, box
+    width, height = upright.size
+    cuts = [box[1], height - box[3], box[0], width - box[2]]  # top, bottom, left, right
+    if min(cuts) < 0 or result.tobytes() != upright.crop(box).tobytes():
+        return result, box  # turned or joined: more was done than a straight cut
+    profiles = thinStrips(np.asarray(upright.convert("RGB")), cuts)
+    if not profiles:
+        return result, box
+    pixels, kept = straightenStrips(np.asarray(upright.convert(result.mode)), profiles)
+    piece = Image.fromarray(pixels)
+    # a side with no strip to follow keeps at most its faint hairline cut
+    full = (0, 0, *piece.size)
+    sliver = trimSliver(np.asarray(piece.convert("L")))
+    sides = (profiles[2], cuts[2]), (profiles[0], cuts[0]), (profiles[3], cuts[3]), (profiles[1], cuts[1])
+    finish = [whole if strip.any() else max(whole - cut, min(whole + cut, found))
+              for found, whole, (strip, cut) in zip(sliver, full, sides)]
+    piece = piece.crop(tuple(finish)) if tuple(finish) != full else piece
+    debugStep("uneven strips straightened and cut", piece.convert("RGB"))
+    return piece, kept
+
+
+def processPicture(upright, scanned, level, crop):
+    """processImage for a picture without leftovers along its borders."""
+    if not level and not crop:
+        return None, (0, 0, *upright.size)
+    rgb = np.asarray(upright.convert("RGB"))
+    photo = findEmbeddedPhoto(rgb) if crop and not scanned else None
+    if photo:  # a screenshot: the photo in it is all there is to keep, as it is
+        debugStep("photo in a screenshot", upright.convert("RGB"), [photo])
+        return upright.crop(photo), photo
+    angle, _, _, box, paper, skew = analyzeImage(rgb, scanned, level, crop)
+    changed = angle or skew or box != (0, 0, *upright.size)
+    if angle or skew:
+        if paper and upright.mode != "L":  # greyscale scans stay greyscale
+            upright = upright.convert("RGB")
+        elif upright.mode not in {"RGB", "RGBA", "L"}:
+            upright = upright.convert("RGBA" if "transparency" in upright.info else "RGB")
+        upright = Image.fromarray(straightenImage(np.asarray(upright), angle, paper, skew))
+        debugStep(f"full size turned {angle}", upright)
+    if scanned and crop and paper is not None and not isinstance(paper, DiscFill):
+        gray = np.asarray(upright.convert("L"))
+        box = trimEdgeBlend(gray, trimSideBars(gray, box, float(np.mean(paper))), float(np.mean(paper)))
+        if not (angle or skew):
+            kept = keepToCrispStrips(rgb, box)
+            if kept != box:
+                debugNote(f"crisp white strip: cut no deeper than it, {box} becomes {kept}")
+                box = kept
+        changed = bool(angle or skew) or box != (0, 0, *upright.size)
+    if debugRecording():
+        debugStep("full size crop", upright.convert("RGB"), [box])
+    result = upright.crop(box) if box != (0, 0, *upright.size) else upright
+    booklet = BOOKLET_SHAPE[0] <= result.width / result.height <= BOOKLET_SHAPE[1]
+    if level and (booklet or not scanned and not angle and not skew) and result.mode in {"RGB", "RGBA"}:
+        pages = levelPages(np.asarray(result))
+        if pages is not None:
+            result, changed = Image.fromarray(pages), True
+    if level and scanned and not isinstance(paper, DiscFill):
+        turn = findTurn(np.asarray(result.convert("RGB")))
+        if turn:
+            if result.mode not in {"RGB", "RGBA", "L"}:
+                result = result.convert("RGB")
+            result = Image.fromarray(turnImage(np.asarray(result), turn))
+            changed = True
+            debugStep(f"turned {turn} so the text reads level", result.convert("RGB"))
+    if crop and not isinstance(paper, DiscFill):
+        inner = trimSliver(np.asarray(result.convert("L")))
+        if inner != (0, 0, *result.size):
+            debugStep("thin bright edge lines", result.convert("RGB"), [inner])
+            result, changed = result.crop(inner), True
+            box = (box[0] + inner[0], box[1] + inner[1], box[0] + inner[2], box[1] + inner[3])
+    return (result, box) if changed else (None, box)
+
+
+def cropOneImage(source, destination, run, level=True, crop=True, split=False):
+    """Returns the crop box, a list of boxes for a split scan, or None when the image had nothing to change.
+    An unchanged image is only copied when it belongs to a mirrored output folder, so that folder stays complete."""
+    with Image.open(source) as original:
+        upright = ImageOps.exif_transpose(original)
+        original.load()
+        scanned = isScan(original)
+        pieces = []
+        if split:
+            whole = upright if upright.mode in {"RGB", "RGBA", "L"} else upright.convert("RGB")
+            pieces = [Image.fromarray(piece) for piece in splitItems(np.asarray(whole))]
+        if not pieces:
+            result, box = processImage(upright, scanned, level, crop)
+            if result is None:
+                if destination != source and destination.parent != source.parent:
+                    UndoBuffer().write(run, destination, lambda partial: shutil.copy2(source, partial))
+                debugFile("result, unchanged", source)
+                return None
+            result.load()
+    if not pieces:
+        UndoBuffer().write(run, destination, lambda partial: saveCroppedImage(result, partial, original))
+        debugFile("result", destination)
+        return box
+    # several items: name_1, name_2 ... (on top of the _Cropped / _Leveled / _Split the plain result would get)
+    boxes = []
+    for number, piece in enumerate(pieces, 1):
+        debugStep(f"item {number} cut out", piece)
+        result, box = processImage(piece, scanned, level, crop)
+        result = piece if result is None else result
+        target = destination.with_name(f"{destination.stem}_{number}{destination.suffix}")
+        UndoBuffer().write(run, target, lambda partial: saveCroppedImage(result, partial, original))
+        debugFile(f"result of item {number}", target)
+        boxes.append(box)
+    if destination == source:  # Replace: the parts take the original's place
+        UndoBuffer().remove(run, source)
+    return boxes
+
+
+WORKERS_MAX = 8
+MEGAPIXELS_AT_ONCE = 300         # decoded pictures held together; a larger one runs alone
+
+
+def cropAutoCropBars(jobs, report, shouldStop, device=None, level=True, crop=True, split=False, active=None,
+                     debug=False, cropGaps=True):
+    """report(done, total, label, box_or_None_or_Exception); active([labels in work]). Returns the run log path."""
+    global CROP_GAPS
+    CROP_GAPS = cropGaps  # one run at a time
+    logPath = createAutoCropBarsLogPath("run")
+    run = uuid.uuid4().hex
+    deviceLine = chooseWarpDevice(len(jobs))
+    if device:
+        device(deviceLine)
+    workers = max(1, min(len(jobs), WORKERS_MAX, os.cpu_count() or 1))
+    free, busy, done = threading.Condition(), {}, [0]
+    started = time.perf_counter()
+    with logPath.open("w", encoding="utf-8") as log:
+        log.write(f"{PRODUCT} v{VERSION}\nAuto-level: {level}  Crop: {crop}  Split: {split}\nImages: {len(jobs)}"
+                  f"  at once: {workers}\n{deviceLine}\n")
+
+        def one(job):
+            source, destination, label = job
+            try:
+                with Image.open(source) as image:
+                    size = min(MEGAPIXELS_AT_ONCE, image.width * image.height / 1e6)
+            except Exception:
+                size = 0
+            with free:
+                free.wait_for(lambda: sum(busy.values()) + size <= MEGAPIXELS_AT_ONCE or shouldStop())
+                if shouldStop():
+                    return
+                busy[label] = size
+                if active:
+                    active(list(busy))
+            began, detail = time.perf_counter(), ""
+            try:
+                if debug:
+                    record = debugging.record = DebugRecord(source)
+                    with Image.open(source) as image:
+                        record.note(f"{PRODUCT} v{VERSION}\n       {source}\n       {image.width}x{image.height}, "
+                                    f"dpi {image.info.get('dpi')}, scan: {isScan(image)}\n       Auto-level: {level}"
+                                    f"  Crop: {crop}  Split: {split}  Replace: {destination == source}  Crop gaps: {cropGaps}"
+                                    f"\n       {deviceLine}")
+                    debugFile("original", source)
+                outcome = cropOneImage(source, destination, run, level, crop, split)
+                line = f"{'CHANGED ' + str(outcome) if outcome else 'UNCHANGED'}\t{source} -> {destination}"
+            except Exception as error:  # one broken file must not stop the batch
+                outcome = error
+                line, detail = f"ERROR {error}\t{source}", "\n" + traceback.format_exc()
+            record = debugRecording()
+            if record:
+                record.note(f"{line}{detail}\n       {time.perf_counter() - began:.1f}s")
+                record.log.close()
+                line += f"\tdebug: {record.folder}"
+                debugging.record = None
+            with free:
+                busy.pop(label)
+                done[0] += 1
+                log.write(f"{line}\t{time.perf_counter() - began:.1f}s{detail}\n")
+                log.flush()
+                if active:
+                    active(list(busy))
+                report(done[0], len(jobs), label, outcome)
+                free.notify_all()
+
+        with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+            list(pool.map(one, jobs))
+        log.write(f"{'Stopped by user' if shouldStop() else 'Done'} in {time.perf_counter() - started:.1f}s\n")
+    return logPath
+
+
+FOLDER_ICON_SVG = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#EAECEF" '
+                   b'stroke-width="1.5" stroke-linejoin="round"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 '
+                   b'1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>')
+
+STYLESHEET = """
+* { font-family: "Atkinson Hyperlegible Next", Inter, "Segoe UI", sans-serif; font-size: 14px; color: #EAECEF; }
+QWidget#canvas { background: #0B0E11; }
+QFrame#card { background: #1E2329; border-radius: 12px; }
+QLabel#title { font-size: 20px; font-weight: 600; color: #FFFFFF; }
+QLabel#muted { color: #848E9C; font-size: 13px; }
+QLabel#path, QLabel#numbers { font-family: "JetBrains Mono", Consolas, monospace; font-size: 13px; }
+QPushButton { background: #1E2329; border: 1px solid #474D57; border-radius: 6px; padding: 0 16px; min-height: 40px; font-weight: 600; }
+QPushButton:hover { border-color: #848E9C; }
+QPushButton:focus { border-color: #3B82F6; }
+QPushButton:disabled { color: #848E9C; border-color: #2B3139; }
+QPushButton#primary { background: #C6F432; border-color: #C6F432; color: #181A20; padding: 0 24px; }
+QPushButton#primary:hover, QPushButton#primary:pressed { background: #A9D61C; border-color: #A9D61C; }
+QPushButton#primary:disabled { background: #2F3A14; border-color: #2F3A14; color: #848E9C; }
+QToolButton { background: transparent; border: none; border-radius: 6px; padding: 6px; }
+QToolButton:hover { background: #2B3139; }
+QToolButton:focus { background: #2B3139; }
+QProgressBar { background: #2B3139; border: none; border-radius: 4px; max-height: 8px; }
+QProgressBar::chunk { background: #C6F432; border-radius: 4px; }
+QPlainTextEdit { background: #1E2329; border: none; border-radius: 12px; padding: 12px;
+                 font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px; }
+QScrollBar:vertical { background: transparent; width: 8px; }
+QScrollBar::handle:vertical { background: #474D57; border-radius: 4px; min-height: 24px; }
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: none; height: 0; }
+"""
+
+
+def readSettings():
+    try:
+        return json.loads((findAutoCropBarsDataFolder() / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def writeSettings(settings):
+    findAutoCropBarsDataFolder().mkdir(parents=True, exist_ok=True)
+    (findAutoCropBarsDataFolder() / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+
+
+def runAutoCropBarsWindow(paths=()):
+    from PySide6.QtCore import QByteArray, Qt, QThread, QUrl, Signal
+    from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
+    from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
+                                   QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QToolButton, QVBoxLayout,
+                                   QWidget)
+
+    def openLocation(path):
+        if path.is_file() and os.name == "nt":
+            subprocess.Popen(["explorer", "/select,", str(path)])
+        else:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path if path.is_dir() else path.parent)))
+
+    class PathRow(QWidget):
+        """Folder button placed right before every displayed path (global rule)."""
+        def __init__(self, caption):
+            super().__init__()
+            self.path = None
+            layout = QHBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(8)
+            self.openButton = QToolButton()
+            pixmap = QPixmap()
+            pixmap.loadFromData(QByteArray(FOLDER_ICON_SVG), "SVG")
+            self.openButton.setIcon(QIcon(pixmap))
+            self.openButton.setToolTip(f"Open {caption.lower()} location")
+            self.openButton.setAccessibleName(f"Open {caption.lower()} location")
+            self.openButton.clicked.connect(lambda: self.path and openLocation(self.path))
+            caption_label = QLabel(caption)
+            caption_label.setObjectName("muted")
+            caption_label.setFixedWidth(56)
+            self.text = QLabel()
+            self.text.setObjectName("path")
+            self.text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            for widget in (caption_label, self.openButton):
+                layout.addWidget(widget)
+            layout.addWidget(self.text, 1)
+            self.setVisible(False)
+
+        def show_path(self, path):
+            self.path = path
+            self.text.setText(str(path))
+            self.setVisible(True)
+
+    class CropWorker(QThread):
+        progressed = Signal(int, int, str, object)
+        chosen = Signal(str)
+        working = Signal(list)
+
+        def __init__(self, paths, level, crop, replace, split, debug, cropGaps):
+            super().__init__()
+            self.debug, self.cropGaps = debug, cropGaps
+            self.paths, self.level, self.crop, self.replace, self.split = paths, level, crop, replace, split
+            self.jobs = None
+            self.stopRequested = False
+            self.logPath = None
+
+        def run(self):
+            self.logPath = cropAutoCropBars(self.jobs, self.progressed.emit, lambda: self.stopRequested,
+                                            self.chosen.emit, self.level, self.crop, self.split, self.working.emit,
+                                            self.debug, self.cropGaps)
+
+    class Window(QMainWindow):
+        def __init__(self):
+            super().__init__()
+            self.setWindowTitle(f"{PRODUCT} v{VERSION} - Under construction ⚠️")
+            self.resize(1040, 560)
+            self.setMinimumSize(1040, 420)
+            self.setAcceptDrops(True)
+            self.worker = None
+            self.counts = {}
+            canvas = QWidget()
+            canvas.setObjectName("canvas")
+            self.setCentralWidget(canvas)
+            layout = QVBoxLayout(canvas)
+            layout.setContentsMargins(24, 24, 24, 24)
+            layout.setSpacing(16)
+
+            top = QHBoxLayout()
+            title = QLabel(PRODUCT)
+            title.setObjectName("title")
+            top.addWidget(title)
+            self.device = QLabel()  # beside the title, so it takes no row of its own
+            self.device.setObjectName("muted")
+            self.device.setMinimumWidth(0)
+            top.addWidget(self.device)
+            top.addStretch(1)
+            self.stopButton = QPushButton("Stop")
+            self.stopButton.clicked.connect(self.stop)
+            self.stopButton.setVisible(False)
+            self.chooseButton = QPushButton("Choose folder")
+            self.chooseButton.setObjectName("primary")
+            self.chooseButton.setToolTip("Processes every image in the folder and its subfolders. Without Replace, "
+                                         f"results go to a sibling folder ending in {OUTPUT_SUFFIX}, or {LEVEL_SUFFIX} with Crop off")
+            self.chooseButton.clicked.connect(self.chooseFolder)
+            settings = readSettings()
+            self.levelBox = QCheckBox("Auto-level")
+            self.levelBox.setToolTip("Straighten tilted and skewed scans; turn CDs so their text reads level")
+            self.levelBox.setChecked(settings.get("level", True))
+            self.cropBox = QCheckBox("Crop")
+            self.cropBox.setToolTip("Cut off white strips, bright edge lines and app bars")
+            self.cropBox.setChecked(settings.get("crop", True))
+            self.splitBox = QCheckBox("Split")
+            self.splitBox.setToolTip("Save each separate item on a scan as its own file (name_1, name_2 ...), "
+                                     "levelled and cropped on its own")
+            self.splitBox.setChecked(settings.get("split", False))
+            self.gapsBox = QCheckBox("Crop gaps")
+            self.gapsBox.setToolTip("Turning a page of a booklet spread leaves small corners with no picture. "
+                                    "Checked: crop them off. Unchecked: leave them as white space")
+            self.gapsBox.setChecked(settings.get("gaps", True))
+            self.replaceBox = QCheckBox("Replace")  # never remembered: overwriting is chosen each session
+            self.replaceBox.setToolTip(f"Overwrite the originals. Undo covers the last {UNDO_LIMIT} files only")
+            self.undoButton = QPushButton("Undo")
+            self.undoButton.setToolTip(f"Revert the last run (buffer: {UNDO_LIMIT} files)")
+            self.undoButton.clicked.connect(self.undo)
+            self.debugBox = QCheckBox("Debug")
+            self.debugBox.setToolTip("Save every step as a picture, with a log, in a folder named after the image, "
+                                     "beside it")
+            self.debugBox.setChecked(settings.get("debug", False))
+            for box in (self.levelBox, self.cropBox, self.gapsBox, self.splitBox, self.replaceBox, self.debugBox):
+                top.addWidget(box)
+            for box in (self.levelBox, self.cropBox, self.gapsBox, self.splitBox, self.debugBox):
+                box.toggled.connect(self.saveSettings)
+            top.addWidget(self.undoButton)
+            top.addWidget(self.stopButton)
+            top.addWidget(self.chooseButton)
+            layout.addLayout(top)
+
+            card = QFrame()
+            card.setObjectName("card")
+            cardLayout = QVBoxLayout(card)
+            cardLayout.setContentsMargins(16, 16, 16, 16)
+            cardLayout.setSpacing(12)
+            self.stage = QLabel("Drop images or folders here.")
+            self.progress = QProgressBar()
+            self.progress.setTextVisible(False)
+            self.numbers = QLabel()
+            self.numbers.setObjectName("numbers")
+            self.numbers.setVisible(False)
+            self.sourceRow = PathRow("Source")
+            self.outputRow = PathRow("Output")
+            self.logRow = PathRow("Log")
+            for widget in (self.stage, self.progress, self.numbers, self.sourceRow, self.outputRow, self.logRow):
+                cardLayout.addWidget(widget)
+            layout.addWidget(card)
+
+            self.activity = QPlainTextEdit()
+            self.activity.setReadOnly(True)
+            self.activity.setPlaceholderText("Cropped files appear here")
+            layout.addWidget(self.activity, 1)
+            self.setStyleSheet(STYLESHEET)
+            self.undoButton.setEnabled(UndoBuffer().count() > 0)
+
+        def chooseFolder(self):
+            folder = QFileDialog.getExistingDirectory(self, "Folder with screenshots")
+            if folder:
+                self.start([Path(folder)])
+
+        def dragEnterEvent(self, event):
+            if event.mimeData().hasUrls() and not self.worker:
+                event.acceptProposedAction()
+
+        def dropEvent(self, event):
+            self.start([Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()])
+
+        def saveSettings(self):
+            writeSettings({"level": self.levelBox.isChecked(), "crop": self.cropBox.isChecked(),
+                           "split": self.splitBox.isChecked(), "debug": self.debugBox.isChecked(),
+                           "gaps": self.gapsBox.isChecked()})
+
+        def setBusy(self, busy):
+            for widget in (self.chooseButton, self.levelBox, self.cropBox, self.gapsBox, self.splitBox,
+                           self.replaceBox, self.debugBox):
+                widget.setEnabled(not busy)
+            self.undoButton.setEnabled(not busy and UndoBuffer().count() > 0)
+            self.stopButton.setEnabled(busy)
+            self.stopButton.setVisible(busy)
+
+        def start(self, paths):
+            level, crop, replace = self.levelBox.isChecked(), self.cropBox.isChecked(), self.replaceBox.isChecked()
+            split = self.splitBox.isChecked()
+            if not level and not crop and not split:
+                self.stage.setText("Check Auto-level, Crop or Split first.")
+                return
+            jobs = planAutoCropBarsJobs(paths, replace, crop, level)
+            if not jobs:
+                self.stage.setText("No images found.")
+                return
+            if replace and len(jobs) > UNDO_LIMIT and QMessageBox.warning(
+                    self, PRODUCT, f"Replace {len(jobs)} originals?\n\nUndo can only bring back the last {UNDO_LIMIT}.",
+                    QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+                return
+            self.counts = {"changed": 0, "unchanged": 0, "errors": 0}
+            self.activity.clear()
+            self.progress.setRange(0, len(jobs))
+            self.progress.setValue(0)
+            self.stage.setText("Processing…")
+            self.numbers.setText("")
+            self.numbers.setVisible(True)
+            first = paths[0]
+            self.sourceRow.show_path(first)
+            self.outputRow.show_path((jobs[0][1].parent if split else jobs[0][1]) if first.is_file() else first if replace else findOutputFolder(first, findResultSuffix(level, crop)))
+            self.logRow.setVisible(False)
+            self.startedAt = dt.datetime.now()
+            self.worker = CropWorker(paths, level, crop, replace, split, self.debugBox.isChecked(),
+                                     self.gapsBox.isChecked())
+            self.worker.jobs = jobs
+            self.worker.progressed.connect(self.onProgress)
+            self.worker.chosen.connect(self.showDevice)
+            self.worker.working.connect(self.showWorking)
+            self.worker.finished.connect(self.onFinished)
+            self.setBusy(True)
+            self.worker.start()
+
+        def undo(self):
+            results = UndoBuffer().undo()
+            failed = sum(1 for _, error in results if error)
+            self.activity.clear()
+            for path, error in results:
+                self.activity.appendPlainText(f"NOT UNDONE {path}  {error}" if error else f"UNDONE     {path}")
+            self.stage.setText(f"Undid {len(results) - failed} file(s)" + (f", {failed} not undone." if failed else "."))
+            self.numbers.setVisible(False)
+            self.undoButton.setEnabled(UndoBuffer().count() > 0)
+
+        def showDevice(self, line):
+            self.device.setText("GPU" if line.split(" -> ")[-1].startswith("using GPU") else "CPU")
+            self.device.setToolTip(line)
+
+        def stop(self):
+            self.worker.stopRequested = True
+            self.stopButton.setEnabled(False)
+            self.stage.setText("Stopping after the images in work…")
+
+        def onProgress(self, index, total, relative, outcome):
+            self.progress.setRange(0, total)
+            self.progress.setValue(index)
+            if isinstance(outcome, Exception):
+                self.counts["errors"] += 1
+                self.activity.appendPlainText(f"ERROR      {relative}  {outcome}")
+            elif isinstance(outcome, list):
+                self.counts["changed"] += 1
+                self.activity.appendPlainText(f"SPLIT      {relative}  into {len(outcome)}")
+            elif outcome:
+                self.counts["changed"] += 1
+                self.activity.appendPlainText(f"CHANGED    {relative}")
+            else:
+                self.counts["unchanged"] += 1
+                self.activity.appendPlainText(f"UNCHANGED  {relative}")
+            self.showNumbers(index, total)
+
+        def showWorking(self, names):
+            if not self.worker or self.worker.stopRequested or not names:
+                return
+            more = f" and {len(names) - 2} more" if len(names) > 2 else ""
+            self.stage.setText(f"Processing {', '.join(names[:2])}{more}")
+
+        def showNumbers(self, index, total):
+            elapsed = int((dt.datetime.now() - self.startedAt).total_seconds())
+            self.numbers.setText(f"{index}/{total}   changed {self.counts['changed']}   unchanged "
+                                 f"{self.counts['unchanged']}   errors {self.counts['errors']}   {elapsed}s")
+
+        def onFinished(self):
+            stopped = self.worker.stopRequested
+            if self.worker.logPath:
+                self.logRow.show_path(self.worker.logPath)
+            self.stage.setText("Stopped." if stopped else "Done.")
+            self.worker = None
+            self.setBusy(False)
+
+        def closeEvent(self, event):
+            if self.worker:
+                self.worker.stopRequested = True
+                self.worker.wait()
+            event.accept()
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    window = Window()
+    window.show()
+    if paths:  # files or folders dropped onto the script's icon
+        window.start(list(paths))
+    return app.exec()
+
+
+def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--analyze":  # used by the Photoshop script
+        result = Path(sys.argv[3])
+        try:
+            with Image.open(sys.argv[2]) as image:
+                rgb = np.asarray(image.convert("RGB"))
+                angle, width, height, box, paper, skew = analyzeImage(rgb, isScan(image))
+                photo = None if isScan(image) else findEmbeddedPhoto(rgb)
+                if photo:
+                    angle, width, height, box, paper, skew = 0.0, rgb.shape[1], rgb.shape[0], photo, None, 0.0
+                inner = None if angle or skew or not (isScan(image) or max(image.size) >= MIN_PICTURE_SIDE) else blankWedgeBox(rgb)
+                if inner:
+                    box = (max(box[0], inner[0]), max(box[1], inner[1]), min(box[2], inner[2]), min(box[3], inner[3]))
+                turn = 0
+                if isScan(image) and not isinstance(paper, DiscFill):
+                    straight = straightenImage(rgb, angle, paper, skew) if angle or skew else rgb
+                    if paper is not None:
+                        gray, lid = np.asarray(Image.fromarray(straight).convert("L")), float(np.mean(paper))
+                        box = trimEdgeBlend(gray, trimSideBars(gray, box, lid), lid)
+                    if not (angle or skew):
+                        box = keepToCrispStrips(rgb, box)
+                    turn = findTurn(straight[box[1]:box[3], box[0]:box[2]])
+                elif not (isScan(image) or photo or inner or angle or skew) and max(image.size) >= MIN_PICTURE_SIDE:
+                    cuts = [box[1], rgb.shape[0] - box[3], box[0], rgb.shape[1] - box[2]]
+                    profiles = thinStrips(rgb, cuts)
+                    if profiles:  # Photoshop cuts straight: each strip at its deepest, nothing more
+                        top, bottom, left, right = [int(np.ceil(strip.max())) if strip.any() else cut
+                                                    for strip, cut in zip(profiles, cuts)]
+                        box = (left, top, rgb.shape[1] - right, rgb.shape[0] - bottom)
+            text = " ".join(map(str, (angle, width, height, *box, skew, turn)))
+        except Exception:
+            text = "ERROR " + traceback.format_exc()
+        partial = result.with_suffix(".part")
+        partial.write_text(text, encoding="utf-8")
+        partial.replace(result)  # the script never sees a half-written answer
+        return 0
+    if len(sys.argv) == 3 and sys.argv[1] == "--headless":
+        logPath = cropAutoCropBars(planAutoCropBarsJobs([Path(sys.argv[2]).resolve()], False), print, lambda: False, print)
+        print("log:", logPath)
+        return 0
+    try:
+        return runAutoCropBarsWindow([Path(argument).resolve() for argument in sys.argv[1:]])
+    except Exception:
+        message = traceback.format_exc()
+        createAutoCropBarsLogPath("startup").write_text(message, encoding="utf-8")
+        if os.name == "nt":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, message[-2500:], f"{PRODUCT} - startup error", 0x10)
+        else:
+            print(message, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
