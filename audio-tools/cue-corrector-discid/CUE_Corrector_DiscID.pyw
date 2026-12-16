@@ -35,16 +35,16 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from PySide6.QtCore import QObject, QSettings, Qt, Signal
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar, QPushButton, QTableWidget,
+    QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 
 APP_NAME = "CUE Corrector - MusicBrainz DiscID"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 CUECORRECTOR_EXE = Path(r"C:\My_Soft\music\CueCorrectorNET\CueCorrector.exe")
 MB_BASE = "https://musicbrainz.org/ws/2"
 MB_USER_AGENT = f"DiscographyCueCorrector/{APP_VERSION} (MusicBrainz desktop metadata client)"
@@ -796,11 +796,14 @@ class MusicBrainzClient:
             "artist-credits labels recordings release-groups media discids genres "
             "recording-level-rels work-rels work-level-rels artist-rels")))
 
-    def search(self, artist: str, title: str) -> list[str]:
-        """Release ids by album artist and title, for discs MusicBrainz has no DiscID for."""
-        esc = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
-        query = f'release:"{esc(title)}" AND artist:"{esc(artist)}"'
-        data = self._get_json(self._url("release", query=query, limit="10"))
+    def search(self, artist: str, title: str, tracks: int) -> list[str]:
+        """Release ids by artist and/or title that have a disc with this many tracks."""
+        esc = lambda v: v.replace("\\", "\\\\").replace('"', '\\"')
+        terms = [f'{key}:"{esc(value)}"' for key, value in (("artist", artist), ("release", title)) if value]
+        if not terms:
+            return []
+        query = " AND ".join(terms + [f"tracksmedium:{tracks}"])
+        data = self._get_json(self._url("release", query=query, limit="25"))
         return [r["id"] for r in data.get("releases") or [] if r.get("id")]
 
 
@@ -988,6 +991,25 @@ def album_value(cue: CueDocument, key: str) -> str:
     return ""
 
 
+def track_rows(cue: CueDocument) -> list[tuple[str, str, str]]:
+    rows = []
+    for track in cue.audio_tracks:
+        start, end = cue._track_span(track.number)
+        values = []
+        for key in ("PERFORMER", "TITLE"):
+            rx = cue._key_regex(key)
+            line = next((x for x in cue.lines[start + 1:end] if rx.match(x)), "")
+            values.append(rx.sub("", line, count=1).strip().strip('"'))
+        rows.append((f"{track.number:02d}", *values))
+    return rows
+
+
+def find_by_name(mb: MusicBrainzClient, artist: str, title: str, disc_id: str, tracks: int,
+                 known: set[str] = frozenset()) -> list[Candidate]:
+    releases = [mb.release_review_lookup(r) for r in mb.search(artist, title, tracks) if r not in known]
+    return candidates_from_lookup({"releases": releases}, disc_id, tracks)
+
+
 def auto_choice(candidates: list[Candidate]) -> Optional[Candidate]:
     """Auto mode only takes a lone exact DiscID match."""
     exact = [c for c in candidates if c.exact_disc]
@@ -1047,35 +1069,50 @@ def release_id_from(text: str) -> str:
     return m.group(0) if m else ""
 
 
+class Bridge(QObject):
+    call = Signal(object)
+
+
 class CandidateDialog(QDialog):
     LINK = 2
 
     def __init__(self, parent: "App", job: CueJob):
         super().__init__(parent)
         self.job = job
+        self.mb = parent.mb
+        self.candidates = list(job.candidates)
         self.result_candidate: Optional[Candidate] = None
+        self.searching = False
+        self.bridge = Bridge(self)
+        self.bridge.call.connect(lambda fn: fn())
         self.setWindowTitle(f"Releases - {job.name}")
-        self.resize(1400, 520)
+        self.resize(1300, 520)
         box = QVBoxLayout(self)
+
+        find = QHBoxLayout()
+        self.artist = QLineEdit(album_value(job.cue, "PERFORMER"))
+        self.artist.setPlaceholderText("Artist")
+        self.title_edit = QLineEdit(album_value(job.cue, "TITLE"))
+        self.title_edit.setPlaceholderText("Release title (empty = any)")
+        for edit in (self.artist, self.title_edit):
+            edit.returnPressed.connect(self.search)
+        find.addWidget(self.artist, 1)
+        find.addWidget(self.title_edit, 2)
+        find.addWidget(button("Search", self.search, "Search MusicBrainz for releases with this track count"))
+        self.note = QLabel()
+        self.note.setMinimumWidth(150)
+        find.addWidget(self.note)
+        box.addLayout(find)
+
         heads = ["Match", "Artist", "Release", "Date", "Country", "Label", "Catalog #", "Barcode",
                  "Disc", "Format", "Tracks", "Packaging", "Status", "MBID"]
         self.table = make_table(heads, [60, 140, 240, 85, 60, 170, 130, 115, 45, 75, 50, 90, 75, 260])
-        for c in job.candidates:
-            row = self.table.rowCount()
-            self.table.insertRow(row)
-            release = c.release_title + (f" ({c.disambiguation})" if c.disambiguation else "")
-            for col, value in enumerate(["DiscID" if c.exact_disc else "Similar", c.release_artist, release,
-                                         c.date, c.country, c.label, c.catalog_number, c.barcode,
-                                         c.medium_position, c.medium_format, c.track_count, c.packaging,
-                                         c.status, c.release_id]):
-                self.table.setItem(row, col, cell(value))
-        self.table.selectRow(0)
         self.table.cellDoubleClicked.connect(lambda *_: self.open_release())
         box.addWidget(self.table)
 
         row = QHBoxLayout()
         self.url = QLineEdit()
-        self.url.setPlaceholderText("Not listed? Paste a MusicBrainz release link")
+        self.url.setPlaceholderText("Or paste a MusicBrainz release link")
         self.url.returnPressed.connect(self.use_url)
         row.addWidget(self.url, 1)
         link_btn = button("Use link", self.use_url)
@@ -1085,15 +1122,66 @@ class CandidateDialog(QDialog):
         if job.disc_id:
             row.addWidget(button("DiscID", lambda: webbrowser.open(f"https://musicbrainz.org/cdtoc/{job.disc_id}"),
                                  "Open the DiscID page"))
-        if job.candidates:
-            row.addWidget(button("Open", self.open_release, "Open the release page"))
-            row.addWidget(button("Use", self.use))
+        self.open_btn = button("Open", self.open_release, "Open the release page")
+        self.use_btn = button("Use", self.use, "Write this release into the CUE")
+        row.addWidget(self.open_btn)
+        row.addWidget(self.use_btn)
         row.addWidget(button("Skip", self.reject))
         box.addLayout(row)
+        self.fill()
+
+    def fill(self) -> None:
+        self.table.setRowCount(0)
+        for c in self.candidates:
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            release = c.release_title + (f" ({c.disambiguation})" if c.disambiguation else "")
+            for col, value in enumerate(["DiscID" if c.exact_disc else "Name", c.release_artist, release,
+                                         c.date, c.country, c.label, c.catalog_number, c.barcode,
+                                         c.medium_position, c.medium_format, c.track_count, c.packaging,
+                                         c.status, c.release_id]):
+                self.table.setItem(row, col, cell(value))
+        self.table.selectRow(0)
+        self.open_btn.setVisible(bool(self.candidates))
+        self.use_btn.setVisible(bool(self.candidates))
+        tracks = len(self.job.cue.audio_tracks)
+        self.note.setText(f"{len(self.candidates)} found" if self.candidates
+                          else f"Nothing with {tracks} tracks")
+
+    def search(self) -> None:
+        if self.searching:
+            return
+        self.searching = True
+        self.note.setText("Searching...")
+        self.mb.stop.clear()
+        artist, title = self.artist.text().strip(), self.title_edit.text().strip()
+
+        def worker():
+            try:
+                found = find_by_name(self.mb, artist, title, self.job.disc_id, len(self.job.cue.audio_tracks))
+                self.bridge.call.emit(lambda: self.show_found(found))
+            except Stopped:
+                pass
+            except Exception as e:
+                self.bridge.call.emit(lambda text=str(e): self.show_found([], text))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_found(self, found: list[Candidate], error: str = "") -> None:
+        self.searching = False
+        self.candidates = found
+        self.fill()
+        if error:
+            self.note.setText(error)
+
+    def done(self, code: int) -> None:
+        if self.searching:
+            self.mb.stop.set()
+        super().done(code)
 
     def current(self) -> Optional[Candidate]:
         row = self.table.currentRow()
-        return self.job.candidates[row] if 0 <= row < len(self.job.candidates) else None
+        return self.candidates[row] if 0 <= row < len(self.candidates) else None
 
     def open_release(self) -> None:
         if c := self.current():
@@ -1168,7 +1256,37 @@ class App(QMainWindow):
         self.table.itemChanged.connect(lambda *_: self.refresh_buttons())
         self.table.itemSelectionChanged.connect(self.refresh_buttons)
         self.table.cellDoubleClicked.connect(lambda *_: self.review_current())
-        box.addWidget(self.table)
+        self.tracks = make_table(["#", "Performer", "Title"], [40, 180, 200])
+        self.text = QPlainTextEdit()
+        self.text.setReadOnly(True)
+        self.text.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.text.setFont(QFont("Consolas", 10))
+        views = QSplitter(Qt.Horizontal)
+        views.addWidget(self.tracks)
+        views.addWidget(self.text)
+        views.setSizes([600, 700])
+        split = QSplitter(Qt.Vertical)
+        split.addWidget(self.table)
+        split.addWidget(views)
+        split.setSizes([200, 500])
+        split.setStretchFactor(1, 1)
+        box.addWidget(split, 1)
+        self.table.itemSelectionChanged.connect(self.show_cue)
+
+    def show_cue(self) -> None:
+        job = self.current()
+        cue = None
+        if job:
+            try:
+                cue = CueDocument(job.path)
+            except OSError:
+                pass
+        self.text.setPlainText("\n".join(cue.lines) if cue else "")
+        rows = track_rows(cue) if cue else []
+        self.tracks.setRowCount(len(rows))
+        for r, values in enumerate(rows):
+            for c, value in enumerate(values):
+                self.tracks.setItem(r, c, cell(value))
 
     # ---- rows
 
@@ -1194,6 +1312,8 @@ class App(QMainWindow):
                   job.status + (f": {job.error}" if job.error else "")]
         for col, value in enumerate(values, 1):
             self.table.setItem(row, col, cell(value))
+        if row == self.table.currentRow():
+            self.show_cue()
 
     def refresh_buttons(self) -> None:
         idle = not self.busy
@@ -1296,6 +1416,8 @@ class App(QMainWindow):
             item.setCheckState(Qt.Unchecked)
             self.table.setItem(i, 0, item)
         self.table.blockSignals(False)
+        self.table.selectRow(0)
+        self.show_cue()
         self.all_box.setChecked(False)
         self.run_worker(list(self.jobs), self.scan_job, self.after_scan)
 
@@ -1324,16 +1446,15 @@ class App(QMainWindow):
             data = self.mb.discid_lookup(job.disc_id, job.toc.toc_string)
             found = lookup_candidates_with_hydration(self.mb, data, job.disc_id, tracks)
         artist, title = album_value(job.cue, "PERFORMER"), album_value(job.cue, "TITLE")
-        if artist and title and not any(c.exact_disc for c in found):
-            # A fuzzy TOC match can be any album of the same length: add the releases of this name.
-            known = {c.release_id for c in found}
-            releases = [self.mb.release_review_lookup(r) for r in self.mb.search(artist, title) if r not in known]
-            found += candidates_from_lookup({"releases": releases}, job.disc_id, tracks)
-            found.sort(key=lambda c: c.release_artist.casefold() != artist.casefold())
+        if artist and not any(c.exact_disc for c in found):
+            # A fuzzy TOC match is any disc of similar length: keep only this artist's.
+            found = [c for c in found if c.release_artist.casefold() == artist.casefold()]
+            if title:
+                found += find_by_name(self.mb, artist, title, job.disc_id, tracks, {c.release_id for c in found})
         job.candidates, job.looked_up, job.chosen = found, True, None
         exact = sum(c.exact_disc for c in found)
         job.error = ""
-        job.status = f"Review ({len(found)} match, {exact} by DiscID)" if found else "Review (no match)"
+        job.status = f"Review ({len(found)} match, {exact} by DiscID)" if found else "Review (not found on MusicBrainz)"
 
     def apply_job(self, job: CueJob) -> None:
         release = self.mb.release_lookup(job.chosen.release_id)
