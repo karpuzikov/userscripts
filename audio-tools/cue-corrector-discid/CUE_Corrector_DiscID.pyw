@@ -39,13 +39,13 @@ from PySide6.QtCore import QObject, QSettings, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPalette, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget,
+    QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy, QSplitter, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 
 APP_NAME = "CUE Corrector - MusicBrainz DiscID"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 CUECORRECTOR_EXE = Path(r"C:\My_Soft\music\CueCorrectorNET\CueCorrector.exe")
 MB_BASE = "https://musicbrainz.org/ws/2"
 MB_USER_AGENT = f"DiscographyCueCorrector/{APP_VERSION} (MusicBrainz desktop metadata client)"
@@ -992,13 +992,13 @@ def album_value(cue: CueDocument, key: str) -> str:
     return ""
 
 
-# label, CUE key, quoted (None: only when it has a space), grid row, column, column span
+# label, CUE key, quoted (None: only when it has a space), grid row, column, column span (of 12)
 ALBUM_FIELDS = [
-    ("Album artist", "PERFORMER", True, 0, 0, 3), ("Title", "TITLE", True, 0, 3, 5),
-    ("Date", "REM DATE", False, 1, 0, 1), ("Genre", "REM GENRE", None, 1, 1, 2),
-    ("Disc", "REM DISCNUMBER", False, 1, 3, 1), ("Discs", "REM TOTALDISCS", False, 1, 4, 1),
-    ("Label", "REM LABEL", True, 2, 0, 2), ("Catalog #", "REM LABELNUMBER", True, 2, 2, 1),
-    ("Barcode", "CATALOG", False, 2, 3, 2),
+    ("Album artist", "PERFORMER", True, 0, 0, 4), ("Title", "TITLE", True, 0, 4, 8),
+    ("Date", "REM DATE", False, 1, 0, 2), ("Genre", "REM GENRE", None, 1, 2, 6),
+    ("Disc", "REM DISCNUMBER", False, 1, 8, 2), ("Discs", "REM TOTALDISCS", False, 1, 10, 2),
+    ("Label", "REM LABEL", True, 2, 0, 4), ("Catalog #", "REM LABELNUMBER", True, 2, 4, 4),
+    ("Barcode", "CATALOG", False, 2, 8, 4),
 ]
 TRACK_KEYS = ("PERFORMER", "TITLE", "SONGWRITER", "REM COMPOSER")
 
@@ -1020,6 +1020,29 @@ def find_by_name(mb: MusicBrainzClient, artist: str, title: str, disc_id: str, t
                  known: set[str] = frozenset()) -> list[Candidate]:
     releases = [mb.release_review_lookup(r) for r in mb.search(artist, title, tracks) if r not in known]
     return candidates_from_lookup({"releases": releases}, disc_id, tracks)
+
+
+def split_noise(old: list[str], new: list[str]) -> tuple[list[str], list[str]]:
+    """Fold repetitive cleanup (file names, empty and comment tags) into summary lines."""
+    kept = set(new)
+    noise = [x for x in old if x not in kept and (x.lstrip().upper().startswith("REM COMMENT") or x.rstrip().endswith(' ""'))]
+    out = [x for x in old if x not in noise]
+    olds = [i for i, x in enumerate(out) if FILE_RE.match(x)]
+    news = [x for x in new if FILE_RE.match(x)]
+    renamed, types = 0, set()
+    if len(olds) == len(news):
+        for i, line in zip(olds, news):
+            if out[i] != line:
+                renamed += 1
+                m = FILE_RE.match(line)
+                types.add(Path(m.group("quoted") or m.group("bare")).suffix.lower())
+                out[i] = line
+    notes = []
+    if renamed:
+        notes.append(f"{renamed} file name{'s' if renamed > 1 else ''} fixed ({', '.join(sorted(types))})")
+    if noise:
+        notes.append(f"{len(noise)} empty or comment tag{'s' if len(noise) > 1 else ''} removed")
+    return out, notes
 
 
 def auto_choice(candidates: list[Candidate]) -> Optional[Candidate]:
@@ -1065,6 +1088,7 @@ def make_table(headers: list[str], widths: list[int]) -> QTableWidget:
     t.setShowGrid(False)
     t.setWordWrap(False)
     t.verticalHeader().hide()
+    t.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
     t.horizontalHeader().setStretchLastSection(True)
     for i, width in enumerate(widths):
         t.setColumnWidth(i, width)
@@ -1244,7 +1268,7 @@ class App(QMainWindow):
         top.addWidget(self.folder, 1)
         self.browse_btn = button("Browse", self.browse)
         self.scan_btn = button("Scan", lambda: self.load(self.folder.text()))
-        self.auto = QCheckBox("Auto")
+        self.auto = QCheckBox("Auto-fill")
         self.auto.setToolTip("After a scan: look up every CUE and fill and save those with one exact disc match.\n"
                              "The others are only cleaned (comments, FILE names, UTF-8).")
         self.auto.setChecked(self.settings.value("auto", "true") == "true")
@@ -1273,11 +1297,13 @@ class App(QMainWindow):
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)
         self.fields: dict[str, QLineEdit] = {}
+        self.captions: dict[str, QLabel] = {}
         for label, key, _quoted, row, column, span in ALBUM_FIELDS:
             pair = QVBoxLayout()
             pair.setSpacing(2)
             caption = QLabel(label)
             caption.setObjectName("caption")
+            caption.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             edit = QLineEdit()
             edit.setAccessibleName(label)
             edit.textEdited.connect(lambda text, k=key: self.edit_album(k, text))
@@ -1286,10 +1312,11 @@ class App(QMainWindow):
             pair.addWidget(edit)
             grid.addLayout(pair, row, column, 1, span)
             self.fields[key] = edit
-        for column in range(8):
+            self.captions[key] = caption
+        for column in range(12):
             grid.setColumnStretch(column, 1)
 
-        self.get_btn = button("Get data", self.review_current, "Pick a MusicBrainz release and fill these fields")
+        self.get_btn = button("From MusicBrainz", self.review_current, "Pick a MusicBrainz release and fill these fields")
         self.save_btn = button("Save", self.save_current, "Write the CUE (UTF-8). The original stays in .cue.bak")
         self.revert_btn = button("Revert", self.revert_current, "Drop unsaved edits")
         self.more_btn = QPushButton("More")
@@ -1299,20 +1326,25 @@ class App(QMainWindow):
         self.act_edit = menu.addAction("Open in CueCorrector", self.open_in_cuecorrector)
         self.act_rescan = menu.addAction("Rescan folder", lambda: self.load(self.folder.text()))
         self.more_btn.setMenu(menu)
-        self.changes_box = QCheckBox("Changes")
-        self.changes_box.setToolTip("Mark lines that differ from the original CUE")
-        self.changes_box.setChecked(True)
-        self.changes_box.toggled.connect(lambda _: self.show_preview())
+        self.release_link = QLabel()
+        self.release_link.setOpenExternalLinks(True)
+        self.state = QLabel()
+        self.state.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         actions = QHBoxLayout()
-        actions.addStretch(1)
-        for w in (self.get_btn, self.save_btn, self.revert_btn, self.more_btn, self.changes_box):
+        actions.addWidget(self.release_link)
+        actions.addWidget(self.state, 1)
+        for w in (self.get_btn, self.save_btn, self.revert_btn, self.more_btn):
             actions.addWidget(w)
-        grid.addLayout(actions, 2, 5, 1, 3, Qt.AlignBottom)
         col.addLayout(grid)
+        col.addLayout(actions)
 
         self.tracks = make_table(["#", "Artist", "Title", "Songwriter", "Composer"], [40, 160, 260, 130, 130])
         self.tracks.setEditTriggers(QAbstractItemView.AllEditTriggers)
         self.tracks.setSelectionBehavior(QAbstractItemView.SelectItems)
+        self.tracks.setShowGrid(True)
+        self.tracks.setStyleSheet("QTableView{gridline-color:#2f343b}")
+        self.tracks.horizontalHeader().setStretchLastSection(False)
+        self.tracks.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.tracks.itemChanged.connect(self.edit_track)
         self.text = QPlainTextEdit()
         self.text.setReadOnly(True)
@@ -1320,7 +1352,26 @@ class App(QMainWindow):
         self.text.setFont(QFont("Consolas", 10))
         views = QSplitter(Qt.Horizontal)
         views.addWidget(self.tracks)
-        views.addWidget(self.text)
+        panel = QWidget()
+        side = QVBoxLayout(panel)
+        side.setContentsMargins(0, 0, 0, 0)
+        head = QHBoxLayout()
+        title = QLabel("CUE text")
+        title.setObjectName("caption")
+        self.changes_box = QCheckBox("Changes")
+        self.changes_box.setToolTip("Mark lines that differ from the original CUE")
+        self.changes_box.setChecked(True)
+        self.changes_box.toggled.connect(lambda _: self.show_preview())
+        head.addWidget(title)
+        head.addStretch(1)
+        head.addWidget(self.changes_box)
+        side.addLayout(head)
+        self.notes = QLabel()
+        self.notes.setObjectName("caption")
+        self.notes.setWordWrap(True)
+        side.addWidget(self.notes)
+        side.addWidget(self.text, 1)
+        views.addWidget(panel)
         views.setSizes([760, 520])
         col.addWidget(views, 1)
 
@@ -1360,6 +1411,13 @@ class App(QMainWindow):
                 if c == 0:
                     item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                 self.tracks.setItem(r, c, item)
+        for c, long, short in ((3, "Songwriter", "SW"), (4, "Composer", "Co")):
+            used = any(values[c] for values in rows)
+            header = QTableWidgetItem(long if used else short)
+            header.setToolTip(long)
+            self.tracks.setHorizontalHeaderItem(c, header)
+            self.tracks.setColumnWidth(c, 160 if used else 48)
+        self.tracks.setColumnWidth(1, 160)
         self.tracks.blockSignals(False)
         self.mark_changes()
         self.show_preview()
@@ -1373,6 +1431,10 @@ class App(QMainWindow):
             changed = bool(cue) and old != album_value(cue, key)
             edit.setProperty("changed", changed)
             edit.setToolTip(f"Was: {old or '(empty)'}" if changed else "")
+            label = next(x[0] for x in ALBUM_FIELDS if x[1] == key)
+            note = (f" \u00b7 was \u201c{old}\u201d" if old else " \u00b7 new") if changed else ""
+            self.captions[key].setText(label + note)
+            self.captions[key].setToolTip(edit.toolTip())
             edit.style().unpolish(edit)
             edit.style().polish(edit)
         before = {row[0]: row for row in track_rows(base)} if base else {}
@@ -1390,11 +1452,16 @@ class App(QMainWindow):
     def show_preview(self) -> None:
         """The CUE as it will be saved; with Changes on, removed lines in red and new ones in green."""
         self.text.clear()
+        self.notes.hide()
         cue, base = self.shown, self.base
         if not cue:
             return
         old, new = (base.lines if base else cue.lines), cue.lines
-        if not self.changes_box.isChecked():
+        if self.changes_box.isChecked():
+            old, notes = split_noise(old, new)
+            self.notes.setText("\n".join(notes))
+            self.notes.setVisible(bool(notes))
+        else:
             old = new
         cursor = self.text.textCursor()
         plain, gone, added = QTextCharFormat(), QTextCharFormat(), QTextCharFormat()
@@ -1540,6 +1607,7 @@ class App(QMainWindow):
         self.act_discid.setVisible(bool(cur and cur.disc_id))
         self.act_edit.setVisible(bool(cur) and CUECORRECTOR_EXE.exists())
         self.act_rescan.setVisible(bool(self.loaded))
+        self.show_state(cur, dirty)
         # the one next step is the blue button
         primary = self.save_btn if dirty else self.get_btn if cur and not cur.chosen else None
         for b in (self.get_btn, self.save_btn):
@@ -1547,6 +1615,24 @@ class App(QMainWindow):
                 b.setProperty("primary", b is primary)
                 b.style().unpolish(b)
                 b.style().polish(b)
+
+    def show_state(self, job: Optional[CueJob], dirty: bool) -> None:
+        text = color = link = ""
+        if job:
+            text = job.status + (f": {job.error}" if job.error else "")
+            color = "#a3abb6"
+            if dirty:
+                text, color = "\u25cf Not saved", "#f0b35a"
+            picked = job.chosen or (job.candidates[0] if len(job.candidates) == 1 else None)
+            if picked:
+                name = "Release" if job.chosen else "Possible release"
+                link = (f'<a style="color:#7db7ea" href="https://musicbrainz.org/release/{picked.release_id}">'
+                        f'{name} \u2197</a>')
+        self.state.setText(text)
+        self.state.setToolTip(text)
+        self.state.setStyleSheet(f"color:{color}" if color else "")
+        self.release_link.setText(link)
+        self.release_link.setVisible(bool(link))
 
     # ---- worker
 
@@ -1635,6 +1721,7 @@ class App(QMainWindow):
             self.table.setItem(i, 0, item)
         self.table.blockSignals(False)
         self.table.setColumnHidden(2, True)
+        self.table.setVisible(len(cues) > 1)
         self.table.selectRow(0)
         self.show_cue()
         # the list only takes the height its rows need
