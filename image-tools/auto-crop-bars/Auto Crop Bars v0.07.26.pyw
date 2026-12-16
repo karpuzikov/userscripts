@@ -22,7 +22,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.25"
+VERSION = "0.07.26"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -569,6 +569,44 @@ def sideCut(side, background):
     return cut
 
 
+LID_EDGE_SHARE = 0.8         # of a cut's length: where a dark or grey lid plainly meets the item
+
+
+def lidEdgeShare(side, background, cut, first, last):
+    """Share of the columns first:last along which the cut lies on the item's edge: blank lid just outside it
+    and something else just inside. side is indexed [depth, along the side]. Black print has the same black
+    on both sides of whatever line was taken for an edge."""
+    if cut < 8 or cut + 14 >= side.shape[0] or last - first < 9:
+        return 1.0  # too thin a strip to tell, and too thin to lose anything
+    # the edge of an item is never quite level: each column is read where its own edge lies, near the cut
+    depth = edgeDepths(side, background)[first:last]
+    near = np.abs(depth - cut) <= max(16, round(side.shape[0] * 0.012))  # False where there is no depth
+    rows = np.where(near, depth, cut).astype(int)
+    columns = np.arange(first, last)
+    outside, inside = (cv2.blur(side[np.clip(rows[None] + offsets[:, None], 0, side.shape[0] - 1), columns]
+                                .astype(np.float32), (9, 1))
+                       for offsets in (np.arange(-14, -3), np.arange(3, 14)))
+    flat = (np.percentile(outside, 90, axis=0) - np.percentile(outside, 10, axis=0)).max(1) < 30
+    differs = np.abs(np.median(inside, axis=0) - np.median(outside, axis=0)).max(1) > 18
+    return float(np.mean(flat & differs))
+
+
+def isRealLid(straight, background, cuts):
+    """Whether a dark or grey "lid" is one: an item lying on it shows an edge along at least two sides. Black
+    printed art that was taken for a lid has the same black on both sides of its "edges". A white lid is told
+    from print by sideCut already."""
+    if background[0].min() > PAPER_MIN_BRIGHTNESS - 50 or not any(cuts):
+        return True
+    rows, columns = straight.shape[:2]
+    extents = [(cuts[2], columns - cuts[3])] * 2 + [(cuts[0], rows - cuts[1])] * 2
+    shares = [lidEdgeShare(side, background, cut, *extent) if cut else None
+              for side, cut, extent in zip(fourSides(straight), cuts, extents)]
+    debugNote("item edge along each cut (top, bottom, left, right): "
+              + ", ".join("-" if share is None else f"{share:.0%}" for share in shares))
+    plain = sum(share is not None and share >= LID_EDGE_SHARE for share in shares)
+    return plain >= min(2, sum(map(bool, cuts)))
+
+
 # ---------------------------------------------------------------- discs
 # A CD can lie at any angle and has no straight edge; only its printed text says which way is up.
 # Windows' own text recognition reads the disc at every 5 degrees; the readings that agree win.
@@ -578,6 +616,7 @@ LOGO_MIN_READS = 5            # turns at which the same word must come out befor
 PAGE_TILT_KEPT = 1.0          # degrees: a picture with no lid around it is not turned by less than this
 SPREAD_DISAGREE = 0.15        # degrees between the two pages of a spread before the one needing less turn wins
 SPREAD_MAX_TILT = 2.0         # degrees: a page of a booklet may lie this crooked in a flattened spread
+PAGE_ALONE_TILT = 1.0        # degrees: more than this on one page only needs a line along its border to agree
 BOOKLET_SHAPE = (1.85, 2.15)  # width to height of two square CD booklet pages side by side
 CROP_GAPS = True              # turning a page leaves corners with no picture: cut them off, or leave them white
 MIN_PICTURE_SIDE = 1000      # smaller pictures that are not scans are left as they are
@@ -1233,9 +1272,9 @@ def isBlank(strip):
     return float((np.abs(shades - np.median(shades)) > 40).any(0).mean()) <= 0.2
 
 
-def analyzeImage(rgb, scanned=False, level=True, crop=True):
+def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     """Returns (angle, straightened width, height, (left, top, right, bottom) inside the straightened image,
-    paper colour or None, skew)."""
+    paper colour or None, skew). lidless: what looked like a lid turned out to be print."""
     if not scanned and max(rgb.shape[:2]) < MIN_PICTURE_SIDE:  # a small web cover: no scanner, no lid
         debugNote(f"small picture that is not a scan (under {MIN_PICTURE_SIDE} px): left as it is")
         return 0.0, rgb.shape[1], rgb.shape[0], (0, 0, rgb.shape[1], rgb.shape[0]), None, 0.0
@@ -1245,7 +1284,7 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True):
     height, width = rgb.shape[:2]
     scale = min(1.0, WORK_SIDE / max(height, width))
     work = cv2.resize(rgb, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else rgb
-    background = findBackground(work)
+    background = None if lidless else findBackground(work)
     plain = work  # the real pixels: the thin-line trim must not see the lid cleaning
     debugStep("measuring copy", work)
     if background:
@@ -1287,6 +1326,9 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True):
     if angle or skew:
         debugStep("measuring copy turned", straight)
     cuts = [sideCut(side, background) for side in fourSides(straight)] if background else [0] * 4
+    if background and not isRealLid(straight, background, cuts):
+        debugNote("no item edges around it: that dark is print, not a lid")
+        return analyzeImage(rgb, scanned, level, crop, lidless=True)
     if background and angle:  # where the item runs off the scan, turning leaves slanted wedges: cut them
         slant = abs(np.sin(np.radians(angle)))
         for index, side in enumerate(fourSides(work)):
@@ -1725,6 +1767,9 @@ def levelPages(pixels):
         angle = printed[number]
         if abs(angle) < 0.2 and seen:  # no long print to go by: the lines along the border tell the slant
             angle = sum(slant * weight for slant, weight in seen) / sum(weight for _, weight in seen)
+        elif abs(angle) > PAGE_ALONE_TILT and not seen and abs(printed[1 - number]) < 0.2:
+            debugNote("pages not levelled separately: one page's slant is inside its artwork")
+            return None  # the other page is level and no border line slants with it
         for name, line in zip(("top", "bottom", "outer side"), found):
             if line:
                 slant = "no single slant" if line[0] is None else f"slant {line[0]:.2f}"
@@ -2215,7 +2260,8 @@ def processPicture(upright, scanned, level, crop):
         debugStep("full size crop", upright.convert("RGB"), [box])
     result = upright.crop(box) if box != (0, 0, *upright.size) else upright
     booklet = BOOKLET_SHAPE[0] <= result.width / result.height <= BOOKLET_SHAPE[1]
-    if level and (booklet or not scanned and not angle and not skew) and result.mode in {"RGB", "RGBA"}:
+    small = not scanned and max(upright.size) < MIN_PICTURE_SIDE  # a small web picture: its pages stay as they are
+    if level and not small and (booklet or not scanned and not angle and not skew) and result.mode in {"RGB", "RGBA"}:
         pages = levelPages(np.asarray(result))
         if pages is not None:
             result, changed = Image.fromarray(pages), True
