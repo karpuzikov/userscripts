@@ -1,6 +1,6 @@
 # Auto Crop Bars - continuity
 
-Status: 0.07.26, Under construction.
+Status: 0.07.27, Under construction.
 
 ## What it is
 Crops and levels scans of CD, booklet and disc artwork, and crops phone screenshots, without cutting into the item.
@@ -24,9 +24,11 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 ## 0.07.26
 - Dark printed artwork is no longer taken for a dark scanner lid: a dark or grey lid counts only when an item edge shows along two sides.
 - A slant inside one page's artwork no longer turns that page of a spread.
-- Known, not fixed: on a small white-paged picture tagged 150+ dpi, the left margin of its text can pass for the page edge.
+
+## 0.07.27
+- Pictures under 1000 px are left as they are, whatever dpi they claim (author's decision). Items split out of a larger scan are still cropped.
 
 ## Test status
 - Engine regression on the author's private scan set: 27 of 28 unchanged; one disc crops tighter with its whole rim (awaiting the author's approval).
 - `--analyze` run on the three scans that showed the dark-artwork crop: nothing cut from them.
-- Application window and Photoshop script for 0.07.26: NOT RUN.
+- Application window and Photoshop script for 0.07.27: NOT RUN.

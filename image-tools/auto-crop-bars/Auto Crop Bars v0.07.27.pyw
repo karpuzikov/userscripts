@@ -22,7 +22,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.26"
+VERSION = "0.07.27"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -619,7 +619,7 @@ SPREAD_MAX_TILT = 2.0         # degrees: a page of a booklet may lie this crooke
 PAGE_ALONE_TILT = 1.0        # degrees: more than this on one page only needs a line along its border to agree
 BOOKLET_SHAPE = (1.85, 2.15)  # width to height of two square CD booklet pages side by side
 CROP_GAPS = True              # turning a page leaves corners with no picture: cut them off, or leave them white
-MIN_PICTURE_SIDE = 1000      # smaller pictures that are not scans are left as they are
+MIN_PICTURE_SIDE = 1000      # smaller pictures are left as they are, whatever dpi they claim
 TEXT_SIDE = 1600             # picture size for finding which way up the print is
 TEXT_MIN_LETTERS = 45
 TEXT_LEAD = 3                # times the letters read as scanned
@@ -2196,8 +2196,12 @@ def keepToCrispStrips(rgb, box):
             box[3] if bottom is None else max(box[3], height - bottom))
 
 
-def processImage(upright, scanned, level, crop):
-    """(result, box) for one upright picture; (None, box) when there was nothing to change."""
+def processImage(upright, scanned, level, crop, item=False):
+    """(result, box) for one upright picture; (None, box) when there was nothing to change. item: cut out of
+    a larger scan, so its size says nothing about the picture it came from."""
+    if not item and max(upright.size) < MIN_PICTURE_SIDE:
+        debugNote(f"small picture (under {MIN_PICTURE_SIDE} px): left as it is")
+        return None, (0, 0, *upright.size)
     worth = crop and (scanned or max(upright.size) >= MIN_PICTURE_SIDE)  # a small web cover is left as it is
     inner = blankWedgeBox(np.asarray(upright.convert("RGB"))) if worth else None
     if inner:
@@ -2309,7 +2313,7 @@ def cropOneImage(source, destination, run, level=True, crop=True, split=False):
     boxes = []
     for number, piece in enumerate(pieces, 1):
         debugStep(f"item {number} cut out", piece)
-        result, box = processImage(piece, scanned, level, crop)
+        result, box = processImage(piece, scanned, level, crop, item=True)
         result = piece if result is None else result
         target = destination.with_name(f"{destination.stem}_{number}{destination.suffix}")
         UndoBuffer().write(run, target, lambda partial: saveCroppedImage(result, partial, original))
@@ -2747,6 +2751,8 @@ def main():
                         top, bottom, left, right = [int(np.ceil(strip.max())) if strip.any() else cut
                                                     for strip, cut in zip(profiles, cuts)]
                         box = (left, top, rgb.shape[1] - right, rgb.shape[0] - bottom)
+                if max(image.size) < MIN_PICTURE_SIDE:  # left as it is, as processImage does
+                    angle, width, height, box, skew, turn = 0.0, *image.size, (0, 0, *image.size), 0.0, 0
             text = " ".join(map(str, (angle, width, height, *box, skew, turn)))
         except Exception:
             text = "ERROR " + traceback.format_exc()

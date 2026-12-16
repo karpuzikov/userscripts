@@ -1,9 +1,9 @@
 #target photoshop
-// Auto Crop Bars v0.07.26 - Photoshop front end.
+// Auto Crop Bars v0.07.27 - Photoshop front end.
 // The work is measured by the standalone app (--analyze); this script applies it to the open image,
 // so layers and color profile are kept. Change ENGINE if the app is moved.
 (function () {
-    var ENGINE = "F:\\Backup\\ChatGPT software\\!windows_apps\\Auto Crop Bars\\Auto Crop Bars v0.07.26.pyw";
+    var ENGINE = "F:\\Backup\\ChatGPT software\\!windows_apps\\Auto Crop Bars\\Auto Crop Bars v0.07.27.pyw";
     var TIMEOUT_SECONDS = 180; // the first run may have to install Python packages
 
     // Skew every layer about the canvas centre (no DOM call exists for this).
