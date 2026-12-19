@@ -22,7 +22,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.27"
+VERSION = "0.07.28"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -531,6 +531,24 @@ def measureTiltFromEdges(rgb, background):
     return level[0], skew if EDGE_MIN_SKEW <= abs(skew) < EDGE_MAX_SKEW else 0.0
 
 
+CREASE_CONTRAST = 12         # a crease is this much darker than the blank paper around it
+CREASE_SHARE = 0.6           # of the strip's depth: a line that crosses it
+CREASE_MAX_AGREE = 0.6       # a lid ends at one straight edge: a line across a strip with a ragged end is the sheet's own
+
+
+def crossedByCrease(side, cut):
+    """Whether a faint line crosses the blank strip above cut and goes on into the item: a fold or a torn
+    edge of the sheet. A scanner lid has no such line, so the strip is the sheet's own white margin."""
+    top = max(2, round(side.shape[0] * EDGE_RIM))
+    if cut < 20 or cut + 12 >= side.shape[0]:
+        return False
+    gray = cv2.cvtColor(side[:min(side.shape[0], cut + 60)], cv2.COLOR_RGB2GRAY).astype(np.int16)
+    paper = np.median(gray[top:cut - 3])
+    dark = (paper - gray) > CREASE_CONTRAST
+    lines = dark[top:cut - 3].mean(0) >= CREASE_SHARE
+    return bool(np.any(lines & (dark[cut + 3:].mean(0) >= 0.5)))
+
+
 def sideCut(side, background):
     """Rows to cut from a levelled side: the outermost depth that a good share of the columns agree on.
     Flaps and lower panels stay; a ragged edge is trimmed to where most of it is."""
@@ -565,6 +583,10 @@ def sideCut(side, background):
         printed = ((np.median(gray) - gray) > 40).any(0).mean()
         agree = np.mean(np.abs(values - cut) <= max(6.0, 0.008 * side.shape[0]))
         if printed > 0.2 or (printed > 0.02 and agree < 0.7):
+            return 0
+        debugNote(f"white strip {cut} px: {agree:.0%} of its columns end at the same depth")
+        if agree < CREASE_MAX_AGREE and crossedByCrease(side, cut):
+            debugNote(f"a line crosses the {cut} px white strip and goes on into the print: it is the sheet's margin")
             return 0
     return cut
 
@@ -611,6 +633,7 @@ def isRealLid(straight, background, cuts):
 # A CD can lie at any angle and has no straight edge; only its printed text says which way is up.
 # Windows' own text recognition reads the disc at every 5 degrees; the readings that agree win.
 
+DISC_EDGE_MIN = 20            # least difference from the background that counts as the disc's edge
 DISC_STEP = 5
 LOGO_MIN_READS = 5            # turns at which the same word must come out before a logo is believed
 PAGE_TILT_KEPT = 1.0          # degrees: a picture with no lid around it is not turned by less than this
@@ -685,7 +708,7 @@ def fitDiscOutline(rgb, disc, background):
     rows, columns = np.ogrid[:height, :width]
     around = difference[np.hypot(columns - x, rows - y) > radius * 1.04]
     noise = np.percentile(around, 75) if len(around) else 0  # white paper is less even than a black lid
-    different = difference > min(30, max(8, 2 * noise))
+    different = difference > min(30, max(DISC_EDGE_MIN, 2 * noise))
     turns = np.linspace(0, 2 * np.pi, 720, endpoint=False)[:, None]
     reach = np.arange(radius * 1.12, radius * 0.93, -1.0)  # from outside inwards
     xs, ys = np.round(x + reach * np.cos(turns)).astype(int), np.round(y + reach * np.sin(turns)).astype(int)
@@ -1141,15 +1164,15 @@ def discBox(rgb, centre, radius, fill):
     difference = np.abs(cv2.GaussianBlur(rgb, (3, 3), 0).astype(np.int16) - np.array(fill, np.int16)).max(2)
     around = difference[distance > radius * 1.04]
     noise = np.percentile(around, 75) if len(around) else 0
-    seen = ((difference > min(30, max(8, 2 * noise))) & (distance <= radius * 1.02)).astype(np.uint8)
+    seen = ((difference > min(30, max(DISC_EDGE_MIN, 2 * noise))) & (distance <= radius * 1.02)).astype(np.uint8)
     seen = cv2.morphologyEx(seen, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
     across, down = np.flatnonzero(seen.sum(0) >= 3), np.flatnonzero(seen.sum(1) >= 3)
     if not len(across) or not len(down):
         across, down = (0, width - 1), (0, height - 1)
-    inset = radius * 0.98
-    return (max(0, int(min(across[0] - 2, x - inset))), max(0, int(min(down[0] - 2, y - inset))),
-            min(width, int(np.ceil(max(across[-1] + 3, x + inset)))),
-            min(height, int(np.ceil(max(down[-1] + 3, y + inset)))))
+    inset, margin = radius * 0.98, max(2, round(radius * 0.004))  # the rim's soft outer pixels stay inside
+    return (max(0, int(min(across[0] - margin, x - inset))), max(0, int(min(down[0] - margin, y - inset))),
+            min(width, int(np.ceil(max(across[-1] + margin + 1, x + inset)))),
+            min(height, int(np.ceil(max(down[-1] + margin + 1, y + inset)))))
 
 
 def analyzeDisc(rgb, level, crop):

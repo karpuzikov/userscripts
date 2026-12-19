@@ -1,6 +1,6 @@
 # Auto Crop Bars - continuity
 
-Status: 0.07.27, Under construction.
+Status: 0.07.28, Under construction.
 
 ## What it is
 Crops and levels scans of CD, booklet and disc artwork, and crops phone screenshots, without cutting into the item.
@@ -28,7 +28,12 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 ## 0.07.27
 - Pictures under 1000 px are left as they are, whatever dpi they claim (author's decision). Items split out of a larger scan are still cropped.
 
+## 0.07.28
+- A white strip crossed by the sheet's fold or torn edge, with a ragged end, is the sheet's own margin and is not cut (the top margin of a flattened booklet spread).
+- Discs: a faint soft shadow no longer counts as the disc's edge, so the crop hugs the rim (small safety margin kept).
+- Known: the thin bottom lid strip of a curved spread is still cut at its widest, a few pixels more than its typical width.
+
 ## Test status
 - Engine regression on the author's private scan set: 27 of 28 unchanged; one disc crops tighter with its whole rim (awaiting the author's approval).
 - `--analyze` run on the three scans that showed the dark-artwork crop: nothing cut from them.
-- Application window and Photoshop script for 0.07.27: NOT RUN.
+- Application window and Photoshop script for 0.07.28: NOT RUN.
