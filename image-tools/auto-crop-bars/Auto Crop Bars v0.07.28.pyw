@@ -1170,9 +1170,12 @@ def discBox(rgb, centre, radius, fill):
     if not len(across) or not len(down):
         across, down = (0, width - 1), (0, height - 1)
     inset, margin = radius * 0.98, max(2, round(radius * 0.004))  # the rim's soft outer pixels stay inside
-    return (max(0, int(min(across[0] - margin, x - inset))), max(0, int(min(down[0] - margin, y - inset))),
-            min(width, int(np.ceil(max(across[-1] + margin + 1, x + inset)))),
-            min(height, int(np.ceil(max(down[-1] + margin + 1, y + inset)))))
+    left, top = int(min(across[0] - margin, x - inset)), int(min(down[0] - margin, y - inset))
+    right, bottom = int(np.ceil(max(across[-1] + margin + 1, x + inset))), int(np.ceil(max(down[-1] + margin + 1, y + inset)))
+    side = round(((right - left) + (bottom - top)) / 2)  # a disc is round: its picture is square
+    left, top = round((left + right - side) / 2), round((top + bottom - side) / 2)
+    left, top = max(0, min(left, width - side)), max(0, min(top, height - side))
+    return (left, top, min(width, left + side), min(height, top + side))
 
 
 def analyzeDisc(rgb, level, crop):
