@@ -1667,6 +1667,10 @@ def saveCroppedImage(image, destination, original):
     image.save(destination, **options)
 
 
+FOLD_NEAR = 6        # px from the fold where the two pages' print is compared
+FOLD_BETTER = 0.9    # the move must cut the mismatch there to this share
+
+
 def foldStep(gray):
     """Rows the left page of a spread must move down to meet the right one at the fold, from the rules and
     bands that run across both. The median across a page's inner part keeps those and drops text."""
@@ -1684,7 +1688,16 @@ def foldStep(gray):
         scores[step] = float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-6))
     best = max(scores, key=scores.get)
     debugNote(f"match across the fold: {scores[best]:.2f} at {best} px, {scores[0]:.2f} unmoved")
-    return best if scores[best] > 0.15 and scores[best] - scores[0] > 0.05 else 0
+    if not (scores[best] > 0.15 and scores[best] - scores[0] > 0.05):
+        return 0
+    # the print right beside the fold must really meet better after the move: text lines of both pages
+    # repeat every few rows and can match at a wrong step
+    near = [gray[:, fold - FOLD_NEAR * 2:fold - FOLD_NEAR].astype(np.float32).mean(1),
+            gray[:, fold + FOLD_NEAR:fold + FOLD_NEAR * 2].astype(np.float32).mean(1)]
+    mismatch = {step: float(np.abs(near[0][reach:-reach] - near[1][reach + step:height - reach + step]).mean())
+                for step in (0, best)}
+    debugNote(f"print beside the fold: {mismatch[0]:.1f} unmoved, {mismatch[best]:.1f} after moving {best} px")
+    return best if mismatch[best] < mismatch[0] * FOLD_BETTER else 0
 
 
 def stripDepth(side, slant):
@@ -2275,7 +2288,10 @@ def processPicture(upright, scanned, level, crop):
             upright = upright.convert("RGB")
         elif upright.mode not in {"RGB", "RGBA", "L"}:
             upright = upright.convert("RGBA" if "transparency" in upright.info else "RGB")
-        upright = Image.fromarray(straightenImage(np.asarray(upright), angle, paper, skew))
+        cutGaps = CROP_GAPS and not crop and not isinstance(paper, DiscFill)  # turned only: the blank corners go
+        upright = Image.fromarray(straightenImage(np.asarray(upright), angle, None if cutGaps else paper, skew))
+        if cutGaps:
+            box = (0, 0, *upright.size)  # the box was measured on the larger canvas
         debugStep(f"full size turned {angle}", upright)
     if scanned and crop and paper is not None and not isinstance(paper, DiscFill):
         gray = np.asarray(upright.convert("L"))
