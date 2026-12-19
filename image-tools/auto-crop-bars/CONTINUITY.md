@@ -30,7 +30,7 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 
 ## 0.07.28
 - A white strip crossed by the sheet's fold or torn edge, with a ragged end, is the sheet's own margin and is not cut (the top margin of a flattened booklet spread).
-- Discs: a faint soft shadow no longer counts as the disc's edge, so the crop hugs the rim (small safety margin kept).
+- Discs: a faint soft shadow no longer counts as the disc's edge, so the crop hugs the rim (small safety margin kept); a disc's picture is now square, centred on the disc.
 - Known: the thin bottom lid strip of a curved spread is still cut at its widest, a few pixels more than its typical width.
 
 ## Test status
