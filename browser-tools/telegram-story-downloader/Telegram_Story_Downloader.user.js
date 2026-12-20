@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Telegram - Story Downloader
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.0
+// @version      1.0.1
 // @description  Adds a Save button to the Telegram Web K story viewer to download the current story photo or video.
 // @match        https://web.telegram.org/k/*
 // @grant        none
@@ -15,30 +15,38 @@
 
   const svg = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>';
 
-  function current() {
-    return document.querySelector('#stories-viewer [class*="_ViewerStoryContainer_"][class*="_current_"]');
+  // Header button row of the open story: the one holding Close + Pause/Play.
+  function rows() {
+    return [...document.querySelectorAll('button[aria-label="Close"]')]
+      .map(c => c.parentElement)
+      .filter(r => r && r.querySelector('button[aria-label="Pause"], button[aria-label="Play"]')
+        && r.closest('[role="dialog"], #stories-viewer'));
   }
 
-  function media(box) {
-    return box.querySelector('video[src], video source') && box.querySelector('video')
-      || box.querySelector('img.media-photo');
+  // Walk up from the header until the story's own media is found.
+  function storyOf(row) {
+    for (let n = row; n && n !== document.body; n = n.parentElement) {
+      const m = n.querySelector('video, img.media-photo');
+      if (m) return { box: n, el: m };
+    }
+    return null;
   }
 
   function name(box, el) {
-    const who = (box.querySelector('[class*="_ViewerStoryHeaderName_"]')?.textContent || 'story').trim();
-    const when = (box.querySelector('[class*="_ViewerStoryHeaderTime_"]')?.textContent || '').trim();
+    const who = (box.querySelector('[class*="HeaderName"]')?.textContent || 'story').trim();
+    const when = (box.querySelector('[class*="HeaderTime"]')?.textContent || '').trim();
     const ext = el.tagName === 'VIDEO' ? 'mp4' : 'jpg';
     return (who + ' ' + when).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim() + '.' + ext;
   }
 
-  async function save(box) {
-    const el = media(box);
-    const src = el && (el.currentSrc || el.src);
+  async function save(row) {
+    const s = storyOf(row);
+    const src = s && (s.el.currentSrc || s.el.src || s.el.querySelector('source')?.src);
     if (!src) return;
     const blob = await (await fetch(src)).blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = name(box, el);
+    a.download = name(s.box, s.el);
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -46,20 +54,20 @@
   }
 
   function inject() {
-    const box = current();
-    if (!box) return;
-    const right = box.querySelector('[class*="_ViewerStoryHeaderRight_"]');
-    if (!right || right.querySelector('.' + BTN)) return;
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'btn-icon rp ' + BTN;
-    b.setAttribute('aria-label', 'Save');
-    b.title = 'Save';
-    b.innerHTML = '<div class="c-ripple"></div>' + svg;
-    b.addEventListener('click', e => { e.stopPropagation(); save(current() || box); });
-    right.insertBefore(b, right.firstChild);
+    for (const row of rows()) {
+      if (row.querySelector('.' + BTN)) continue;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn-icon rp ' + BTN;
+      b.setAttribute('aria-label', 'Save');
+      b.title = 'Save';
+      b.innerHTML = '<div class="c-ripple"></div>' + svg;
+      b.addEventListener('click', e => { e.stopPropagation(); save(row); });
+      row.insertBefore(b, row.firstChild);
+    }
   }
 
   new MutationObserver(inject).observe(document.body, { childList: true, subtree: true });
+  setInterval(inject, 1000);
   inject();
 })();
