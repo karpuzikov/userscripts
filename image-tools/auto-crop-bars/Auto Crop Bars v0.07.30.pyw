@@ -22,7 +22,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.29"
+VERSION = "0.07.30"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -1782,6 +1782,9 @@ def edgeLine(side, reach):
     return slant, weight, along[widths > 0], widths[widths > 0]
 
 
+PAGE_TURNS = [0.0, 0.0]  # what the last levelPages turned its two pages by
+
+
 def levelPages(pixels):
     """A spread whose two pages lie at different angles. Each page is turned by itself about the fold, cut
     at its own measured edges and set level with the other by the print that crosses the fold. None when
@@ -1822,6 +1825,7 @@ def levelPages(pixels):
         debugNote("pages not levelled separately")
         return None
     debugNote(f"pages turned: left {angles[0]:.2f}, right {angles[1]:.2f}")
+    PAGE_TURNS[:] = angles
     debugStep("split into two pages", pixels, [(0, 0, fold - 2, height), (fold + 2, 0, width, height)])
     matrices = [cv2.getRotationMatrix2D((fold, height / 2), angle, 1) for angle in angles]
     edges = []  # per page: its outer side, top and bottom, as they lie after the turn
@@ -2282,6 +2286,7 @@ def processPicture(upright, scanned, level, crop):
         debugStep("photo in a screenshot", upright.convert("RGB"), [photo])
         return upright.crop(photo), photo
     angle, _, _, box, paper, skew = analyzeImage(rgb, scanned, level, crop)
+    unturned = upright
     changed = angle or skew or box != (0, 0, *upright.size)
     if angle or skew:
         if paper and upright.mode != "L":  # greyscale scans stay greyscale
@@ -2309,6 +2314,14 @@ def processPicture(upright, scanned, level, crop):
     small = not scanned and max(upright.size) < MIN_PICTURE_SIDE  # a small web picture: its pages stay as they are
     if level and not small and (booklet or not scanned and not angle and not skew) and result.mode in {"RGB", "RGBA"}:
         pages = levelPages(np.asarray(result))
+        if pages is not None and angle and not skew and not crop and all(abs(angle + turn) < TILT_MIN_APPLIED
+                                                                         for turn in PAGE_TURNS):
+            # the pages' own turns only undo the turn of the whole picture: the print was level all along,
+            # and turning both ways would leave blank corners to cut for nothing
+            debugNote(f"the pages' turns undo the whole picture's {angle}: the picture stays as it is")
+            box = (0, 0, *unturned.size)
+            result, changed = unturned, False
+            pages = levelPages(np.asarray(unturned)) if unturned.mode in {"RGB", "RGBA"} else None
         if pages is not None:
             result, changed = Image.fromarray(pages), True
     if level and scanned and not isinstance(paper, DiscFill):
