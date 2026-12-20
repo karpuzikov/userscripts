@@ -1,6 +1,6 @@
 # Auto Crop Bars - continuity
 
-Status: 0.07.31, Under construction.
+Status: 0.07.32, Under construction.
 
 ## What it is
 Crops and levels scans of CD, booklet and disc artwork, and crops phone screenshots, without cutting into the item.
@@ -32,6 +32,10 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 - Booklet spread: a white strip crossed by the fold or a torn edge is the sheet's own margin, not lid.
 - Discs: faint shadow no longer counts as the disc's edge.
 
+## 0.07.32
+- Skew: a picture whose print lies level but whose left and right sides both lean (thin white-lid strips that widen) is now sheared upright (only when the old edge logic found nothing).
+- Discs: the Compact Disc logo drawn in outline is recognised as well as the solid one (a wrong -92 degree turn from the print around the hole is gone).
+
 ## 0.07.31
 - Same as 0.07.30 (a spread whose print is level is not turned twice; only its thin border lines are cut). 0.07.30 as first installed left such a picture completely unchanged.
 
@@ -48,4 +52,4 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 ## Test status
 - Engine regression on the author's private scan set: 27 of 28 unchanged; one disc crops tighter with its whole rim (awaiting the author's approval).
 - `--analyze` run on the three scans that showed the dark-artwork crop: nothing cut from them.
-- Application window and Photoshop script for 0.07.31: NOT RUN.
+- Application window and Photoshop script for 0.07.32: NOT RUN.

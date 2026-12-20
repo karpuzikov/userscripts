@@ -22,7 +22,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.31"
+VERSION = "0.07.32"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -352,6 +352,7 @@ def measureTilt(rgb):
 
 WORK_SIDE = 3500             # edges are measured on a copy no longer than this
 LID_MIN_BRIGHTNESS = 36
+EDGE_EXACT = 7               # rows after the first change searched for the item's actual edge
 EDGE_RIM = 0.004             # scanners leave noise and lid lines right at the border
 EDGE_STEP = 10               # jump between neighbouring bands that ends the lid
 EDGE_STEP_GREY = 30          # grey and dark lids shade and catch shadows of their own
@@ -443,7 +444,7 @@ def cleanLid(rgb, background):
     return clean
 
 
-def edgeDepths(side, background):
+def edgeDepths(side, background, exact=EDGE_EXACT):
     """Rows of lid above the item in every column: 0 where the item reaches the border, nan where
     no edge was met."""
     low, high = background
@@ -460,7 +461,7 @@ def edgeDepths(side, background):
     hit = (step > (EDGE_STEP if white else EDGE_STEP_GREY)) | (np.abs(band - start).max(2) > (EDGE_DRIFT if white else EDGE_DRIFT_GREY))
     found = hit.any(0)
     first = hit.argmax(0)
-    near = np.clip(first[None] + np.arange(7)[:, None], 0, len(band) - 1)
+    near = np.clip(first[None] + np.arange(exact)[:, None], 0, len(band) - 1)
     jump = np.zeros(band.shape[:2], np.float32)
     jump[1:] = np.abs(np.diff(band, axis=0)).max(2)
     exact = near[jump[near, np.arange(band.shape[1])].argmax(0), np.arange(band.shape[1])]
@@ -469,9 +470,10 @@ def edgeDepths(side, background):
     return depth
 
 
-def fitSideLine(depth, rows):
-    """(slope, columns on it) of the straight item edge among a side's depths."""
-    x = np.nonzero(depth > rows * EDGE_RIM + 1)[0].astype(np.float64)
+def fitSideLine(depth, rows, floor=None):
+    """(slope, columns on it) of the straight item edge among a side's depths. floor: the least depth that
+    counts as an edge, rather than the scanner's own rim."""
+    x = np.nonzero(depth > (rows * EDGE_RIM + 1 if floor is None else floor))[0].astype(np.float64)
     if len(x) < EDGE_LINE_SUPPORT * len(depth):
         return None
     y = depth[x.astype(int)]
@@ -1059,7 +1061,134 @@ LOGO_PNG = (
     "FFdZRDr8oQgdoWXXpjiDEuvwBxql7aL0L4bS6tDIkZ/IFOkNkRuJAQ6BIzdy7nKMLKFjSluoRPThv5LYORySFp7NZq3W/wf4ZIwE"
     "MVzE+QAAAABJRU5ErkJggg=="
 )
+# The same logo, drawn in outline (dark lines on the disc colour), as stamped on some discs.
+LOGO_OUTLINE_PNG = (
+    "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"
+)
 LOGO_WIDTH = 114 / 735.0          # of the disc's radius
+LOGO_OUTLINE_WIDTH = 314 / 1394.0   # the same, for the outline drawing
 LOGO_WORK = 500                   # the disc's radius in pixels while it is searched
 LOGO_ANGLE_STEP = 6
 LOGO_SCALES = (0.85, 1.0, 1.18)
@@ -1079,17 +1208,20 @@ def logoField(image):
             weight.astype(np.float32))
 
 
-def logoMatches(gray, disc, work, angles, scales, centre=None, reach=None):
-    """[(score, angle, scale, x, y)] best first: the logo turned counter-clockwise by angle, found at (x, y)."""
+def logoMatches(gray, disc, work, angles, scales, centre=None, reach=None, drawings=(0, 1)):
+    """[(score, angle, scale, x, y, drawing)] best first: the logo (drawing 0 solid, 1 outline) turned
+    counter-clockwise by angle, found at (x, y)."""
     x, y, radius = disc
     ratio = work / radius
     small = cv2.resize(gray, None, fx=ratio, fy=ratio, interpolation=cv2.INTER_AREA)
     cos, sin, weight = logoField(small)
-    template = cv2.imdecode(np.frombuffer(base64.b64decode(LOGO_PNG), np.uint8), cv2.IMREAD_GRAYSCALE)
-    unit = LOGO_WIDTH * work / template.shape[1]
+    templates = [(LOGO_PNG, LOGO_WIDTH), (LOGO_OUTLINE_PNG, LOGO_OUTLINE_WIDTH)]
     rows, columns = np.mgrid[:small.shape[0], :small.shape[1]]
     found = []
-    for scale in scales:
+    for drawing, scale in [(d, scale) for d in drawings for scale in scales]:
+        png, width = templates[drawing]
+        template = cv2.imdecode(np.frombuffer(base64.b64decode(png), np.uint8), cv2.IMREAD_GRAYSCALE)
+        unit = width * work / template.shape[1]
         sized = cv2.resize(template, None, fx=unit * scale, fy=unit * scale, interpolation=cv2.INTER_AREA)
         tc, ts, _ = logoField(sized)
         height, width = sized.shape
@@ -1114,7 +1246,8 @@ def logoMatches(gray, disc, work, angles, scales, centre=None, reach=None):
                 own * np.sqrt(np.maximum(crowd, 0)) + 1e-6)
             score = np.where(allowed & np.isfinite(score), score, -1)
             _, best, _, place = cv2.minMaxLoc(score)
-            found.append((float(best), angle, scale, (place[0] + side / 2) / ratio, (place[1] + side / 2) / ratio))
+            found.append((float(best), angle, scale, (place[0] + side / 2) / ratio, (place[1] + side / 2) / ratio,
+                          drawing))
     return sorted(found, reverse=True)
 
 
@@ -1131,7 +1264,7 @@ def readCdLogoAngle(gray, disc):
         return None
     # found roughly: look again, finely, in the small patch around it
     near = logoMatches(gray, disc, 700, [best[1] + step for step in range(-6, 7)],
-                       [best[2] * factor for factor in (0.94, 1.0, 1.06)], (best[3], best[4]), disc[2] * 0.1)
+                       [best[2] * factor for factor in (0.94, 1.0, 1.06)], (best[3], best[4]), disc[2] * 0.1, (best[5],))
     angle = near[0][1] if near else best[1]
     return round(float((-angle + 180) % 360 - 180), 2)
 
@@ -1298,6 +1431,30 @@ def isBlank(strip):
     return float((np.abs(shades - np.median(shades)) > 40).any(0).mean()) <= 0.2
 
 
+LEAN_FLOOR = 4          # px: the least a thin strip of white lid at a side must be to show its slant
+LEAN_SEARCH = 12        # rows after the first change searched for the strip's edge
+LEAN_AGREE = 0.35       # degrees: how alike the two sides' slants must be
+
+
+def leaningSides(rgb, background):
+    """(0, skew) for a picture whose print lies level but whose two sides lean the same way, shown by thin
+    strips of white lid that widen along them (the print itself has no line to give the lean), else None."""
+    if not background[0].min() > PAPER_MIN_BRIGHTNESS - 50:
+        return None
+    slants = []
+    for side, sign in zip(fourSides(rgb)[2:], (-1, 1)):  # left, right
+        depth = edgeDepths(side, background, LEAN_SEARCH)
+        fit = fitSideLine(depth, side.shape[0], LEAN_FLOOR)
+        if not fit or fit[1] < EDGE_TRUSTED_TOP * 1.5 * side.shape[1]:
+            return None
+        slants.append(sign * float(np.degrees(np.arctan(fit[0]))))
+    if abs(measureTilt(rgb)) > TILT_MIN_APPLIED or abs(slants[0] - slants[1]) > LEAN_AGREE:
+        return None
+    skew = (slants[0] + slants[1]) / 2
+    debugNote(f"the print lies level, the left and right sides lean {slants[0]:.2f} and {slants[1]:.2f}")
+    return (0.0, skew) if EDGE_MIN_SKEW <= abs(skew) < EDGE_MAX_SKEW else None
+
+
 def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     """Returns (angle, straightened width, height, (left, top, right, bottom) inside the straightened image,
     paper colour or None, skew). lidless: what looked like a lid turned out to be print."""
@@ -1321,6 +1478,8 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     angle, skew = 0.0, 0.0
     if level:
         tilt = measureTiltFromEdges(work, background) if background else None
+        if background and not tilt:
+            tilt = leaningSides(work, background)
         angle, skew = tilt if tilt else (measureTilt(work), 0.0)
         debugNote(f"tilt {angle:.2f}, skew {skew:.2f}, measured from the {'item edges' if tilt else 'printed lines'}")
         rows, columns = work.shape[:2]
@@ -1983,6 +2142,7 @@ def trimEdgeBlend(gray, box, lid):
     return left + cuts[2], top + cuts[0], right - cuts[3], bottom - cuts[1]
 
 
+BAR_AT_BORDER = 0.35              # most of a side may have no bar yet (a bar that widens starts at the border)
 BAR_DEPTH = 0.015                 # of the picture: the widest blank bar looked for beside a straight print edge
 
 
@@ -2003,7 +2163,7 @@ def trimSideBars(gray, box, lid):
             dark[:3] = False  # the scanner's own hairline right at the border
             first = np.where(dark.any(0), dark.argmax(0), depth + 12)
             x = np.flatnonzero((first > 3) & (first < depth))
-            if len(x) >= parts // 4 and np.mean(first == 3) < 0.1:
+            if len(x) >= parts // 4 and np.mean(first == 3) < BAR_AT_BORDER:
                 y = first[x].astype(np.float64)
                 pairs = np.random.default_rng(0).integers(0, len(x), (600, 2))
                 pairs = pairs[np.abs(x[pairs[:, 1]] - x[pairs[:, 0]]) > parts // 10]
