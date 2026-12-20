@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube - Channel Liked Videos
 // @namespace    youtube-channel-liked
-// @version      1.1.0
-// @description  Adds a Liked tab to YouTube channels and shows your liked videos from that channel.
+// @version      1.2.0
+// @description  Adds a Liked tab to YouTube channels and sorting (date, title, views) to channel search results.
 // @match        https://www.youtube.com/*
 // @run-at       document-idle
 // @grant        none
@@ -319,6 +319,117 @@
         tab.addEventListener('click', event => { event.stopPropagation(); open(page,group,tab); });
         group.insertBefore(tab, search || null);
     }
+
+    // ---- Channel search sorting -------------------------------------------------
+    const SORT_BTN = 'ycl-sort-btn', SORT_MENU = 'ycl-sort-menu', SORT_KEY = 'ycl-sort-mode';
+    const SORTS = [
+        ['relevance', 'Relevance'], ['newest', 'Newest first'], ['oldest', 'Oldest first'],
+        ['title-asc', 'Title A–Z'], ['title-desc', 'Title Z–A'], ['views-desc', 'Most views'], ['views-asc', 'Fewest views']
+    ];
+    const SEARCH_PATH = /^\/(?:@[^/]+|(?:channel|c|user)\/[^/]+)\/search\/?$/i;
+    const UNIT_SECONDS = {s:1, sec:1, second:1, m:60, min:60, minute:60, h:3600, hr:3600, hour:3600, d:86400, day:86400, w:604800, week:604800, mo:2592000, month:2592000, y:31557600, yr:31557600, year:31557600};
+    let sortMode = 'relevance', sortSeq = 0;
+    try { const saved = localStorage.getItem(SORT_KEY); if (SORTS.some(x => x[0] === saved)) sortMode = saved; } catch {}
+    function parseViews(t) {
+        if (/^\s*no views/i.test(t)) return 0;
+        const m = /^\s*([\d.,\s]+)\s*([KMB])?/i.exec(t);
+        if (!m) return -1;
+        const n = parseFloat(m[1].replace(/\s/g, '').replace(/,(?=\d{3}\b)/g, '').replace(',', '.'));
+        return Number.isFinite(n) ? n * ({K:1e3, M:1e6, B:1e9}[(m[2] || '').toUpperCase()] || 1) : -1;
+    }
+    function parseAge(t) {
+        const m = /(\d+)\s*(second|sec|minute|min|hour|hr|day|week|month|mo|year|yr|s|m|h|d|w|y)s?\b[^\d]*\bago\b/i.exec(t);
+        return m ? +m[1] * UNIT_SECONDS[m[2].toLowerCase()] : Infinity;
+    }
+    function videoKey(el) {
+        if (!el.dataset.yclSeq) el.dataset.yclSeq = String(++sortSeq);
+        const video = el.matches('ytd-video-renderer') ? el : el.querySelector('ytd-video-renderer') || el;
+        const spans = [...video.querySelectorAll('#metadata-line span, yt-content-metadata-view-model span')].map(x => x.textContent.trim()).filter(Boolean);
+        const age = spans.find(t => /\bago\b/i.test(t)) || '';
+        const views = spans.find(t => /^\s*(?:no\s+)?[\d.,]*\s*[KMB]?\s*(?:views?)?\s*$/i.test(t) && !/\bago\b/i.test(t) && /view|\d/i.test(t)) || '';
+        return {el, seq: +el.dataset.yclSeq, title: (video.querySelector('#video-title')?.textContent || '').trim(), age: parseAge(age), views: parseViews(views)};
+    }
+    const COLLATOR = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
+    function compare(mode) {
+        switch (mode) {
+            case 'newest': return (a, b) => a.age - b.age;
+            case 'oldest': return (a, b) => b.age - a.age;
+            case 'title-asc': return (a, b) => COLLATOR.compare(a.title, b.title);
+            case 'title-desc': return (a, b) => COLLATOR.compare(b.title, a.title);
+            case 'views-desc': return (a, b) => b.views - a.views;
+            case 'views-asc': return (a, b) => (a.views < 0 ? Infinity : a.views) - (b.views < 0 ? Infinity : b.views);
+            default: return () => 0;
+        }
+    }
+    function applySort(page) {
+        const groups = new Map();
+        for (const video of page.querySelectorAll('ytd-video-renderer')) {
+            // YouTube wraps each result in its own item section; move the wrapper.
+            const el = video.closest('ytd-item-section-renderer') || video;
+            const list = groups.get(el.parentElement) || [];
+            if (!list.includes(el)) list.push(el);
+            groups.set(el.parentElement, list);
+        }
+        const cmp = compare(sortMode);
+        for (const [parent, videos] of groups) {
+            const keys = videos.map(videoKey).sort((a, b) => cmp(a, b) || a.seq - b.seq);
+            const anchors = [...parent.children];
+            const positions = anchors.map((c, idx) => videos.includes(c) ? idx : -1).filter(idx => idx >= 0);
+            const target = anchors.slice();
+            positions.forEach((idx, i) => { target[idx] = keys[i].el; });
+            if (target.every((c, idx) => c === anchors[idx])) continue;
+            const marker = document.createComment('');
+            parent.append(marker);
+            for (const c of target) parent.insertBefore(c, marker);
+            marker.remove();
+        }
+    }
+    function closeSortMenu() {
+        document.getElementById(SORT_MENU)?.remove();
+        document.getElementById(SORT_BTN)?.setAttribute('aria-expanded', 'false');
+    }
+    function openSortMenu(button, page) {
+        closeSortMenu();
+        button.setAttribute('aria-expanded', 'true');
+        const menu = element('div'); menu.id = SORT_MENU; menu.setAttribute('role', 'menu');
+        for (const [mode, label] of SORTS) {
+            const item = element('button', 'ycl-sort-item', label);
+            item.type = 'button'; item.setAttribute('role', 'menuitemradio'); item.setAttribute('aria-checked', String(mode === sortMode));
+            item.onclick = () => {
+                sortMode = mode;
+                try { localStorage.setItem(SORT_KEY, mode); } catch {}
+                closeSortMenu(); button.firstChild.textContent = `Sort: ${label}`; applySort(page); button.focus();
+            };
+            menu.append(item);
+        }
+        menu.addEventListener('keydown', e => {
+            const items = [...menu.children], i = items.indexOf(document.activeElement);
+            if (e.key === 'Escape') { e.preventDefault(); closeSortMenu(); button.focus(); }
+            else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i + items.length - 1) % items.length].focus(); }
+        });
+        // Tab strip clips overflow, so the menu lives on <body> and is placed under the button.
+        const r = button.getBoundingClientRect();
+        menu.style.top = `${r.bottom + 4}px`; menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 200))}px`;
+        document.body.append(menu);
+        (menu.querySelector('[aria-checked=true]') || menu.firstChild).focus();
+    }
+    function syncSort() {
+        const page = document.querySelector('ytd-browse[page-subtype="channels"]:not([hidden])');
+        const group = page && SEARCH_PATH.test(location.pathname) && page.querySelector('yt-tab-group-shape .tabGroupShapeTabs[role="tablist"]');
+        const old = document.getElementById(SORT_BTN);
+        if (!group || active) { if (old) { closeSortMenu(); old.remove(); } return; }
+        if (!page.querySelector('ytd-video-renderer')) { if (old) { closeSortMenu(); old.remove(); } return; }
+        if (!old || old.parentElement !== group) {
+            old?.remove();
+            const button = element('button', 'ycl-sort-btn'); button.id = SORT_BTN; button.type = 'button';
+            button.setAttribute('aria-haspopup', 'menu'); button.setAttribute('aria-expanded', 'false');
+            button.append(element('span', '', `Sort: ${SORTS.find(x => x[0] === sortMode)[1]}`));
+            button.onclick = () => document.getElementById(SORT_MENU) ? closeSortMenu() : openSortMenu(button, page);
+            group.append(button);
+        }
+        applySort(page);
+    }
     const style = element('style');
     style.textContent = `
         :root {--ycl-text:var(--yt-sys-color-baseline--text-primary,var(--yt-spec-text-primary,#f1f1f1)); --ycl-text-secondary:var(--yt-sys-color-baseline--text-secondary,var(--yt-spec-text-secondary,#aaa)); --ycl-chip:var(--yt-spec-badge-chip-background,#ffffff1a)}
@@ -340,6 +451,13 @@
         .ycl-duration {position:absolute;bottom:5px;right:5px;padding:3px 4px;border-radius:4px;background:#000c;color:#fff;font-size:1.2rem;font-weight:500}
         .ycl-title {font-size:1.6rem;font-weight:500;line-height:2.2rem;margin-top:10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
         .ycl-info {font-size:1.4rem;line-height:2rem;color:var(--ycl-text-secondary);margin-top:3px}
+        .ycl-sort-btn {appearance:none;border:0;border-radius:18px;margin:auto 0 auto 12px;padding:6px 14px;cursor:pointer;flex:none;background:var(--ycl-chip);color:var(--ycl-text);font:500 1.4rem Roboto,Arial,sans-serif;white-space:nowrap}
+        .ycl-sort-btn:hover {background:var(--yt-spec-button-chip-background-hover,#ffffff33)}
+        .ycl-sort-btn:focus-visible,.ycl-sort-item:focus-visible {outline:2px solid var(--ycl-text);outline-offset:-2px}
+        #ycl-sort-menu {position:fixed;z-index:2300;min-width:180px;padding:8px 0;border-radius:12px;background:var(--yt-spec-menu-background,#282828);box-shadow:0 4px 32px #0006}
+        .ycl-sort-item {appearance:none;display:block;width:100%;border:0;background:none;text-align:left;cursor:pointer;padding:0 16px 0 40px;height:36px;position:relative;color:var(--ycl-text);font:400 1.4rem Roboto,Arial,sans-serif}
+        .ycl-sort-item:hover {background:var(--ycl-chip)}
+        .ycl-sort-item[aria-checked=true]::before {content:'✓';position:absolute;left:14px}
         .ycl-retry {border:0;border-radius:18px;padding:6px 14px;cursor:pointer;background:var(--ycl-chip);color:var(--ycl-text)}
     `;
     document.head.append(style);
@@ -347,12 +465,14 @@
         if (active && e.target instanceof Element && active.group.contains(e.target) && !active.tab.contains(e.target)) close();
     }, true);
     document.addEventListener('yt-navigate-start',close);
-    document.addEventListener('yt-navigate-finish',sync);
+    document.addEventListener('yt-navigate-finish',() => { sync(); syncSort(); });
+    window.addEventListener('scroll', () => document.getElementById(SORT_MENU) && closeSortMenu(), {passive: true});
+    document.addEventListener('click', e => { if (!(e.target instanceof Element) || !e.target.closest(`#${SORT_BTN},#${SORT_MENU}`)) closeSortMenu(); });
     window.addEventListener('popstate',close);
     new MutationObserver(() => {
         if (scheduled) return;
         scheduled = true;
-        requestAnimationFrame(() => { scheduled = false; sync(); });
+        requestAnimationFrame(() => { scheduled = false; sync(); syncSort(); });
     }).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','page-subtype']});
-    sync();
+    sync(); syncSort();
 })();
