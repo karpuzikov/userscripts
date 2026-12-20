@@ -32,6 +32,10 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 - Booklet spread: a white strip crossed by the fold or a torn edge is the sheet's own margin, not lid.
 - Discs: faint shadow no longer counts as the disc's edge.
 
+## 0.07.33
+
+- Disc whose small pixel print is read as noise by the text recognition (Дискотека Авария - Небо, no logo): when the text reading says the disc is within `DISC_NEAR_UPRIGHT` (3 degrees) of level, the angle now comes from the straight print itself (`refineDiscAngle` from 0) instead of the recognised angle. That disc was turned the wrong way (-0.9 instead of +1.0); now 0.1 degree off. Corpus: no crop box changed; regression 27/28 (same known 2019-04-11-0010 difference). App window and Photoshop script NOT run.
+
 ## 0.07.32
 - Skew: a picture whose print lies level but whose left and right sides both lean (thin white-lid strips that widen) is now sheared upright (only when the old edge logic found nothing).
 - Discs: the Compact Disc logo drawn in outline is recognised as well as the solid one (a wrong -92 degree turn from the print around the hole is gone).

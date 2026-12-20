@@ -637,6 +637,7 @@ def isRealLid(straight, background, cuts):
 
 DISC_EDGE_MIN = 20            # least difference from the background that counts as the disc's edge
 DISC_STEP = 5
+DISC_NEAR_UPRIGHT = 3.0       # a text reading this close to level is settled by the print's own lines
 LOGO_MIN_READS = 5            # turns at which the same word must come out before a logo is believed
 PAGE_TILT_KEPT = 1.0          # degrees: a picture with no lid around it is not turned by less than this
 SPREAD_DISAGREE = 0.15        # degrees between the two pages of a spread before the one needing less turn wins
@@ -1340,7 +1341,12 @@ def analyzeDisc(rgb, level, crop):
         if angle is None:
             angle, reader = readDiscAngle(gray, disc), "the printed text"
         if angle is not None:
-            angle = refineDiscAngle(rgb, disc, angle)
+            if reader == "the printed text" and abs(angle) <= DISC_NEAR_UPRIGHT:
+                # recognition of small pixel print is noisy: a disc that reads as nearly upright is levelled
+                # by the straight print alone, which is exact
+                angle = refineDiscAngle(rgb, disc, 0.0) or angle
+            else:
+                angle = refineDiscAngle(rgb, disc, angle)
         if angle is None:
             angle, reader = readHubAngle(gray, fitDiscOutline(rgb, disc, fill)), "the print around the hole"
         if angle is None:
