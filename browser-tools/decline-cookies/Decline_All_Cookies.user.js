@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Decline All Cookies
 // @namespace    karpuzikov
-// @version      1.2.2
+// @version      1.2.3
 // @description  Automatically rejects cookie/consent banners (known CMPs + generic text matching). No UI.
 // @match        *://*/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/decline-cookies/Decline_All_Cookies.user.js
@@ -161,6 +161,9 @@
       try { el = document.querySelector(s); } catch (e) { continue; }
       if (el && visible(el) && clickEl(el)) return;
     }
+    // Sourcepoint (runs in its own iframe) with only Agree/Settings: open Settings, "Reject All" is there
+    const spSettings = document.querySelector('button.sp_choice_type_12');
+    if (spSettings && visible(spSettings) && clickEl(spSettings)) return;
     for (const el of document.querySelectorAll('button, a[role="button"], [role="button"], input[type="button"], input[type="submit"], a.btn, a')) {
       if (el.dataset.dcDone || !visible(el)) continue;
       const t = label(el);
