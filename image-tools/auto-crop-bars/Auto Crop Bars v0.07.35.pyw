@@ -645,7 +645,6 @@ SPREAD_MAX_TILT = 2.0         # degrees: a page of a booklet may lie this crooke
 PAGE_ALONE_TILT = 1.0        # degrees: more than this on one page only needs a line along its border to agree
 BOOKLET_SHAPE = (1.85, 2.15)  # width to height of two square CD booklet pages side by side
 CROP_GAPS = True              # turning a page leaves corners with no picture: cut them off, or leave them white
-MIN_PICTURE_SIDE = 1000      # smaller pictures are left as they are, whatever dpi they claim
 TEXT_SIDE = 1600             # picture size for finding which way up the print is
 TEXT_MIN_LETTERS = 45
 TEXT_LEAD = 3                # times the letters read as scanned
@@ -1366,6 +1365,106 @@ def analyzeDisc(rgb, level, crop):
     return angle, width, height, box, fill, 0.0
 
 
+def findHubHole(gray):
+    """(x, y, radius) of the bare round hole in the middle of a close-up of a disc's hub, or None."""
+    height, width = gray.shape
+    middle = gray[height * 9 // 20:height * 11 // 20, width * 9 // 20:width * 11 // 20]
+    if np.median(middle) < 220:
+        return None
+    _, labels, stats, centres = cv2.connectedComponentsWithStats((gray > np.median(middle) - 20).astype(np.uint8))
+    label = labels[height // 2, width // 2]
+    if not label:
+        return None
+    left, top, across, down, area = stats[label]
+    round_ = (abs(across - down) < 0.05 * across and abs(area / (np.pi * across * down / 4) - 1) < 0.08
+              and left > 0 and top > 0 and left + across < width and top + down < height)
+    if not round_ or not 0.2 < across / min(width, height) < 0.6:
+        return None
+    x, y = centres[label]
+    if np.hypot(x - width / 2, y - height / 2) > 0.1 * min(width, height):
+        return None
+    return float(x), float(y), (across + down) / 4
+
+
+def readMatrixAngle(gray, hole):
+    """Degrees that bring a hub close-up's stamped matrix number to the top, or None. Stamped digits are
+    read badly, so the ring is read in narrow bands many ways over, and the place where words keep being
+    found is where the number is. Its tops point outwards, as matrix numbers are stamped."""
+    x, y, radius = hole
+    perPixel = 1.0 / (radius * 2.7)  # radians per strip column
+    radii = np.arange(radius * 3.6, radius * 2.2, -1.0)
+    turns = np.arange(0, 2 * np.pi * 1.2, perPixel) - np.pi
+    strip = cv2.remap(gray, (x + radii[:, None] * np.sin(turns[None])).astype(np.float32),
+                      (y - radii[:, None] * np.cos(turns[None])).astype(np.float32), cv2.INTER_CUBIC)
+    piece = len(turns) // 4
+    pieces = {}
+    for row in range(0, len(radii) - 40, 40):
+        for number in range(5):
+            start = max(0, number * piece - 60)
+            part = strip[row:row + 80, start:(number + 1) * piece + 60]
+            if part.shape[1] < 100:
+                continue
+            soft = cv2.GaussianBlur(part, (0, 0), 1.2)
+            inked = cv2.adaptiveThreshold(soft, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 21, -4)
+            for kind, image in (("c", cv2.createCLAHE(2.0, (8, 8)).apply(part)), ("t", inked)):
+                for scale in (2, 3):
+                    big = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+                    pieces[f"o{kind}{scale}_{row}_{number}"] = (start, part.shape[1], scale, big)
+                    pieces[f"i{kind}{scale}_{row}_{number}"] = (start, part.shape[1], scale, big[::-1, ::-1])
+    found, rows = [], []  # degrees clockwise from 12 o'clock and band, one for each word read
+    for name, (_, words) in recogniseText([(name, item[3]) for name, item in pieces.items()]).items():
+        start, width, scale, _ = pieces[name]
+        for word, centre in words:
+            if len(word) >= 2 and word.isascii() and word.isalnum():
+                column = centre / scale if name[0] == "o" else width - centre / scale
+                found.append(np.degrees((start + column) * perPixel - np.pi))
+                rows.append(int(name.split("_")[1]))
+
+    def apart(a, b):
+        return (a - b + 180) % 360 - 180
+
+    groups = [[other for other in found if abs(apart(other, one)) <= 6] for one in found]
+    best = max(groups, key=len, default=[])
+    rival = max((len(group) for group in groups if group and abs(apart(group[0], best[0])) > 30), default=0)
+    debugNote(f"matrix close-up: {len(best)} readings in one place, {rival} elsewhere")
+    if len(best) < 5 or len(best) < rival * 3:
+        return None
+    turn = float(best[0] + np.median([apart(other, best[0]) for other in best]))
+    # the words read may be only one end of the number: take the middle of the whole run of letters there
+    row = int(np.median([row for row, at in zip(rows, found) if at in best]))
+    soft = cv2.GaussianBlur(strip[row:row + 80], (0, 0), 1.2)
+    inked = cv2.adaptiveThreshold(soft, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 21, -4)
+    letters = sorted((left, left + across) for left, _, across, down, area
+                     in cv2.connectedComponentsWithStats(inked)[2][1:]
+                     if 12 <= down <= 40 and across <= 40 and area >= 30)
+    runs = []
+    for left, right in letters:
+        if runs and left - runs[-1][1] <= 45:  # a space in the number is narrower than this
+            runs[-1][1] = max(runs[-1][1], right)
+        else:
+            runs.append([left, right])
+    column = (np.radians(turn) + np.pi) / perPixel
+    near = [run for run in runs if run[0] - 45 <= column <= run[1] + 45]
+    if near:
+        run = max(near, key=lambda run: run[1] - run[0])
+        turn = float(np.degrees(sum(run) / 2 * perPixel - np.pi))
+    return round(float(apart(turn, 0)), 2)
+
+
+def analyzeCloseUp(rgb):
+    """analyzeImage's answer for a close-up of a disc's hub: turned by its matrix number, never cut."""
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    hole = findHubHole(gray)
+    angle = hole and readMatrixAngle(gray, hole)
+    if angle is None:
+        return None
+    height, width = gray.shape
+    border = np.concatenate((rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]))
+    fill = DiscFill(int(value) for value in np.median(border, axis=0))
+    debugNote(f"disc angle {angle} read from the matrix number")
+    return angle, width, height, (0, 0, width, height), fill, 0.0
+
+
 def straightSize(width, height, angle, paper=None, skew=0.0):
     """(width, height) of straightenImage's result."""
     if isinstance(paper, DiscFill) or not (angle or skew):
@@ -1464,10 +1563,7 @@ def leaningSides(rgb, background):
 def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     """Returns (angle, straightened width, height, (left, top, right, bottom) inside the straightened image,
     paper colour or None, skew). lidless: what looked like a lid turned out to be print."""
-    if not scanned and max(rgb.shape[:2]) < MIN_PICTURE_SIDE:  # a small web cover: no scanner, no lid
-        debugNote(f"small picture that is not a scan (under {MIN_PICTURE_SIDE} px): left as it is")
-        return 0.0, rgb.shape[1], rgb.shape[0], (0, 0, rgb.shape[1], rgb.shape[0]), None, 0.0
-    found = analyzeDisc(rgb, level, crop)
+    found = analyzeDisc(rgb, level, crop) or level and analyzeCloseUp(rgb)
     if found:
         return found
     height, width = rgb.shape[:2]
@@ -1832,13 +1928,66 @@ def saveCroppedImage(image, destination, original):
     image.save(destination, **options)
 
 
+LINE_CLEAR = 2.3              # how far a slanted edge must stand out to align pages by it
+LINE_STRENGTH = 22            # and how strong it must be
 FOLD_NEAR = 6        # px from the fold where the two pages' print is compared
 FOLD_BETTER = 0.9    # the move must cut the mismatch there to this share
+
+
+def lineShift(gray):
+    """Rows the left page must move down, from a slanted edge that runs from one page onto the other (a
+    photo's edge, a band). Each side is sheared so that lines of one slant lie flat and end at the height
+    where they meet the fold; there the two sides must agree. None without such an edge."""
+    height, width = gray.shape
+    fold, gap, span = width // 2, max(12, width // 150), width // 8
+    soft = cv2.GaussianBlur(gray, (0, 0), 3).astype(np.float32)
+    rise = cv2.Sobel(soft, cv2.CV_32F, 0, 1)
+    sides = [(rise[:, fold - gap - span:fold - gap], -gap - span), (rise[:, fold + gap:fold + gap + span], gap)]
+
+    def profile(side, slope):
+        part, offset = side
+        matrix = np.float32([[1, 0, 0], [slope, 1, slope * offset]])
+        flat = cv2.warpAffine(part, matrix, (part.shape[1], height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                              borderMode=cv2.BORDER_REPLICATE)
+        return flat.mean(1)
+
+    edge = round(height * 0.05)  # the picture's own borders are not print
+    best = None
+    for angle in np.arange(-40, 40.1, 0.5):
+        if abs(angle) < 3:  # level lines meet at any height once carried on: they say nothing here
+            continue
+        left, right = (profile(side, np.tan(np.radians(angle)))[edge:-edge] for side in sides)
+        # one long edge stands far out of everything else on both sides
+        clear = min(np.abs(part).max() / (np.percentile(np.abs(part), 99) + 1e-6) for part in (left, right))
+        if not best or clear > best[0]:
+            best = clear, float(angle), left, right
+    clear, angle, left, right = best
+    if min(np.abs(left).max(), np.abs(right).max()) < LINE_STRENGTH:  # a faint streak is not a photo's edge
+        return None
+    reach = max(2, round(height * 0.012))
+    at = int(np.abs(left).argmax())
+    low, high = max(reach, at - 3 * reach), min(len(left) - reach, at + 3 * reach)
+    if high - low < 2 * reach:
+        return None
+    part = left[low:high]
+    scores = {}
+    for step in range(-reach, reach + 1):
+        other = right[low + step:high + step]
+        scores[step] = float(part @ other / (np.linalg.norm(part) * np.linalg.norm(other) + 1e-6))
+    step = max(scores, key=scores.get)
+    debugNote(f"edge across the fold at {angle} degrees: stands out {clear:.2f}, match {scores[step]:.2f} "
+              f"moved {step} px, {scores[0]:.2f} unmoved")
+    if clear < LINE_CLEAR or scores[step] < 0.7 or scores[step] - scores[0] < 0.3:
+        return None
+    return step
 
 
 def foldStep(gray):
     """Rows the left page of a spread must move down to meet the right one at the fold, from the rules and
     bands that run across both. The median across a page's inner part keeps those and drops text."""
+    crossing = lineShift(gray)
+    if crossing is not None:
+        return crossing
     height, width = gray.shape
     fold, gap, span = width // 2, max(12, width // 150), width // 4
     pages = []
@@ -1984,7 +2133,9 @@ def levelPages(pixels):
                           f"{line[3].max():.0f} px wide, {slant}")
         lines.append(found)
         angles.append(angle if abs(angle) >= TILT_MIN_APPLIED else 0.0)
-    nothing = not any(line for found in lines for line in found)
+    # where the search for edge lines is wider than a page would have them (its floor of 8 px), something
+    # along a border with no slant of its own is artwork
+    nothing = not any(line and (line[0] is not None or height * 0.012 >= 8) for found in lines for line in found)
     largest = max(map(abs, angles))
     if largest >= SPREAD_MAX_TILT or nothing and (abs(printed[0] - printed[1]) <= SPREAD_DISAGREE or largest < 0.2):
         debugNote("pages not levelled separately")
@@ -2405,14 +2556,9 @@ def keepToCrispStrips(rgb, box):
             box[3] if bottom is None else max(box[3], height - bottom))
 
 
-def processImage(upright, scanned, level, crop, item=False):
-    """(result, box) for one upright picture; (None, box) when there was nothing to change. item: cut out of
-    a larger scan, so its size says nothing about the picture it came from."""
-    if not item and max(upright.size) < MIN_PICTURE_SIDE:
-        debugNote(f"small picture (under {MIN_PICTURE_SIDE} px): left as it is")
-        return None, (0, 0, *upright.size)
-    worth = crop and (scanned or max(upright.size) >= MIN_PICTURE_SIDE)  # a small web cover is left as it is
-    inner = blankWedgeBox(np.asarray(upright.convert("RGB"))) if worth else None
+def processImage(upright, scanned, level, crop):
+    """(result, box) for one upright picture; (None, box) when there was nothing to change."""
+    inner = blankWedgeBox(np.asarray(upright.convert("RGB"))) if crop else None
     if inner:
         debugStep("leftovers of an earlier turn cut", upright.convert("RGB"), [inner])
         piece = upright.crop(inner)
@@ -2420,7 +2566,7 @@ def processImage(upright, scanned, level, crop, item=False):
         left, top = inner[:2]
         return (piece if result is None else result), (box[0] + left, box[1] + top, box[2] + left, box[3] + top)
     result, box = processPicture(upright, scanned, level, crop)
-    if scanned or not (worth and level) or result is None or result.mode not in {"RGB", "RGBA", "L"}:
+    if scanned or not (crop and level) or result is None or result.mode not in {"RGB", "RGBA", "L"}:
         return result, box
     width, height = upright.size
     cuts = [box[1], height - box[3], box[0], width - box[2]]  # top, bottom, left, right
@@ -2477,8 +2623,7 @@ def processPicture(upright, scanned, level, crop):
         debugStep("full size crop", upright.convert("RGB"), [box])
     result = upright.crop(box) if box != (0, 0, *upright.size) else upright
     booklet = BOOKLET_SHAPE[0] <= result.width / result.height <= BOOKLET_SHAPE[1]
-    small = not scanned and max(upright.size) < MIN_PICTURE_SIDE  # a small web picture: its pages stay as they are
-    if level and not small and (booklet or not scanned and not angle and not skew) and result.mode in {"RGB", "RGBA"}:
+    if level and (booklet or not scanned and not angle and not skew) and result.mode in {"RGB", "RGBA"}:
         pages = levelPages(np.asarray(result))
         if pages is not None and angle and not skew and not crop and all(abs(angle + turn) < TILT_MIN_APPLIED
                                                                          for turn in PAGE_TURNS):
@@ -2534,7 +2679,7 @@ def cropOneImage(source, destination, run, level=True, crop=True, split=False):
     boxes = []
     for number, piece in enumerate(pieces, 1):
         debugStep(f"item {number} cut out", piece)
-        result, box = processImage(piece, scanned, level, crop, item=True)
+        result, box = processImage(piece, scanned, level, crop)
         result = piece if result is None else result
         target = destination.with_name(f"{destination.stem}_{number}{destination.suffix}")
         UndoBuffer().write(run, target, lambda partial: saveCroppedImage(result, partial, original))
@@ -2953,7 +3098,7 @@ def main():
                 photo = None if isScan(image) else findEmbeddedPhoto(rgb)
                 if photo:
                     angle, width, height, box, paper, skew = 0.0, rgb.shape[1], rgb.shape[0], photo, None, 0.0
-                inner = None if angle or skew or not (isScan(image) or max(image.size) >= MIN_PICTURE_SIDE) else blankWedgeBox(rgb)
+                inner = None if angle or skew else blankWedgeBox(rgb)
                 if inner:
                     box = (max(box[0], inner[0]), max(box[1], inner[1]), min(box[2], inner[2]), min(box[3], inner[3]))
                 turn = 0
@@ -2965,15 +3110,13 @@ def main():
                     if not (angle or skew):
                         box = keepToCrispStrips(rgb, box)
                     turn = findTurn(straight[box[1]:box[3], box[0]:box[2]])
-                elif not (isScan(image) or photo or inner or angle or skew) and max(image.size) >= MIN_PICTURE_SIDE:
+                elif not (isScan(image) or photo or inner or angle or skew):
                     cuts = [box[1], rgb.shape[0] - box[3], box[0], rgb.shape[1] - box[2]]
                     profiles = thinStrips(rgb, cuts)
                     if profiles:  # Photoshop cuts straight: each strip at its deepest, nothing more
                         top, bottom, left, right = [int(np.ceil(strip.max())) if strip.any() else cut
                                                     for strip, cut in zip(profiles, cuts)]
                         box = (left, top, rgb.shape[1] - right, rgb.shape[0] - bottom)
-                if max(image.size) < MIN_PICTURE_SIDE:  # left as it is, as processImage does
-                    angle, width, height, box, skew, turn = 0.0, *image.size, (0, 0, *image.size), 0.0, 0
             text = " ".join(map(str, (angle, width, height, *box, skew, turn)))
         except Exception:
             text = "ERROR " + traceback.format_exc()

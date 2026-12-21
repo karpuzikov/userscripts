@@ -32,6 +32,14 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 - Booklet spread: a white strip crossed by the fold or a torn edge is the sheet's own margin, not lid.
 - Discs: faint shadow no longer counts as the disc's edge.
 
+## 0.07.35
+
+- The 1000 px limit is gone (it was my own suggestion, not a requirement): small pictures are processed like any other. `MIN_PICTURE_SIDE` and processImage's `item` parameter removed.
+- Pages are levelled separately only when their skews differ. In `levelPages`, a border mark with no slant of its own counts as artwork where the edge-line search floor (8 px) is wider than a page would have it (picture height under 667 px); this stops 800x400 booklet covers from being turned and trimmed page by page (Голод `буклеты с подарочного издания`, expected result: one 0.44 degree turn of the whole picture plus a trim of the blank corners).
+- `lineShift` (in `foldStep`): a slanted edge that runs from one page onto the other (a photo's edge) is sheared flat on each side and the two sides matched; the left page moves by the difference. Needs a clear (`LINE_CLEAR` 2.3) and strong (`LINE_STRENGTH` 22) edge with match >= 0.7. Ранетки img12: left page moved 18 px (measured 20). Tuned on that one booklet; on the 131 test pictures it fires only there (a 7.5 degree false edge in Звери img202 is rejected by the strength floor).
+- Hub close-ups: `findHubHole` + `readMatrixAngle` + `analyzeCloseUp` turn a close-up of a disc's hub so the matrix number stands at the top (tops outwards), never cutting. The number is found by reading narrow ring bands many ways and voting where words come out; 8 readings in one place on `Звездная серия 06`; also right when the scan is turned 90/200 degrees first.
+- Corpus (131 pictures): only the 10 small booklet covers changed. Regression 27/28 (known 2019-04-11-0010 difference). App window and Photoshop script NOT run.
+
 ## 0.07.33
 
 - Disc whose small pixel print is read as noise by the text recognition (Дискотека Авария - Небо, no logo): when the text reading says the disc is within `DISC_NEAR_UPRIGHT` (3 degrees) of level, the angle now comes from the straight print itself (`refineDiscAngle` from 0) instead of the recognised angle. That disc was turned the wrong way (-0.9 instead of +1.0); now 0.1 degree off. Corpus: no crop box changed; regression 27/28 (same known 2019-04-11-0010 difference). App window and Photoshop script NOT run.
