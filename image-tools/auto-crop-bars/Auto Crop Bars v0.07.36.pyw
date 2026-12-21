@@ -153,6 +153,7 @@ LINE_GAP = 4
 LINE_PARTS = 4                   # pieces per edge, to catch partial or slanted lines
 THIN_LINE_MAX = 8                # a brighter band wider than this is part of the item (case edge, design)
 LINE_EVEN = 40                   # how much a thin line's brightness may differ along its side
+THIN_LINE_SHARE = 0.3            # share of a side that must show it
 THIN_LINE_MIN_LEVEL = 100        # and a dim one does not read as a white line
 TILT_MIN_APPLIED = 0.05          # 0.08 degrees still shows across a booklet spread
 PAPER_MIN_BRIGHTNESS = 215       # scanner lid / paper: bright and nearly colourless
@@ -1511,8 +1512,10 @@ def countBrightLines(gray, maxDepth=LINE_MAX_DEPTH, partCount=LINE_PARTS, minLev
     depth = min(maxDepth, gray.shape[0] // 4)
     parts = np.array_split(gray[:depth + LINE_GAP], partCount, axis=1)
     medians = np.stack([np.median(part, axis=1) for part in parts], axis=1)
-    bright = (medians[:depth] - medians[LINE_GAP:depth + LINE_GAP] > LINE_THRESHOLD).any(1)
-    if minLevel is not None:  # edge of a scan with no paper strip: cut a thin white line or nothing
+    brighter = medians[:depth] - medians[LINE_GAP:depth + LINE_GAP] > LINE_THRESHOLD
+    bright = brighter.any(1)
+    if minLevel is not None:
+        bright = brighter.mean(1) >= THIN_LINE_SHARE  # a scanner's line runs along the side, not at a bright spot of print  # edge of a scan with no paper strip: cut a thin white line or nothing
         if page:  # on a page lying on a lid, noise in a dark print is no line
             bright &= medians[:depth].max(axis=1) >= minLevel
         count = depth if bright.all() else int(np.argmin(bright))
@@ -2040,11 +2043,19 @@ def stripDepth(side, slant):
             found = middle
         elif middle - found > 3:
             break
-    return found + 3 if found >= 0 else 0
+    if found < 0:
+        return 0
+    # a strip of the scanner lid is a different tone from the picture it borders; a slow shading is not
+    outside, inside = np.median(profile[:found + 1]), np.median(profile[found + 1:found + 9])
+    if abs(outside - inside) < STRIP_CONTRAST:
+        return 0
+    return found + 3
 
 
+STRIP_CONTRAST = 15  # brightness between a lid strip and the picture next to it
 RIM_STEP = 12        # brightness jump that ends a line lying along a border
 RIM_PARTS = 48       # places along a side where the line's width is read
+RIM_SHARE = 0.5      # share of those places that must show the line
 
 
 def edgeLine(side, reach):
@@ -2066,7 +2077,7 @@ def edgeLine(side, reach):
                 end = depth
             if end + 1 <= reach - 2:  # anything deeper is the picture, not a line along the border
                 widths[i] = end + 1
-    if (widths > 0).sum() < 8:
+    if (widths > 0).sum() < max(8, RIM_SHARE * RIM_PARTS):  # a line along a border is along most of it
         return None
     along = (np.arange(RIM_PARTS) + 0.5) * length / RIM_PARTS
     best = None
@@ -2169,7 +2180,7 @@ def levelPages(pixels):
             depths = depths[np.abs(depths - np.median(depths)) <= 2]
             if len(depths) < 8:
                 continue
-            cut = int(np.ceil(depths.max()))
+            cut = int(np.ceil(np.median(depths)))  # turned level a line has one width; the rest is noise
             if cut <= 0:  # the turn alone takes it out of the picture
                 continue
             debugNote(f"line cut {cut} px from the {'left' if number == 0 else 'right'} page's "
