@@ -32,6 +32,11 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 - Booklet spread: a white strip crossed by the fold or a torn edge is the sheet's own margin, not lid.
 - Discs: faint shadow no longer counts as the disc's edge.
 
+## 0.07.36
+
+- Cut only real border lines (Звездная серия `New folder\01.jpg`: 1440x724 booklet came out 1429x715, expected 1439x722): `stripDepth` returns 0 unless the strip differs in tone from the picture beside it by `STRIP_CONTRAST` (15; a slow dark shading is no lid strip); `edgeLine` needs the line at `RIM_SHARE` (half) of the places along the side; a line is cut by its median width, not the widest noisy reading; `countBrightLines` (thin-line mode) needs the brighter rows along `THIN_LINE_SHARE` (0.3) of the side, not at one bright spot of print. Result 1439x721.
+- Corpus (133 pictures): 44 changed, nearly all by keeping a few more pixels (checked the outermost pixels of the 6 regression pictures: no lid line left, at most a 3-level hairline). Regression 21/28: every difference is 1-6 px (plus the known 2019-04-11-0010 one); baseline NOT updated. App window and Photoshop script NOT run.
+
 ## 0.07.35
 
 - The 1000 px limit is gone (it was my own suggestion, not a requirement): small pictures are processed like any other. `MIN_PICTURE_SIDE` and processImage's `item` parameter removed.
