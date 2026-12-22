@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.43"
+VERSION = "0.07.44"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -2384,6 +2384,9 @@ def edgeLine(side, reach):
 PAGE_TURNS = [0.0, 0.0]  # what the last levelPages turned its two pages by
 
 
+FOLD_FADE = 0.08        # share of a spread's width over which the slide at the fold dies out
+
+
 def levelPages(pixels):
     checkStop()
     """A spread whose two pages lie at different angles. Each page is turned by itself about the fold, cut
@@ -2473,12 +2476,22 @@ def levelPages(pixels):
         it holds picture: not beyond the scan, not past the page's own edges."""
         left, right = (edges[0][0], fold) if number == 0 else (fold, width - edges[1][0])
         matrix = matrices[number].copy()
-        matrix[0, 2] -= left
         matrix[1, 2] += lower - first
         size = (right - left, rows)
-        page = cv2.warpAffine(pixels, matrix, size, flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
-        real = cv2.warpAffine(np.ones((height, width), np.uint8), matrix, size, flags=cv2.INTER_NEAREST,
-                              borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        # a turned page's fold side leans: it would show the other page's pixels again, or lose its own. Near
+        # the fold each row is slid back so both pages end exactly on it, fading out into the page
+        across = np.arange(left, right, dtype=np.float32)
+        down = np.arange(rows, dtype=np.float32)
+        source = (down - matrix[1, 0] * fold - matrix[1, 2]) / matrix[1, 1]
+        lean = matrix[0, 0] * fold + matrix[0, 1] * source + matrix[0, 2] - fold
+        fade = np.clip(1 - np.abs(across - fold) / (width * FOLD_FADE), 0, 1)
+        columns = across[None, :] + (lean[:, None] * fade[None, :]).astype(np.float32)
+        back = cv2.invertAffineTransform(matrix).astype(np.float32)
+        mapX = back[0, 0] * columns + back[0, 1] * down[:, None] + back[0, 2]
+        mapY = back[1, 0] * columns + back[1, 1] * down[:, None] + back[1, 2]
+        page = cv2.remap(pixels, mapX, mapY, cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
+        real = cv2.remap(np.ones((height, width), np.uint8), mapX, mapY, cv2.INTER_NEAREST,
+                         borderMode=cv2.BORDER_CONSTANT, borderValue=0)
         real = cv2.erode(real, np.ones((3, 3), np.uint8), iterations=2).astype(bool)
         real[:max(0, edges[number][1] + lower - first)] = False
         real[max(0, edges[number][2] + lower - first):] = False
