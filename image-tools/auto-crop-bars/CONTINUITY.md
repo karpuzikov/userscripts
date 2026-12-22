@@ -32,6 +32,12 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 - Booklet spread: a white strip crossed by the fold or a torn edge is the sheet's own margin, not lid.
 - Discs: faint shadow no longer counts as the disc's edge.
 
+## 0.07.37
+
+- The program has its own icon (drawn in code by `appIcon()`, so it stays one file: a crooked photo inside straight orange crop corners on a dark rounded square, 16-256 px) and its own taskbar button (`SetCurrentProcessExplicitAppUserModelID("karpuzikov.AutoCropBars")`), not pythonw's.
+- `VERSION` was stuck at 0.07.32 in 0.07.33-0.07.36 (the release `sed` only matched `v0.07.xx`); window title and debug log now show the real number. Release procedure: also `sed 's/^VERSION = "OLD"/VERSION = "NEW"/'`.
+- Engine unchanged from 0.07.36; started headless without errors, the window itself and the taskbar icon NOT looked at on screen.
+
 ## 0.07.36
 
 - Cut only real border lines (Звездная серия `New folder\01.jpg`: 1440x724 booklet came out 1429x715, expected 1439x722): `stripDepth` returns 0 unless the strip differs in tone from the picture beside it by `STRIP_CONTRAST` (15; a slow dark shading is no lid strip); `edgeLine` needs the line at `RIM_SHARE` (half) of the places along the side; a line is cut by its median width, not the widest noisy reading; `countBrightLines` (thin-line mode) needs the brighter rows along `THIN_LINE_SHARE` (0.3) of the side, not at one bright spot of print. Result 1439x721.

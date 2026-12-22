@@ -22,7 +22,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.32"
+VERSION = "0.07.37"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -2818,7 +2818,8 @@ def writeSettings(settings):
 
 def runAutoCropBarsWindow(paths=()):
     from PySide6.QtCore import QByteArray, Qt, QThread, QUrl, Signal
-    from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
+    from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap, QPolygonF
+    from PySide6.QtCore import QPointF, QRectF
     from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
                                    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QToolButton, QVBoxLayout,
                                    QWidget)
@@ -2878,10 +2879,47 @@ def runAutoCropBarsWindow(paths=()):
                                             self.chosen.emit, self.level, self.crop, self.split, self.working.emit,
                                             self.debug, self.cropGaps)
 
+    def appIcon():
+        """The program's own icon, drawn here so the program stays one file: a photo lying a little crooked,
+        and the straight crop corners that frame it."""
+        icon = QIcon()
+        for side in (16, 24, 32, 48, 64, 128, 256):
+            pixmap = QPixmap(side, side)
+            pixmap.fill(Qt.transparent)
+            paint = QPainter(pixmap)
+            paint.setRenderHint(QPainter.Antialiasing)
+            unit = side / 256
+            paint.setPen(Qt.NoPen)
+            paint.setBrush(QColor("#1b2230"))
+            paint.drawRoundedRect(QRectF(8 * unit, 8 * unit, 240 * unit, 240 * unit), 44 * unit, 44 * unit)
+            paint.save()
+            paint.translate(128 * unit, 128 * unit)
+            paint.rotate(-9)
+            paint.setBrush(QColor("#e8eef9"))
+            paint.drawRoundedRect(QRectF(-66 * unit, -56 * unit, 132 * unit, 112 * unit), 8 * unit, 8 * unit)
+            paint.setBrush(QColor("#4f8cff"))
+            paint.drawRect(QRectF(-54 * unit, -44 * unit, 108 * unit, 56 * unit))
+            paint.setBrush(QColor("#ffffff"))
+            paint.drawPolygon(QPolygonF([QPointF(-54 * unit, 12 * unit), QPointF(-14 * unit, -22 * unit), QPointF(12 * unit, 4 * unit),
+                                         QPointF(30 * unit, -10 * unit), QPointF(54 * unit, 12 * unit)]))
+            paint.restore()
+            pen = QPen(QColor("#ff9f43"), max(1.5, 17 * unit))
+            pen.setCapStyle(Qt.FlatCap)
+            pen.setJoinStyle(Qt.MiterJoin)
+            paint.setPen(pen)
+            paint.setBrush(Qt.NoBrush)
+            low, high, arm = 46 * unit, 210 * unit, 46 * unit
+            for x, y, dx, dy in ((low, low, 1, 1), (high, low, -1, 1), (low, high, 1, -1), (high, high, -1, -1)):
+                paint.drawPolyline(QPolygonF([QPointF(x + dx * arm, y), QPointF(x, y), QPointF(x, y + dy * arm)]))
+            paint.end()
+            icon.addPixmap(pixmap)
+        return icon
+
     class Window(QMainWindow):
         def __init__(self):
             super().__init__()
             self.setWindowTitle(f"{PRODUCT} v{VERSION} - Under construction ⚠️")
+            self.setWindowIcon(appIcon())
             self.resize(1040, 560)
             self.setMinimumSize(1040, 420)
             self.setAcceptDrops(True)
@@ -3091,7 +3129,14 @@ def runAutoCropBarsWindow(paths=()):
                 self.worker.wait()
             event.accept()
 
+    if os.name == "nt":  # its own taskbar button and icon, not the one of the Python it runs on
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("karpuzikov.AutoCropBars")
+        except (AttributeError, OSError):
+            pass
     app = QApplication.instance() or QApplication(sys.argv)
+    app.setWindowIcon(appIcon())
     window = Window()
     window.show()
     if paths:  # files or folders dropped onto the script's icon
