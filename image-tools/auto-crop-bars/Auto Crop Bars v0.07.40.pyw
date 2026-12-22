@@ -22,7 +22,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.39"
+VERSION = "0.07.40"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -869,8 +869,10 @@ def readHubAngle(gray, disc):
 
 
 def readDottedNumber(gray, disc):
-    """Degrees that bring a faint dot-matrix catalogue number beside the hub to the top, or None. It is read in
-    a narrow ring, several ways over; the number must be found at one place again and again."""
+    """Degrees that level a data side by its faint dot-matrix print beside the hub, or None. It is read in a
+    narrow ring, several ways over; a number must be found at one place again and again. The print is a starting
+    number, a mark and an ending number: the line from the start to the end lies level, the mark on top. With no
+    second number or no mark, the one number goes to the top."""
     checkStop()
     x, y, radius = disc
     perPixel = 1.0 / (radius * 0.34)
@@ -896,22 +898,40 @@ def readDottedNumber(gray, disc):
     words = []  # (degrees clockwise from 12 o'clock, word)
     for name, (_, read) in recogniseText([(name, item[3]) for name, item in pieces.items()]).items():
         start, width, scale, _ = pieces[name]
-        words += [(float(np.degrees((start + centre / scale) * perPixel - np.pi)), word) for word, centre in read
-                  if len(word) >= 2 and word.strip("'-.").isascii()]
+        # the slashed zero of dot-matrix print is read as a letter
+        words += [(float(np.degrees((start + centre / scale) * perPixel - np.pi)), word.replace("ø", "0").replace("Ø", "0"))
+                  for word, centre in read if len(word) >= 2]
+    words = [(at, word) for at, word in words if word.strip("'-.•").isascii() or "EDEN" in word]
 
     def apart(a, b):
         return (a - b + 180) % 360 - 180
 
+    def gather(numbers):
+        return max(([other for other in numbers if abs(apart(other, one)) <= 6] for one in numbers), key=len, default=[])
+
+    def middle(cluster):
+        """The middle of the whole line the cluster belongs to ("ABCD 1234-56"), about 3 degrees a letter."""
+        at = cluster[0] + float(np.median([apart(other, cluster[0]) for other in cluster]))
+        ends = [(apart(one, at) - 1.5 * len(word), apart(one, at) + 1.5 * len(word))
+                for one, word in words if abs(apart(one, at)) <= 25]
+        return at + (min(low for low, _ in ends) + max(high for _, high in ends)) / 2
+
     numbers = [at for at, word in words if len(word) >= 5 and sum(c.isdigit() for c in word) >= 4]
-    best = max(([other for other in numbers if abs(apart(other, one)) <= 6] for one in numbers), key=len, default=[])
+    best = gather(numbers)
     debugNote(f"dotted number beside the hub: {len(best)} readings in one place")
     if len(best) < 3:
         return None
-    middle = best[0] + float(np.median([apart(other, best[0]) for other in best]))
-    # the number is often the end of a longer line ("ABCD 1234-56"): centre the whole line, about 3 degrees a letter
-    ends = [(apart(at, middle) - 1.5 * len(word), apart(at, middle) + 1.5 * len(word))
-            for at, word in words if abs(apart(at, middle)) <= 25]
-    turn = middle + (min(low for low, _ in ends) + max(high for _, high in ends)) / 2
+    turn = middle(best)
+    second = gather([at for at in numbers if abs(apart(at, turn)) > 60])
+    if len(second) >= 2:
+        other = middle(second)
+        half = apart(other, turn) / 2
+        top = turn + half  # halfway between the two numbers, one way round or the other
+        marks = [at for at, word in words if len(word) >= 3 and min(abs(apart(at, turn)), abs(apart(at, other))) > 25]
+        if marks:
+            near = sum(abs(apart(at, top)) < 90 for at in marks)
+            turn = top if near * 2 >= len(marks) else top + 180
+            debugNote(f"second number found, levelled from start to end with the mark on top")
     return round(float(apart(turn, 0)), 2)
 
 
