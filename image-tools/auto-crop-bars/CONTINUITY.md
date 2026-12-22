@@ -1,6 +1,6 @@
 # Auto Crop Bars - continuity
 
-Status: 0.07.41, Under construction.
+Status: 0.07.42, Under construction.
 
 ## What it is
 Crops and levels scans of CD, booklet and disc artwork, and crops phone screenshots, without cutting into the item.
@@ -31,6 +31,10 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 ## 0.07.28
 - Booklet spread: a white strip crossed by the fold or a torn edge is the sheet's own margin, not lid.
 - Discs: faint shadow no longer counts as the disc's edge.
+
+## 0.07.42
+- Scans re-saved by an editor at 96 dpi were handled as screenshots and not turned: a picture 2200 px or more on its short side now counts as a scan too.
+- A slight tilt measured from the print is now settled at full size (measureFineTilt): level lines and uprights that agree count even when weak.
 
 ## 0.07.41
 - A slight tilt on a full-bleed scan (Star Hit inlay, 0.16 deg turn and 0.22 deg skew) was measured as level: measureFineTilt reads long level lines at full size, then the uprights once level, and shears out what is left.

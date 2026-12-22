@@ -22,7 +22,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.41"
+VERSION = "0.07.42"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -378,8 +378,14 @@ def measureFineTilt(rgb):
         return float(angles[found]), values[found] / sharpness(0)
 
     level, gain = best(gray, False)
-    if gain < FINE_TILT_GAIN or abs(level) < FINE_TILT_MIN:
+    if abs(level) < FINE_TILT_MIN:
         return 0.0, 0.0
+    if gain < FINE_TILT_GAIN:
+        # weaker lines still tell a plain turn when the uprights, measured by themselves, say the same
+        upright, other = best(gray, True)
+        if min(gain, other) < TILT_MIN_GAIN or abs(upright - level) > 0.1 or abs(level + upright) / 2 < 0.15:
+            return 0.0, 0.0
+        level = (level + upright) / 2
     matrix = cv2.getRotationMatrix2D((gray.shape[1] / 2, gray.shape[0] / 2), level, 1)
     turned = cv2.warpAffine(gray, matrix, gray.shape[::-1], flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     skew, gain = best(turned, True)
@@ -1724,8 +1730,12 @@ def countBrightLines(gray, maxDepth=LINE_MAX_DEPTH, partCount=LINE_PARTS, minLev
 
 
 def isScan(image):
-    """Scanners record 150 dpi or more; screenshots say 72, 96, 144 or nothing."""
-    return float(image.info.get("dpi", (0, 0))[0]) >= 150
+    """Scanners record 150 dpi or more; screenshots say 72, 96, 144 or nothing. Editors often rewrite a scan's dpi
+    to 96, but no screenshot is as large on its short side as a scanned booklet or cover."""
+    return float(image.info.get("dpi", (0, 0))[0]) >= 150 or min(image.size) >= SCAN_SHORT_SIDE
+
+
+SCAN_SHORT_SIDE = 2200       # px: phone and desktop screenshots stay below this on their short side
 
 
 def isBlank(strip):
@@ -1786,8 +1796,6 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
         if background and not tilt:
             tilt = leaningSides(work, background)
         angle, skew = tilt if tilt else (measureTilt(work), 0.0)
-        if scanned and not background and not angle:
-            angle, skew = measureFineTilt(work)
         debugNote(f"tilt {angle:.2f}, skew {skew:.2f}, measured from the {'item edges' if tilt else 'printed lines'}")
         rows, columns = work.shape[:2]
         if columns > rows * 1.5:
@@ -1801,6 +1809,11 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
                 debugNote("neither page leans by itself: the whole picture is not turned")
         angle = round(angle, 2) if abs(angle) >= TILT_MIN_APPLIED or skew else 0.0
         skew = round(skew, 2)
+        if scanned and not tilt and abs(angle) < 0.8:  # the small copy is coarse: full size settles a slight tilt
+            fine = measureFineTilt(rgb)
+            if any(fine):
+                angle, skew = fine
+                debugNote(f"tilt {angle:.2f}, skew {skew:.2f}, measured at full size")
     # A picture already cut to its own page has no lid to cut as it stands. Turning it would only tip it and
     # open empty slivers, which would then pass for lid.
     if not scanned and abs(angle) < PAGE_TILT_KEPT and not (
