@@ -1,6 +1,6 @@
 # Auto Crop Bars - continuity
 
-Status: 0.07.38, Under construction.
+Status: 0.07.39, Under construction.
 
 ## What it is
 Crops and levels scans of CD, booklet and disc artwork, and crops phone screenshots, without cutting into the item.
@@ -31,6 +31,9 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 ## 0.07.28
 - Booklet spread: a white strip crossed by the fold or a torn edge is the sheet's own margin, not lid.
 - Discs: faint shadow no longer counts as the disc's edge.
+
+## 0.07.39
+- A disc's data side whose number is faint dot-matrix print beside the hub ("SZCD 0979-98") was left unchanged: readHubAngle now falls back to readDottedNumber (narrow ring, several treatments, the number must be read at one place 3+ times).
 
 ## 0.07.38
 - Stop now stops: pictures not yet started are dropped, pictures in work end at the next checkpoint (or are let go after 1.5 s inside a long library call) and write nothing; the window says "Stopping…".

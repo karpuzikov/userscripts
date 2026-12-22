@@ -22,7 +22,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.38"
+VERSION = "0.07.39"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -859,13 +859,60 @@ def readHubAngle(gray, disc):
         if letters >= 5 and (best is None or (letters, name[0] == "o") > (best[0], best[1][0] == "o")):
             best = letters, name, sum(len(word) * centre for word, centre in readable) / letters
     if not best:
-        return None
+        return readDottedNumber(gray, disc)
     _, name, centre = best
     start, width, _ = pieces[name]
     column = centre / 3 if name[0] == "o" else width - centre / 3
     position = np.degrees((start + column) * perPixel - np.pi)  # clockwise from 12 o'clock
     angle = position if name[0] == "o" else position - 180
     return round(float((angle + 180) % 360 - 180), 2)
+
+
+def readDottedNumber(gray, disc):
+    """Degrees that bring a faint dot-matrix catalogue number beside the hub to the top, or None. It is read in
+    a narrow ring, several ways over; the number must be found at one place again and again."""
+    checkStop()
+    x, y, radius = disc
+    perPixel = 1.0 / (radius * 0.34)
+    radii = np.arange(radius * 0.40, radius * 0.28, -1.0)
+    turns = np.arange(0, 2 * np.pi * 1.2, perPixel) - np.pi
+    strip = cv2.remap(gray, (x + radii[:, None] * np.sin(turns[None])).astype(np.float32),
+                      (y - radii[:, None] * np.cos(turns[None])).astype(np.float32), cv2.INTER_CUBIC)
+    piece = len(turns) // 4
+    pieces = {}
+    for number in range(5):
+        start = max(0, number * piece - 80)
+        part = strip[:, start:(number + 1) * piece + 80]
+        if part.shape[1] < 100:
+            continue
+        soft = cv2.GaussianBlur(part, (0, 0), 2.0)
+        clear = cv2.createCLAHE(2.0, (8, 8)).apply(part)
+        inverted = 255 - cv2.createCLAHE(3.0, (8, 8)).apply(soft)
+        inked = cv2.adaptiveThreshold(soft, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 41, -6)
+        for kind, image in (("c", clear), ("v", inverted), ("t", inked)):
+            for scale in (1, 2):
+                pieces[f"{kind}{scale}_{number}"] = (start, part.shape[1], scale,
+                                                     cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC))
+    words = []  # (degrees clockwise from 12 o'clock, word)
+    for name, (_, read) in recogniseText([(name, item[3]) for name, item in pieces.items()]).items():
+        start, width, scale, _ = pieces[name]
+        words += [(float(np.degrees((start + centre / scale) * perPixel - np.pi)), word) for word, centre in read
+                  if len(word) >= 2 and word.strip("'-.").isascii()]
+
+    def apart(a, b):
+        return (a - b + 180) % 360 - 180
+
+    numbers = [at for at, word in words if len(word) >= 5 and sum(c.isdigit() for c in word) >= 4]
+    best = max(([other for other in numbers if abs(apart(other, one)) <= 6] for one in numbers), key=len, default=[])
+    debugNote(f"dotted number beside the hub: {len(best)} readings in one place")
+    if len(best) < 3:
+        return None
+    middle = best[0] + float(np.median([apart(other, best[0]) for other in best]))
+    # the number is often the end of a longer line ("ABCD 1234-56"): centre the whole line, about 3 degrees a letter
+    ends = [(apart(at, middle) - 1.5 * len(word), apart(at, middle) + 1.5 * len(word))
+            for at, word in words if abs(apart(at, middle)) <= 25]
+    turn = middle + (min(low for low, _ in ends) + max(high for _, high in ends)) / 2
+    return round(float(apart(turn, 0)), 2)
 
 
 def readDiscAngle(gray, disc):
