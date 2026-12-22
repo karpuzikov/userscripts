@@ -22,7 +22,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.40"
+VERSION = "0.07.41"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -349,6 +349,67 @@ def measureTilt(rgb):
     if abs(best) < 0.04 or sharpness(best) < sharpness(0) * TILT_MIN_GAIN:
         return 0.0
     return round(float(best), 2)
+
+
+def measureFineTilt(rgb):
+    """(turn, skew) for a tilt too slight for measureTilt's small copy, told by long level lines at full size;
+    (0.0, 0.0) unless they line up far better turned. The uprights are read once the picture is level."""
+    checkStop()
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+
+    def best(gray, upright):
+        g = gray.astype(np.int16)
+        gy = np.abs(g[2:, 1:-1] - g[:-2, 1:-1])
+        gx = np.abs(g[1:-1, 2:] - g[1:-1, :-2])
+        across, along = (gx, gy) if upright else (gy, gx)
+        y, x = np.nonzero((across > TILT_EDGE_CONTRAST) & (across > along * 2))
+        if len(y) < 1000:
+            return 0.0, 1.0
+
+        def sharpness(angle):
+            checkStop()
+            slope = np.tan(np.radians(angle))
+            lines = x + y * slope if upright else y - x * slope
+            return float((np.bincount(np.round(lines - lines.min()).astype(np.int64)).astype(np.float64) ** 2).sum())
+
+        angles = np.arange(-1.0, 1.001, 0.02)
+        values = [sharpness(angle) for angle in angles]
+        found = int(np.argmax(values))
+        return float(angles[found]), values[found] / sharpness(0)
+
+    level, gain = best(gray, False)
+    if gain < FINE_TILT_GAIN or abs(level) < FINE_TILT_MIN:
+        return 0.0, 0.0
+    matrix = cv2.getRotationMatrix2D((gray.shape[1] / 2, gray.shape[0] / 2), level, 1)
+    turned = cv2.warpAffine(gray, matrix, gray.shape[::-1], flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    skew, gain = best(turned, True)
+    if gain < FINE_TILT_GAIN or not EDGE_MIN_SKEW <= abs(skew) < EDGE_MAX_SKEW:
+        skew = 0.0
+    return round(level, 2), round(skew, 2)
+
+
+FINE_TILT_GAIN = 1.3
+FINE_TILT_MIN = 0.1
+
+
+def paleStrip(side):
+    """Depth of a thin white strip along one side (indexed [depth, along, colour]) that ends where strong colour
+    begins: paper or lid showing beside a coloured item, too wide for the thin-line trim. 0 when there is none."""
+    checkStop()
+    if min(side.shape[:2]) < PALE_MAX * 3:
+        return 0
+    part = side[:PALE_MAX + 4].astype(np.int16)
+    low, spread = part.min(2), np.ptp(part, axis=2)
+    colour = spread > 100
+    depth = np.where(colour.any(0), colour.argmax(0), len(part))
+    white = ((low[:3] > 200) & (spread[:3] < 45)).all(0)
+    typical = float(np.median(depth))
+    if np.mean(white) < 0.9 or not 3 <= typical <= PALE_MAX or np.mean(depth <= PALE_MAX) < 0.95:
+        return 0
+    return int(np.ceil(np.percentile(depth, 95)))
+
+
+PALE_MAX = 36
 
 
 # ---------------------------------------------------------------- edges
@@ -1725,6 +1786,8 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
         if background and not tilt:
             tilt = leaningSides(work, background)
         angle, skew = tilt if tilt else (measureTilt(work), 0.0)
+        if scanned and not background and not angle:
+            angle, skew = measureFineTilt(work)
         debugNote(f"tilt {angle:.2f}, skew {skew:.2f}, measured from the {'item edges' if tilt else 'printed lines'}")
         rows, columns = work.shape[:2]
         if columns > rows * 1.5:
@@ -1796,6 +1859,11 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     gray = cv2.cvtColor(inner[top:bottom, left:right], cv2.COLOR_RGB2GRAY)
     lines = [0 if cut else countBrightLines(side, minLevel=THIN_LINE_MIN_LEVEL, page=bool(background))  # a thin white line
              for side, cut in zip((gray, gray[::-1], gray.T, gray.T[::-1]), cuts)]
+    if scanned and not background:
+        pale = [paleStrip(side) for side in fourSides(inner[top:bottom, left:right])]
+        if 0 < sum(map(bool, pale)) < 4:  # white all round is a printed frame, not an overhang
+            debugNote(f"white strips beside the colour (top, bottom, left, right): {pale} px")
+            lines = [max(line, strip) for line, strip in zip(lines, pale)]
     if any(lines):
         debugStep("thin edge lines", inner[top:bottom, left:right],
                   [(lines[2], lines[0], right - left - lines[3], bottom - top - lines[1])])

@@ -1,6 +1,6 @@
 # Auto Crop Bars - continuity
 
-Status: 0.07.40, Under construction.
+Status: 0.07.41, Under construction.
 
 ## What it is
 Crops and levels scans of CD, booklet and disc artwork, and crops phone screenshots, without cutting into the item.
@@ -31,6 +31,10 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 ## 0.07.28
 - Booklet spread: a white strip crossed by the fold or a torn edge is the sheet's own margin, not lid.
 - Discs: faint shadow no longer counts as the disc's edge.
+
+## 0.07.41
+- A slight tilt on a full-bleed scan (Star Hit inlay, 0.16 deg turn and 0.22 deg skew) was measured as level: measureFineTilt reads long level lines at full size, then the uprights once level, and shears out what is left.
+- White strips beside strong colour on 1-3 sides of a lidless scan (back cover, 10 and 13 px) are wider than the thin-line trim allows: paleStrip cuts them, up to 36 px.
 
 ## 0.07.40
 - A disc's matrix print is start, mark, end ("8070506", logo, "SZCD 0979-98"): the line from start to end now lies level with the mark on top (0.07.39 put only the end number on top). The dot-matrix slashed zero, read as ø, counts as 0.
