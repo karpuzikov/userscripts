@@ -1,15 +1,13 @@
 # Auto Crop Bars - continuity
 
-Status: 0.07.42, Under construction.
+Status: 0.07.43, Under construction.
 
 ## What it is
 Crops and levels scans of CD, booklet and disc artwork, and crops phone screenshots, without cutting into the item.
 - `Auto Crop Bars vX.pyw`: the engine and the PySide6 window.
-- `Auto Crop Bars vX.jsx`: Photoshop front end; it runs the engine with `--analyze`. Line 6 holds the engine's full path.
 
 ## Command line
 - `--headless <folder>`: crop a folder into `<folder>_Cropped`.
-- `--analyze <image> <answer file>`: writes `angle width height left top right bottom skew turn`.
 
 ## Rules
 - Only cut what is not part of the item; never lose print.
@@ -31,6 +29,10 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 ## 0.07.28
 - Booklet spread: a white strip crossed by the fold or a torn edge is the sheet's own margin, not lid.
 - Discs: faint shadow no longer counts as the disc's edge.
+
+## 0.07.43
+- Photoshop script and `--analyze` dropped: standalone app only.
+- A slight turn (up to 1 degree) of a picture with no lid around it keeps its size: the empty corner slivers are mirrored from the print instead of cutting whole strips. Thin scanner white (8 px or less) counts as no lid.
 
 ## 0.07.42
 - Scans re-saved by an editor at 96 dpi were handled as screenshots and not turned: a picture 2200 px or more on its short side now counts as a scan too.

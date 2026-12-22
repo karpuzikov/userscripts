@@ -1,7 +1,6 @@
 # Auto Crop Bars v0.05.01 - Under construction
 # Removes phone/app UI (status bars, app headers, nav bars, story backgrounds, frame margins) around a photo.
 # Also straightens tilted scans and trims bright edge lines.
-# "Auto Crop Bars.jsx" (Photoshop) runs this file with --analyze, so keep both in one folder.
 # Double-click on Windows. Missing packages install automatically on first start.
 from __future__ import annotations
 
@@ -22,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.42"
+VERSION = "0.07.43"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -1669,7 +1668,7 @@ def analyzeCloseUp(rgb):
 
 def straightSize(width, height, angle, paper=None, skew=0.0):
     """(width, height) of straightenImage's result."""
-    if isinstance(paper, DiscFill) or not (angle or skew):
+    if isinstance(paper, DiscFill) or not (angle or skew) or keepsWhole(angle, paper, skew):
         return width, height
     sin, cos = abs(np.sin(np.radians(angle))), np.cos(np.radians(angle))
     canvasWidth, canvasHeight = int(np.ceil(width * cos + height * sin)), int(np.ceil(height * cos + width * sin))
@@ -1681,10 +1680,43 @@ def straightSize(width, height, angle, paper=None, skew=0.0):
     return canvasWidth - 2 * marginX, canvasHeight - 2 * marginY
 
 
+MIRROR_MAX = 1.0        # degrees: up to here the blank corners of a turn are slivers, filled from the print
+MIRROR_MARGIN = 8       # px: the most scanner white left around a scan, dropped so it is not mirrored
+
+
+def keepsWhole(angle, paper, skew):
+    """A slight turn of a picture with no paper around it keeps its size: cutting the corners would lose print."""
+    return paper is None and abs(angle) <= MIRROR_MAX and abs(skew) <= MIRROR_MAX
+
+
+def whiteMargins(image):
+    """Depth of the thin scanner white at the top, bottom, left and right."""
+    colour = image if image.ndim == 3 else image[..., None]
+    depths = []
+    for side in (colour, colour[::-1], colour.swapaxes(0, 1), colour.swapaxes(0, 1)[::-1]):
+        band = side[:MIRROR_MARGIN + 1, :, :3].astype(np.int16)
+        white = (band.min(2) > 190) & (band.max(2) - band.min(2) < 30)
+        run = np.cumprod(white, axis=0).sum(0)
+        deep = int(np.percentile(run, 90))
+        depths.append(deep if deep <= MIRROR_MARGIN else 0)  # white that goes on is print, not a margin
+    return depths
+
+
 def straightenImage(image, angle, paper=None, skew=0.0, replicate=False):
     checkStop()
-    """Rotate upright. The blank wedges are filled with paper colour, or cut off when there is no paper."""
+    """Rotate upright. The blank wedges are filled with paper colour; with no paper, a slight turn mirrors the
+    print into them and a larger one cuts them off."""
     height, width = image.shape[:2]
+    if (angle or skew) and keepsWhole(angle, paper, skew):
+        top, bottom, left, right = whiteMargins(image)
+        matrix = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
+        if skew:
+            slope = float(np.tan(np.radians(skew)))
+            matrix[0] += slope * matrix[1]
+            matrix[0, 2] -= slope * height / 2
+        matrix[:, 2] += matrix[:, :2] @ (left, top)
+        return cv2.warpAffine(image[top:height - bottom, left:width - right], matrix, (width, height),
+                              flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT_101)
     if isinstance(paper, DiscFill):
         matrix = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
         return warpImage(image, matrix, (width, height), paper)
@@ -1821,8 +1853,12 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
         angle, skew = 0.0, 0.0
         debugNote("not a scan, small tilt and no lid to cut: not turned")
     debugNote(f"turn applied to the whole picture: {angle}, skew {skew}")
+    if (background and (angle or skew) and keepsWhole(angle, None, skew)
+            and max(sideCut(side, background) for side in fourSides(work)) <= MIRROR_MARGIN):
+        debugNote("only a sliver of white around the picture: handled as having no lid")
+        background, work = None, plain
     fill = lidColour(background) if background else None
-    if not crop and fill is None:  # level only: never cut anything, fill the wedges with the colour around
+    if not crop and fill is None and not keepsWhole(angle, fill, skew):  # level only: never cut anything, fill the wedges with the colour around
         fill = tuple(int(value) for value in np.median(np.concatenate(
             (rgb[1], rgb[-2], rgb[:, 1], rgb[:, -2])), axis=0))
     # the same turn on the small copy, the wedges continuing the lid so they make no edge of their own
@@ -3436,41 +3472,6 @@ def runAutoCropBarsWindow(paths=()):
 
 
 def main():
-    if len(sys.argv) == 4 and sys.argv[1] == "--analyze":  # used by the Photoshop script
-        result = Path(sys.argv[3])
-        try:
-            with Image.open(sys.argv[2]) as image:
-                rgb = np.asarray(image.convert("RGB"))
-                angle, width, height, box, paper, skew = analyzeImage(rgb, isScan(image))
-                photo = None if isScan(image) else findEmbeddedPhoto(rgb)
-                if photo:
-                    angle, width, height, box, paper, skew = 0.0, rgb.shape[1], rgb.shape[0], photo, None, 0.0
-                inner = None if angle or skew else blankWedgeBox(rgb)
-                if inner:
-                    box = (max(box[0], inner[0]), max(box[1], inner[1]), min(box[2], inner[2]), min(box[3], inner[3]))
-                turn = 0
-                if isScan(image) and not isinstance(paper, DiscFill):
-                    straight = straightenImage(rgb, angle, paper, skew) if angle or skew else rgb
-                    if paper is not None:
-                        gray, lid = np.asarray(Image.fromarray(straight).convert("L")), float(np.mean(paper))
-                        box = trimEdgeBlend(gray, trimSideBars(gray, box, lid), lid)
-                    if not (angle or skew):
-                        box = keepToCrispStrips(rgb, box)
-                    turn = findTurn(straight[box[1]:box[3], box[0]:box[2]])
-                elif not (isScan(image) or photo or inner or angle or skew):
-                    cuts = [box[1], rgb.shape[0] - box[3], box[0], rgb.shape[1] - box[2]]
-                    profiles = thinStrips(rgb, cuts)
-                    if profiles:  # Photoshop cuts straight: each strip at its deepest, nothing more
-                        top, bottom, left, right = [int(np.ceil(strip.max())) if strip.any() else cut
-                                                    for strip, cut in zip(profiles, cuts)]
-                        box = (left, top, rgb.shape[1] - right, rgb.shape[0] - bottom)
-            text = " ".join(map(str, (angle, width, height, *box, skew, turn)))
-        except Exception:
-            text = "ERROR " + traceback.format_exc()
-        partial = result.with_suffix(".part")
-        partial.write_text(text, encoding="utf-8")
-        partial.replace(result)  # the script never sees a half-written answer
-        return 0
     if len(sys.argv) == 3 and sys.argv[1] == "--headless":
         logPath = cropAutoCropBars(planAutoCropBarsJobs([Path(sys.argv[2]).resolve()], False), print, lambda: False, print)
         print("log:", logPath)
