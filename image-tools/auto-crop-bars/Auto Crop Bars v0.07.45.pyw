@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.44"
+VERSION = "0.07.45"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -377,12 +377,12 @@ def measureFineTilt(rgb):
         return float(angles[found]), values[found] / sharpness(0)
 
     level, gain = best(gray, False)
-    if abs(level) < FINE_TILT_MIN:
+    if abs(level) < FINE_TILT_MIN - 0.001:  # the steps are floats: 0.1 must pass
         return 0.0, 0.0
     if gain < FINE_TILT_GAIN:
         # weaker lines still tell a plain turn when the uprights, measured by themselves, say the same
         upright, other = best(gray, True)
-        if min(gain, other) < TILT_MIN_GAIN or abs(upright - level) > 0.1 or abs(level + upright) / 2 < 0.15:
+        if min(gain, other) < TILT_MIN_GAIN or abs(upright - level) > 0.1 or abs(level + upright) / 2 < FINE_TILT_MIN - 0.001:
             return 0.0, 0.0
         level = (level + upright) / 2
     matrix = cv2.getRotationMatrix2D((gray.shape[1] / 2, gray.shape[0] / 2), level, 1)
