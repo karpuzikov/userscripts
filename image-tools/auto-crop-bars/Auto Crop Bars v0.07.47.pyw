@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.46"
+VERSION = "0.07.47"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -1707,8 +1707,10 @@ def whiteMargins(image):
         band = side[:MIRROR_MARGIN + 1, :, :3].astype(np.int16)
         white = (band.min(2) > 190) & (band.max(2) - band.min(2) < 30)
         run = np.cumprod(white, axis=0).sum(0)
-        deep = int(np.percentile(run, 90))
-        depths.append(deep if deep <= MIRROR_MARGIN else 0)  # white that goes on is print, not a margin
+        thin = run[run <= MIRROR_MARGIN]  # white that goes on is print, not a margin
+        deep = int(np.percentile(thin, 99)) if len(thin) > len(run.ravel()) // 2 else 0
+        # a tipped margin is deepest at one corner: take it there too, with the soft pixels behind the white
+        depths.append(deep + 4 if deep else 0)
     return depths
 
 
