@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.45"
+VERSION = "0.07.46"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -1497,6 +1497,16 @@ def discBox(rgb, centre, radius, fill):
     noise = np.percentile(around, 75) if len(around) else 0
     seen = ((difference > min(30, max(DISC_EDGE_MIN, 2 * noise))) & (distance <= radius * 1.02)).astype(np.uint8)
     seen = cv2.morphologyEx(seen, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    # a soft shadow beside the disc differs from the lid too: the rim itself is where a sharp edge is
+    edges = cv2.Canny(cv2.GaussianBlur(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), (5, 5), 1.5), 15, 40)
+    edges[(distance > radius * 1.02) | (distance < radius * 0.95)] = 0
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(edges)
+    long = np.hypot(stats[:, 2], stats[:, 3]) >= radius * 0.05  # not dust or the grain of the lid
+    long[0] = False
+    rim = long[labels]
+    if (rim.sum(0) >= 3).any() and (rim.sum(1) >= 3).any():
+        seen &= (np.maximum.accumulate(rim, 1) & np.maximum.accumulate(rim[:, ::-1], 1)[:, ::-1]
+                 & np.maximum.accumulate(rim, 0) & np.maximum.accumulate(rim[::-1], 0)[::-1]).astype(np.uint8)
     across, down = np.flatnonzero(seen.sum(0) >= 3), np.flatnonzero(seen.sum(1) >= 3)
     if not len(across) or not len(down):
         across, down = (0, width - 1), (0, height - 1)
