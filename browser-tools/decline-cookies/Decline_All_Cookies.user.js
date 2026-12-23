@@ -1,16 +1,25 @@
 // ==UserScript==
 // @name         Decline All Cookies
 // @namespace    karpuzikov
-// @version      1.2.3
+// @version      1.2.4
 // @description  Automatically rejects cookie/consent banners (known CMPs + generic text matching). No UI.
 // @match        *://*/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/decline-cookies/Decline_All_Cookies.user.js
 // @downloadURL  https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/decline-cookies/Decline_All_Cookies.user.js
-// @run-at       document-idle
+// @run-at       document-start
 // @grant        none
 // ==/UserScript==
 (function () {
   'use strict';
+
+  // Banners drawn in a closed shadow root (Gamurs sites) are unreachable afterwards: keep a reference as they are made
+  const closedRoots = [];
+  const attachShadow = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (init) {
+    const root = attachShadow.call(this, init);
+    if (init && init.mode === 'closed') closedRoots.push(root);
+    return root;
+  };
 
   // Known CMP "reject / necessary only" buttons
   const SELECTORS = [
@@ -47,7 +56,7 @@
   const visible = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
 
   function inBanner(el) {
-    for (let n = el, i = 0; n && n !== document.body && i < 8; n = n.parentElement, i++) {
+    for (let n = el, i = 0; n && n !== document.body && i < 8; n = n.parentElement || n.getRootNode().host, i++) {
       // Utility-class sites (mod.io) have no telling ids/classes: accept a small box whose text mentions cookies
       const txt = n.textContent || '';
       if (txt.length < 1500 && /cookie|куки/i.test(txt)) return true;
@@ -164,7 +173,8 @@
     // Sourcepoint (runs in its own iframe) with only Agree/Settings: open Settings, "Reject All" is there
     const spSettings = document.querySelector('button.sp_choice_type_12');
     if (spSettings && visible(spSettings) && clickEl(spSettings)) return;
-    for (const el of document.querySelectorAll('button, a[role="button"], [role="button"], input[type="button"], input[type="submit"], a.btn, a')) {
+    const buttons = 'button, a[role="button"], [role="button"], input[type="button"], input[type="submit"], a.btn, a';
+    for (const el of [document, ...closedRoots].flatMap(r => [...r.querySelectorAll(buttons)])) {
       if (el.dataset.dcDone || !visible(el)) continue;
       const t = label(el);
       if (t && t.length < 40 && REJECT_RE.test(t) && inBanner(el)) { if (clickEl(el)) return; }
@@ -174,9 +184,13 @@
   // Throttle, not debounce: pages that mutate constantly would postpone run() forever
   let timer;
   const schedule = () => { if (!timer) timer = setTimeout(() => { timer = 0; run(); }, 300); };
-  new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
-  run();
-  // The observer can't see inside shadow roots, so also poll while the page settles
-  const poll = setInterval(run, 1000);
-  setTimeout(() => clearInterval(poll), 30000);
+  const start = () => {
+    new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
+    run();
+    // The observer can't see inside shadow roots, so also poll while the page settles
+    const poll = setInterval(run, 1000);
+    setTimeout(() => clearInterval(poll), 30000);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
 })();
