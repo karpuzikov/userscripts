@@ -1,18 +1,19 @@
 # Decline All Cookies - Continuity
 
 ## Product
-- Version: 1.2.4 - Under construction ⚠️ (needs user testing in Tampermonkey).
+- Version: 1.2.5 - Under construction ⚠️ (needs user testing in Tampermonkey).
 - Repository/branch: `karpuzikov/userscripts`, `main`.
 - Script: `browser-tools/decline-cookies/Decline_All_Cookies.user.js`. No automated tests.
 - Rules: root `SOFTWARE_RULES.md`. No project-specific rules file. No UI.
 - Purpose (user's contract): reject EVERY optional choice a cookie banner offers (consent, legitimate interest, vendors), not just close the banner. Only strictly necessary items may stay on.
 
 ## Design
-- Single userscript, `@match *://*/*`, `@run-at document-start` (closed shadow roots must be caught as they are made; clicking starts at DOMContentLoaded), `@grant none` (needs the page's CMP globals), no dependencies, no persistent data of its own.
+- Single userscript, `@match *://*/*`, `@run-at document-idle`, `@grant none` (needs the page's CMP globals), no dependencies, no persistent data of its own.
 - Order: consentmanager, then Didomi/Cookiebot/Usercentrics APIs, OneTrust, Google Funding Choices, known reject-button selectors, multilingual button-text match inside banner-like containers.
 - Triggers: throttled MutationObserver (300 ms) plus a 1 s poll for the first 30 s (the observer cannot see shadow roots).
 
 ## Contracts (do not regress)
+- Never patch page prototypes or run at document-start: 1.2.4 hooked `attachShadow` and Cloudflare checks looped (user report). Gamurs banners are refused through their localStorage instead.
 - Throttle, never debounce: constantly mutating pages postponed the run forever.
 - The text regex is built from a string: the trailing dot needs `\\.?`.
 - Google Funding Choices: use Manage options first; "Do not consent" can leave legitimate interest on.

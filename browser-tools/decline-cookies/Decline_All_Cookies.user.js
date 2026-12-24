@@ -1,25 +1,17 @@
 // ==UserScript==
 // @name         Decline All Cookies
 // @namespace    karpuzikov
-// @version      1.2.4
+// @version      1.2.5
 // @description  Automatically rejects cookie/consent banners (known CMPs + generic text matching). No UI.
 // @match        *://*/*
+// @exclude      https://challenges.cloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/decline-cookies/Decline_All_Cookies.user.js
 // @downloadURL  https://raw.githubusercontent.com/karpuzikov/userscripts/main/browser-tools/decline-cookies/Decline_All_Cookies.user.js
-// @run-at       document-start
+// @run-at       document-idle
 // @grant        none
 // ==/UserScript==
 (function () {
   'use strict';
-
-  // Banners drawn in a closed shadow root (Gamurs sites) are unreachable afterwards: keep a reference as they are made
-  const closedRoots = [];
-  const attachShadow = Element.prototype.attachShadow;
-  Element.prototype.attachShadow = function (init) {
-    const root = attachShadow.call(this, init);
-    if (init && init.mode === 'closed') closedRoots.push(root);
-    return root;
-  };
 
   // Known CMP "reject / necessary only" buttons
   const SELECTORS = [
@@ -56,7 +48,7 @@
   const visible = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
 
   function inBanner(el) {
-    for (let n = el, i = 0; n && n !== document.body && i < 8; n = n.parentElement || n.getRootNode().host, i++) {
+    for (let n = el, i = 0; n && n !== document.body && i < 8; n = n.parentElement, i++) {
       // Utility-class sites (mod.io) have no telling ids/classes: accept a small box whose text mentions cookies
       const txt = n.textContent || '';
       if (txt.length < 1500 && /cookie|куки/i.test(txt)) return true;
@@ -163,8 +155,28 @@
     return clickEl(save);
   }
 
+  // Gamurs sites draw the banner in a closed shadow root, so its buttons can't be reached: save the refusal the way
+  // their own "Reject All" does (never patch page functions for this: Cloudflare's check then loops)
+  function gamurs() {
+    const host = document.querySelector('div[role="dialog"][aria-label$="privacy choices"]:not([aria-modal])');
+    if (!window.gamursPrivacy || !host || host.hidden) return false;
+    try {
+      const last = JSON.parse(localStorage.getItem('gamurs-privacy-last'));
+      const choices = {};
+      last.key.split(',').forEach(u => { choices[u] = u === 'sale_share_optout' ? 'granted' : 'denied'; });
+      localStorage.setItem('gamurs-privacy-choices', JSON.stringify({ variant: last.variant, uses: last.key, choices, at: Date.now(), gpc: false }));
+      host.hidden = true;
+      // In opt-out places the tags are already running: reload once so they start refused
+      if (last.variant === 'opt_out' && !sessionStorage.getItem('dc-gamurs')) {
+        sessionStorage.setItem('dc-gamurs', '1');
+        location.reload();
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+
   function run() {
-    if (consentManager() || apiReject() || oneTrust() || googleFC()) return;
+    if (consentManager() || apiReject() || oneTrust() || googleFC() || gamurs()) return;
     for (const s of SELECTORS) {
       let el;
       try { el = document.querySelector(s); } catch (e) { continue; }
@@ -174,7 +186,7 @@
     const spSettings = document.querySelector('button.sp_choice_type_12');
     if (spSettings && visible(spSettings) && clickEl(spSettings)) return;
     const buttons = 'button, a[role="button"], [role="button"], input[type="button"], input[type="submit"], a.btn, a';
-    for (const el of [document, ...closedRoots].flatMap(r => [...r.querySelectorAll(buttons)])) {
+    for (const el of document.querySelectorAll(buttons)) {
       if (el.dataset.dcDone || !visible(el)) continue;
       const t = label(el);
       if (t && t.length < 40 && REJECT_RE.test(t) && inBanner(el)) { if (clickEl(el)) return; }
@@ -184,13 +196,9 @@
   // Throttle, not debounce: pages that mutate constantly would postpone run() forever
   let timer;
   const schedule = () => { if (!timer) timer = setTimeout(() => { timer = 0; run(); }, 300); };
-  const start = () => {
-    new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
-    run();
-    // The observer can't see inside shadow roots, so also poll while the page settles
-    const poll = setInterval(run, 1000);
-    setTimeout(() => clearInterval(poll), 30000);
-  };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-  else start();
+  new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
+  run();
+  // The observer can't see inside shadow roots, so also poll while the page settles
+  const poll = setInterval(run, 1000);
+  setTimeout(() => clearInterval(poll), 30000);
 })();
