@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.49"
+VERSION = "0.07.50"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -472,6 +472,19 @@ def paperMargins(rgb):
         first = side[0, :, :3].astype(np.int16)
         lid = ((first.min(1) > 225) & (first.max(1) - first.min(1) < 25)) | (first.max(1) < 90)
         depths.append(depth if lid.mean() >= 0.5 else 0)
+    return depths
+
+
+def lidLeft(rgb):
+    """Rows of white lid still showing at the top, bottom, left and right once the picture is turned: a thin
+    strip along a good part of a side. Deeper white is print."""
+    depths = []
+    for side in fourSides(rgb):
+        band = side[:40, :, :3].astype(np.int16)
+        white = (band.min(2) > PAPER_MIN_BRIGHTNESS) & (band.max(2) - band.min(2) < 15)
+        depth = np.argmin(np.vstack([white, np.zeros((1, white.shape[1]), bool)]), axis=0)
+        thin = (depth >= 2).mean() >= 0.2 and np.percentile(depth, 98) <= SLIVER_DEEPEST
+        depths.append(int(np.ceil(np.percentile(depth, 98))) + 1 if thin else 0)
     return depths
 
 
@@ -1999,7 +2012,8 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     if paper is not None and (turn or measureInkTilt(rgb)):  # level as it stands: the usual reading does
         if turn:
             turnedWidth, turnedHeight = straightSize(width, height, turn)
-            return turn, turnedWidth, turnedHeight, (0, 0, turnedWidth, turnedHeight), None, 0.0
+            top, bottom, left, right = lidLeft(straightenImage(rgb, turn))
+            return turn, turnedWidth, turnedHeight, (left, top, turnedWidth - right, turnedHeight - bottom), None, 0.0
         top, bottom, left, right = paperMargins(rgb)
         return 0.0, width, height, (left, top, width - right, height - bottom), None, 0.0
     scale = min(1.0, WORK_SIDE / max(height, width))

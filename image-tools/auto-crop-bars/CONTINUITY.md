@@ -1,6 +1,6 @@
 # Auto Crop Bars - continuity
 
-Status: 0.07.49, Under construction.
+Status: 0.07.50, Under construction.
 
 ## What it is
 Crops and levels scans of CD, booklet and disc artwork, and crops phone screenshots, without cutting into the item.
@@ -29,6 +29,10 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 ## 0.07.28
 - Booklet spread: a white strip crossed by the fold or a torn edge is the sheet's own margin, not lid.
 - Discs: faint shadow no longer counts as the disc's edge.
+
+## 0.07.50
+
+- The thin white strip left at a side after such a turn is cut.
 
 ## 0.07.49
 
