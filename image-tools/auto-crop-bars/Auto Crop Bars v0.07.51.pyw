@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.50"
+VERSION = "0.07.51"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -485,7 +485,16 @@ def lidLeft(rgb):
         depth = np.argmin(np.vstack([white, np.zeros((1, white.shape[1]), bool)]), axis=0)
         thin = (depth >= 2).mean() >= 0.2 and np.percentile(depth, 98) <= SLIVER_DEEPEST
         depths.append(int(np.ceil(np.percentile(depth, 98))) + 1 if thin else 0)
+    # above the top edge of the paper its shadow lies as a dark line: cut the rows that stand out
+    rows = cv2.cvtColor(rgb[:24], cv2.COLOR_RGB2GRAY).astype(np.float64).mean(1)
+    off = np.abs(rows[:SHADOW_DEEPEST] - np.median(rows[SHADOW_DEEPEST:])) > SHADOW_STEP
+    if off[0] or off[1]:
+        depths[0] = max(depths[0], int(np.nonzero(off)[0].max()) + 1)
     return depths
+
+
+SHADOW_DEEPEST = 8      # px
+SHADOW_STEP = 5         # how far a row's brightness stands from the rows below it to be the edge's shadow
 
 
 def balancedTurn(rgb, paper):
@@ -2401,11 +2410,8 @@ def saveCroppedImage(image, destination, original):
     suffix = destination.suffix.lower()
     if suffix in {".jpg", ".jpeg", ".jpe"}:
         image = image.convert("RGB") if image.mode not in {"RGB", "L"} else image
-        if original.format in {"JPEG", "MPO"}:  # the original's own compression: same quality, same size class
-            options.update(qtables=original.quantization, subsampling=JpegImagePlugin.get_sampling(original),
-                           optimize=True)
-        else:
-            options.update(quality=100, subsampling=0, optimize=True)
+        # saving is a second compression: the original's own settings would lose detail again
+        options.update(quality=100, subsampling=0)  # optimize=True overruns Pillow's buffer at this quality
     elif suffix == ".webp":
         options.update(lossless=True, method=6)
     elif suffix in {".tif", ".tiff"}:
