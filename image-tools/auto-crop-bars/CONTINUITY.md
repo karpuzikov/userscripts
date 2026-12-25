@@ -1,6 +1,6 @@
 # Auto Crop Bars - continuity
 
-Status: 0.07.48, Under construction.
+Status: 0.07.49, Under construction.
 
 ## What it is
 Crops and levels scans of CD, booklet and disc artwork, and crops phone screenshots, without cutting into the item.
@@ -29,6 +29,12 @@ Crops and levels scans of CD, booklet and disc artwork, and crops phone screensh
 ## 0.07.28
 - Booklet spread: a white strip crossed by the fold or a torn edge is the sheet's own margin, not lid.
 - Discs: faint shadow no longer counts as the disc's edge.
+
+## 0.07.49
+
+- A turned picture no longer gets mirrored print in its corners: they are cut off.
+- A scan with only a sliver of lid is turned halfway between the paper edge and the rows of print.
+- A turned hub close-up is cut past its empty corners when Crop gaps is on.
 
 ## 0.07.48
 - Fine scans are levelled by their printed shapes when the print dots hide the tilt; discs also by their rows of print; hub close-ups by their two Compact Disc logos.

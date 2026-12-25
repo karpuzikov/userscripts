@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.48"
+VERSION = "0.07.49"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -423,6 +423,67 @@ def rowTilt(mask, reach):
     rough = max(np.arange(-reach, reach + 0.001, 0.1), key=sharpness)
     found = max(np.arange(rough - 0.1, rough + 0.101, 0.02), key=sharpness)
     return round(float(found), 2), sharpness(found) / max(sharpness(0.0), 1.0)
+
+
+class Balanced(float):
+    """A turn set between the paper's edge and the print: the picture is turned as it is, nothing taken off first."""
+
+
+SLIVER_DEEPEST = 15     # px: the paper's edge lies no deeper than this on a scan that hardly shows the lid
+SLIVER_SHARE = 0.75     # of the top side: that much of it must lie on one straight edge
+BALANCE_GAIN = 1.5      # how much sharper the rows of dark print must get, turned, to count
+
+
+def measurePaperSliver(rgb):
+    """Degrees to turn so the top edge of the paper is level, where only a sliver of lid shows above it and no
+    side shows more; None for any other picture."""
+    checkStop()
+    slope = None
+    for index, side in enumerate(fourSides(rgb)):
+        band = side[:40, :, :3].astype(np.int16)
+        lid = ((band.min(2) > 225) & (band.max(2) - band.min(2) < 25)) | (band.max(2) < 90)
+        depth = np.argmin(np.vstack([lid, np.zeros((1, lid.shape[1]), bool)]), axis=0).astype(np.float64)
+        if np.median(depth) > SLIVER_DEEPEST:  # dark print at a border runs deep on a part of it only
+            return None
+        if index:
+            continue
+        x = np.arange(len(depth))
+        keep = depth > 0
+        for _ in range(8):
+            if keep.sum() < 2:
+                return None
+            fit = np.polyfit(x[keep], depth[keep], 1)
+            off = depth - np.polyval(fit, x)
+            keep = np.abs(off) < max(1.0, 2 * off[keep].std())
+        if keep.mean() < SLIVER_SHARE:
+            return None
+        slope = float(fit[0])
+    lid = findBackground(rgb)  # a grey lid passes the test above, however wide it is
+    if lid and max(sideCut(side, lid) for side in fourSides(rgb)) > NARROW_LID:
+        return None
+    return float(np.degrees(np.arctan(slope)))
+
+
+def paperMargins(rgb):
+    """whiteMargins, on the sides where the lid runs along at least half of the border: a few white pixels of
+    print there are no lid."""
+    depths = []
+    for depth, side in zip(whiteMargins(rgb), fourSides(rgb)):
+        first = side[0, :, :3].astype(np.int16)
+        lid = ((first.min(1) > 225) & (first.max(1) - first.min(1) < 25)) | (first.max(1) < 90)
+        depths.append(depth if lid.mean() >= 0.5 else 0)
+    return depths
+
+
+def balancedTurn(rgb, paper):
+    """Paper is not always cut square to its print: turn halfway between the two, or by the paper's edge when
+    the print shows no clear rows."""
+    edge = int(min(rgb.shape[:2]) * 0.03)
+    dark = cv2.GaussianBlur(rgb, (0, 0), 1.0).max(2)[edge:-edge, edge:-edge] < 90
+    rows, gain = rowTilt(dark, 1.0)
+    turn = (paper + rows) / 2 if gain >= BALANCE_GAIN and abs(rows) < 0.95 else paper
+    debugNote(f"paper edge asks {paper:.2f}, rows of print {rows:.2f} (sharper {gain:.2f}x): turn {turn:.2f}")
+    return Balanced(round(turn, 2)) if abs(turn) >= FINE_TILT_MIN else 0.0
 
 
 def measureInkTilt(rgb):
@@ -1760,7 +1821,8 @@ def readLogoPairAngle(gray, ring):
 
 
 def analyzeCloseUp(rgb):
-    """analyzeImage's answer for a close-up of a disc's hub: turned by its matrix number, never cut."""
+    """analyzeImage's answer for a close-up of a disc's hub: turned by its matrix number or logos, and cut
+    only past the corners the turn leaves empty."""
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     hole = findHubHole(gray)
     angle, reader = hole and readMatrixAngle(gray, hole), "the matrix number"
@@ -1773,12 +1835,19 @@ def analyzeCloseUp(rgb):
     border = np.concatenate((rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]))
     fill = DiscFill(int(value) for value in np.median(border, axis=0))
     debugNote(f"disc angle {angle} read from {reader}")
-    return angle, width, height, (0, 0, width, height), fill, 0.0
+    box = (0, 0, width, height)
+    if CROP_GAPS:
+        sin, cos = abs(np.sin(np.radians(angle))), abs(np.cos(np.radians(angle)))
+        wide, high = (width * cos - height * sin) / (cos ** 2 - sin ** 2), (height * cos - width * sin) / (cos ** 2 - sin ** 2)
+        if abs(angle) < 30 and min(wide, high) > 0:
+            across, down = int(np.ceil((width - wide) / 2)), int(np.ceil((height - high) / 2))
+            box = (max(across, 0), max(down, 0), width - max(across, 0), height - max(down, 0))
+    return angle, width, height, box, fill, 0.0
 
 
 def straightSize(width, height, angle, paper=None, skew=0.0):
-    """(width, height) of straightenImage's result."""
-    if isinstance(paper, DiscFill) or not (angle or skew) or keepsWhole(angle, paper, skew):
+    """(width, height) of straightenImage's result, before which any scanner white is taken off the size."""
+    if isinstance(paper, DiscFill) or not (angle or skew):
         return width, height
     sin, cos = abs(np.sin(np.radians(angle))), np.cos(np.radians(angle))
     canvasWidth, canvasHeight = int(np.ceil(width * cos + height * sin)), int(np.ceil(height * cos + width * sin))
@@ -1790,13 +1859,14 @@ def straightSize(width, height, angle, paper=None, skew=0.0):
     return canvasWidth - 2 * marginX, canvasHeight - 2 * marginY
 
 
-MIRROR_MAX = 1.0        # degrees: up to here the blank corners of a turn are slivers, filled from the print
-MIRROR_MARGIN = 8       # px: the most scanner white left around a scan, dropped so it is not mirrored
+SLIGHT_TURN = 1.0       # degrees: up to here the scanner white left around a scan is taken off before the turn
+SCAN_MARGIN = 8         # px: the most scanner white that counts as such
 
 
 def keepsWhole(angle, paper, skew):
-    """A slight turn of a picture with no paper around it keeps its size: cutting the corners would lose print."""
-    return paper is None and abs(angle) <= MIRROR_MAX and abs(skew) <= MIRROR_MAX
+    """A slight turn of a picture with no paper around it."""
+    return (paper is None and not isinstance(angle, Balanced)
+            and abs(angle) <= SLIGHT_TURN and abs(skew) <= SLIGHT_TURN)
 
 
 def whiteMargins(image):
@@ -1804,15 +1874,15 @@ def whiteMargins(image):
     colour = image if image.ndim == 3 else image[..., None]
     depths = []
     for side in (colour, colour[::-1], colour.swapaxes(0, 1), colour.swapaxes(0, 1)[::-1]):
-        band = side[:MIRROR_MARGIN + 1, :, :3].astype(np.int16)
+        band = side[:SCAN_MARGIN + 1, :, :3].astype(np.int16)
         white = (band.min(2) > 190) & (band.max(2) - band.min(2) < 30)
-        inner = side[MIRROR_MARGIN + 4:MIRROR_MARGIN + 9, :, :3]
+        inner = side[SCAN_MARGIN + 4:SCAN_MARGIN + 9, :, :3]
         shadow = (band.max(2) < 110) & (band.max(2) < np.median(inner.max(2), axis=0) - 60)
         dark = np.cumprod(shadow, axis=0).sum(0)
         if np.mean(dark > 0) < 0.5:  # a paper edge shadows most of its side; less is print reaching the border
             dark[:] = 0
-        run = np.maximum(np.cumprod(white, axis=0).sum(0), dark)  # mirrored, a shadow would draw a line inside
-        thin = run[run <= MIRROR_MARGIN]  # white that goes on is print, not a margin
+        run = np.maximum(np.cumprod(white, axis=0).sum(0), dark)  # turned, a shadow would draw a line inside
+        thin = run[run <= SCAN_MARGIN]  # white that goes on is print, not a margin
         deep = int(np.percentile(thin, 99)) if len(thin) > len(run.ravel()) // 2 else 0
         # a tipped margin is deepest at one corner: take it there too, with the soft pixels behind the white
         depths.append(deep + 4 if deep else 0)
@@ -1821,19 +1891,11 @@ def whiteMargins(image):
 
 def straightenImage(image, angle, paper=None, skew=0.0, replicate=False):
     checkStop()
-    """Rotate upright. The blank wedges are filled with paper colour; with no paper, a slight turn mirrors the
-    print into them and a larger one cuts them off."""
-    height, width = image.shape[:2]
+    """Rotate upright. The blank wedges are filled with paper colour; with no paper they are cut off."""
     if (angle or skew) and keepsWhole(angle, paper, skew):
-        top, bottom, left, right = whiteMargins(image)
-        matrix = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
-        if skew:
-            slope = float(np.tan(np.radians(skew)))
-            matrix[0] += slope * matrix[1]
-            matrix[0, 2] -= slope * height / 2
-        matrix[:, 2] += matrix[:, :2] @ (left, top)
-        return cv2.warpAffine(image[top:height - bottom, left:width - right], matrix, (width, height),
-                              flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT_101)
+        top, bottom, left, right = whiteMargins(image)  # scanner white would end up inside the cut
+        image = image[top:image.shape[0] - bottom, left:image.shape[1] - right]
+    height, width = image.shape[:2]
     if isinstance(paper, DiscFill):
         matrix = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
         return warpImage(image, matrix, (width, height), paper)
@@ -1926,9 +1988,20 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     checkStop()
     STOP_LOCAL.wideLid = False
     found = analyzeDisc(rgb, level, crop) or level and analyzeCloseUp(rgb)
+    if found and not crop:
+        found = (found[0], found[1], found[2], (0, 0, found[1], found[2]), *found[4:])
     if found:
         return found
     height, width = rgb.shape[:2]
+    paper = measurePaperSliver(rgb) if scanned and level and crop and min(height, width) > 1500 and width < height * 1.5 else None
+    if paper is not None:
+        turn = balancedTurn(rgb, paper)
+    if paper is not None and (turn or measureInkTilt(rgb)):  # level as it stands: the usual reading does
+        if turn:
+            turnedWidth, turnedHeight = straightSize(width, height, turn)
+            return turn, turnedWidth, turnedHeight, (0, 0, turnedWidth, turnedHeight), None, 0.0
+        top, bottom, left, right = paperMargins(rgb)
+        return 0.0, width, height, (left, top, width - right, height - bottom), None, 0.0
     scale = min(1.0, WORK_SIDE / max(height, width))
     work = cv2.resize(rgb, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else rgb
     background = None if lidless else findBackground(work)
@@ -1975,15 +2048,18 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
         debugNote("not a scan, small tilt and no lid to cut: not turned")
     debugNote(f"turn applied to the whole picture: {angle}, skew {skew}")
     if (background and (angle or skew) and keepsWhole(angle, None, skew)
-            and max(sideCut(side, background) for side in fourSides(work)) <= MIRROR_MARGIN):
+            and max(sideCut(side, background) for side in fourSides(work)) <= SCAN_MARGIN):
         debugNote("only a sliver of white around the picture: handled as having no lid")
         background, work = None, plain
     fill = lidColour(background) if background else None
-    if not crop and fill is None and not keepsWhole(angle, fill, skew):  # level only: never cut anything, fill the wedges with the colour around
+    if not crop and fill is None:  # level only: never cut anything, fill the wedges with the colour around
         fill = tuple(int(value) for value in np.median(np.concatenate(
             (rgb[1], rgb[-2], rgb[:, 1], rgb[:, -2])), axis=0))
     # the same turn on the small copy, the wedges continuing the lid so they make no edge of their own
     straight = straightenImage(work, angle, fill, skew, replicate=True) if angle or skew else work
+    if keepsWhole(angle, fill, skew) and (angle or skew):
+        above, below, before, after = whiteMargins(rgb)
+        width, height = width - before - after, height - above - below
     fullWidth, fullHeight = straightSize(width, height, angle, fill, skew)
     box = (0, 0, fullWidth, fullHeight)
     if not crop:
@@ -1993,21 +2069,22 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
         debugStep("measuring copy turned", straight)
     cuts = [sideCut(side, background) for side in fourSides(straight)] if background else [0] * 4
     STOP_LOCAL.wideLid = max(cuts) > NARROW_LID  # trimSideBars reads it: a real lid was seen on this picture
+    # how far the fill the turn added reaches in from the top, bottom, left and right
+    wedges = [int(np.ceil(np.sin(np.radians(abs(angle)))
+                          * (rows if index > 1 else columns))) + 1 if angle or skew else 0 for index in range(4)]
     if background and background[0].min() > PAPER_MIN_BRIGHTNESS - 50 and max(cuts) <= NARROW_LID:
         # no side shows a real lid: thin cream strips are the item's own margin, only lid-white ones are cut
         for index, side in enumerate(fourSides(straight)):
-            if cuts[index] and stripIsPaper(side[3:max(4, cuts[index] - 2)]) and not paperShadow(side, background):
+            if cuts[index] and stripIsPaper(side[max(3, wedges[index]):max(wedges[index] + 1, cuts[index] - 2)]) and not paperShadow(side, background):
                 debugNote(f"strip of {cuts[index]} px is cream, not the lid's white: the item's own margin")
                 cuts[index] = 0
     if background and not isRealLid(straight, background, cuts):
         debugNote("no item edges around it: that dark is print, not a lid")
         return analyzeImage(rgb, scanned, level, crop, lidless=True)
     if background and angle:  # where the item runs off the scan, turning leaves slanted wedges: cut them
-        slant = abs(np.sin(np.radians(angle)))
         for index, side in enumerate(fourSides(work)):
             if np.mean(edgeDepths(side, background) == 0) > 0.6:
-                wedge = int(np.ceil(slant * (work.shape[0] if index > 1 else work.shape[1]))) + 1
-                cuts[index] = max(cuts[index], wedge)
+                cuts[index] = max(cuts[index], wedges[index])
     if background:
         debugStep("lid strips", straight, [(cuts[2], cuts[0], columns - cuts[3], rows - cuts[1])])
     inner = straight[cuts[0]:rows - cuts[1], cuts[2]:columns - cuts[3]]
