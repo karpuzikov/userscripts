@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.47"
+VERSION = "0.07.48"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # F:\Scans -> F:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -394,6 +394,47 @@ def measureFineTilt(rgb):
 
 
 FINE_TILT_GAIN = 1.3
+INK_CONTRAST = 60       # how far a printed shape differs from the colour around it
+INK_GAIN = 1.5          # how much sharper the rows of print must get, turned, to trust them alone
+INK_DISC_GAIN = 2.0
+
+
+def printMask(rgb):
+    """Where the printed shapes are. The dots of the print screen are blurred away first: on a fine scan they
+    drown every edge measurement."""
+    soft = cv2.GaussianBlur(rgb, (0, 0), 2.0)
+    small = cv2.resize(soft, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
+    back = cv2.resize(cv2.medianBlur(small, 31), (rgb.shape[1], rgb.shape[0]))
+    return cv2.absdiff(soft, back).max(2) > INK_CONTRAST
+
+
+def rowTilt(mask, reach):
+    """(degrees, gain) of the turn, within reach, that packs the printed shapes into the sharpest rows."""
+    y, x = np.nonzero(mask)
+    if len(y) < 2000:
+        return 0.0, 1.0
+
+    def sharpness(angle):
+        checkStop()
+        lines = y - x * np.tan(np.radians(angle))
+        counts = np.bincount(np.round(lines - lines.min()).astype(np.int64)).astype(np.float64)
+        return float((np.diff(counts) ** 2).sum())
+
+    rough = max(np.arange(-reach, reach + 0.001, 0.1), key=sharpness)
+    found = max(np.arange(rough - 0.1, rough + 0.101, 0.02), key=sharpness)
+    return round(float(found), 2), sharpness(found) / max(sharpness(0.0), 1.0)
+
+
+def measureInkTilt(rgb):
+    """The slight turn told by rows of print, or 0.0."""
+    mask = printMask(rgb)
+    angle, gain = rowTilt(mask, 1.5)
+    if abs(angle) < FINE_TILT_MIN - 0.001 or abs(angle) >= 1.45:
+        return 0.0
+    if gain >= INK_GAIN:
+        return angle
+    top, sure = rowTilt(mask[:mask.shape[0] // 3], 1.5)  # weaker: the headline must say the same
+    return angle if gain >= 1.05 and sure >= 1.2 and abs(top - angle) <= 0.04 else 0.0
 FINE_TILT_MIN = 0.1
 
 
@@ -672,6 +713,19 @@ def sideCut(side, background):
 
 NARROW_LID = 40      # px: when no side has a wider strip, a thin one must be as white as a lid; cream is the paper's margin
 LID_WHITE = 252.5    # brightness of a scanner lid's white (paper margins are 240-250)
+
+
+def paperShadow(side, background):
+    """Whether the paper's edge casts a shadow line along the strip: darker than the item behind it. A margin
+    printed on the item meets its print with no such line, so the white outside a shadow is the lid's."""
+    depth = edgeDepths(side, background)
+    along = np.flatnonzero(depth >= 4)  # False where there is no depth
+    if len(along) < side.shape[1] * 0.2:
+        return False
+    rows = depth[along].astype(int) + np.arange(-3, 14)[:, None]
+    gray = cv2.cvtColor(side, cv2.COLOR_RGB2GRAY).astype(np.int16)
+    around = gray[np.clip(rows, 0, side.shape[0] - 1), along]
+    return float(np.mean(np.median(around[10:], axis=0) - around[:8].min(0) > 20)) > 0.6
 
 
 def stripIsPaper(rows):
@@ -1510,13 +1564,11 @@ def discBox(rgb, centre, radius, fill):
     across, down = np.flatnonzero(seen.sum(0) >= 3), np.flatnonzero(seen.sum(1) >= 3)
     if not len(across) or not len(down):
         across, down = (0, width - 1), (0, height - 1)
-    inset, margin = radius * 0.98, max(2, round(radius * 0.004))  # the rim's soft outer pixels stay inside
+    inset, margin = radius * (0.95 if rim.any() else 0.98), max(2, round(radius * 0.004))  # the rim's soft outer pixels stay inside
     left, top = int(min(across[0] - margin, x - inset)), int(min(down[0] - margin, y - inset))
     right, bottom = int(np.ceil(max(across[-1] + margin + 1, x + inset))), int(np.ceil(max(down[-1] + margin + 1, y + inset)))
-    side = round(((right - left) + (bottom - top)) / 2)  # a disc is round: its picture is square
-    left, top = round((left + right - side) / 2), round((top + bottom - side) / 2)
-    left, top = max(0, min(left, width - side)), max(0, min(top, height - side))
-    return (left, top, min(width, left + side), min(height, top + side))
+    # each side where the rim is: a scan is not always round, and a forced square leaves bare lid
+    return (max(0, left), max(0, top), min(width, right), min(height, bottom))
 
 
 def analyzeDisc(rgb, level, crop):
@@ -1559,6 +1611,12 @@ def analyzeDisc(rgb, level, crop):
             angle, reader = readHubAngle(gray, fitDiscOutline(rgb, disc, fill)), "the print around the hole"
         if angle is None:
             angle, reader = readLogoAngle(gray, disc), "the title logo"
+        if angle is None:
+            rows, columns = np.ogrid[:height, :width]
+            inside = np.hypot(columns - disc[0], rows - disc[1]) < disc[2] * 0.8
+            found, gain = rowTilt(printMask(rgb) & inside, 12.0)
+            if gain >= INK_DISC_GAIN:
+                angle, reader = found, "the rows of print"
         debugNote(f"disc angle {angle} read from {reader}" if angle is not None else "disc: no readable text")
         angle = angle or 0.0
     angle = angle if abs(angle) >= TILT_MIN_APPLIED else 0.0
@@ -1662,17 +1720,59 @@ def readMatrixAngle(gray, hole):
     return round(float(apart(turn, 0)), 2)
 
 
+def findHubRing(gray):
+    """(x, y, radius) of the round white middle of a hub close-up, hole and collar together, or None."""
+    checkStop()
+    height, width = gray.shape
+    middle = gray[height * 9 // 20:height * 11 // 20, width * 9 // 20:width * 11 // 20]
+    if np.median(middle) < 220:
+        return None
+    outlines, _ = cv2.findContours((gray > np.median(middle) - 35).astype(np.uint8), cv2.RETR_EXTERNAL,
+                                   cv2.CHAIN_APPROX_SIMPLE)
+    for outline in outlines:
+        left, top, across, down = cv2.boundingRect(outline)
+        if (cv2.pointPolygonTest(outline, (width / 2, height / 2), False) > 0
+                and abs(across - down) < 0.05 * across and 0.3 < across / min(width, height) < 0.6
+                and abs(cv2.contourArea(outline) / (np.pi * across * down / 4) - 1) < 0.08
+                and left > 0 and top > 0 and left + across < width and top + down < height):
+            return left + across / 2, top + down / 2, (across + down) / 4
+    return None
+
+
+def readLogoPairAngle(gray, ring):
+    """Degrees that level the two Compact Disc logos facing each other across a hub, or None."""
+    checkStop()
+    x, y, radius = ring
+    disc, scales = (x, y, radius * 2.9), (0.75, 0.82, 0.9, 1.0, 1.1)
+    first = logoMatches(gray, disc, disc[2] * 2, range(0, 360, 6), scales, drawings=(0,))[0]
+    if first[0] < 0.18:
+        return None
+    first = logoMatches(gray, disc, disc[2] * 2, range(first[1] - 6, first[1] + 7, 2), scales,
+                        (first[3], first[4]), radius * 0.2, (0,))[0]
+    other = logoMatches(gray, disc, disc[2] * 2, range(first[1] + 172, first[1] + 189, 2), scales,
+                        (2 * x - first[3], 2 * y - first[4]), radius * 0.45, (0,))[0]
+    debugNote(f"Compact Disc logos: matches {first[0]:.2f} and {other[0]:.2f}")
+    if other[0] < 0.12 or abs((other[1] - first[1]) % 360 - 180) > 8:
+        return None
+    start, end = sorted(((first[3], first[4]), (other[3], other[4])))
+    lean = float(np.degrees(np.arctan2(end[1] - start[1], end[0] - start[0])))
+    return round((lean + 45) % 90 - 45, 2)
+
+
 def analyzeCloseUp(rgb):
     """analyzeImage's answer for a close-up of a disc's hub: turned by its matrix number, never cut."""
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     hole = findHubHole(gray)
-    angle = hole and readMatrixAngle(gray, hole)
+    angle, reader = hole and readMatrixAngle(gray, hole), "the matrix number"
+    if angle is None:
+        ring = findHubRing(gray)
+        angle, reader = ring and readLogoPairAngle(gray, ring), "the two Compact Disc logos"
     if angle is None:
         return None
     height, width = gray.shape
     border = np.concatenate((rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]))
     fill = DiscFill(int(value) for value in np.median(border, axis=0))
-    debugNote(f"disc angle {angle} read from the matrix number")
+    debugNote(f"disc angle {angle} read from {reader}")
     return angle, width, height, (0, 0, width, height), fill, 0.0
 
 
@@ -1700,13 +1800,18 @@ def keepsWhole(angle, paper, skew):
 
 
 def whiteMargins(image):
-    """Depth of the thin scanner white at the top, bottom, left and right."""
+    """Depth of the thin scanner white, or shadow of the paper's edge, at the top, bottom, left and right."""
     colour = image if image.ndim == 3 else image[..., None]
     depths = []
     for side in (colour, colour[::-1], colour.swapaxes(0, 1), colour.swapaxes(0, 1)[::-1]):
         band = side[:MIRROR_MARGIN + 1, :, :3].astype(np.int16)
         white = (band.min(2) > 190) & (band.max(2) - band.min(2) < 30)
-        run = np.cumprod(white, axis=0).sum(0)
+        inner = side[MIRROR_MARGIN + 4:MIRROR_MARGIN + 9, :, :3]
+        shadow = (band.max(2) < 110) & (band.max(2) < np.median(inner.max(2), axis=0) - 60)
+        dark = np.cumprod(shadow, axis=0).sum(0)
+        if np.mean(dark > 0) < 0.5:  # a paper edge shadows most of its side; less is print reaching the border
+            dark[:] = 0
+        run = np.maximum(np.cumprod(white, axis=0).sum(0), dark)  # mirrored, a shadow would draw a line inside
         thin = run[run <= MIRROR_MARGIN]  # white that goes on is print, not a margin
         deep = int(np.percentile(thin, 99)) if len(thin) > len(run.ravel()) // 2 else 0
         # a tipped margin is deepest at one corner: take it there too, with the soft pixels behind the white
@@ -1858,6 +1963,10 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
             if any(fine):
                 angle, skew = fine
                 debugNote(f"tilt {angle:.2f}, skew {skew:.2f}, measured at full size")
+        if scanned and not background and not angle:
+            angle = measureInkTilt(rgb)
+            if angle:
+                debugNote(f"tilt {angle:.2f}, measured from the rows of print")
     # A picture already cut to its own page has no lid to cut as it stands. Turning it would only tip it and
     # open empty slivers, which would then pass for lid.
     if not scanned and abs(angle) < PAGE_TILT_KEPT and not (
@@ -1887,7 +1996,7 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     if background and background[0].min() > PAPER_MIN_BRIGHTNESS - 50 and max(cuts) <= NARROW_LID:
         # no side shows a real lid: thin cream strips are the item's own margin, only lid-white ones are cut
         for index, side in enumerate(fourSides(straight)):
-            if cuts[index] and stripIsPaper(side[3:max(4, cuts[index] - 2)]):
+            if cuts[index] and stripIsPaper(side[3:max(4, cuts[index] - 2)]) and not paperShadow(side, background):
                 debugNote(f"strip of {cuts[index]} px is cream, not the lid's white: the item's own margin")
                 cuts[index] = 0
     if background and not isRealLid(straight, background, cuts):
