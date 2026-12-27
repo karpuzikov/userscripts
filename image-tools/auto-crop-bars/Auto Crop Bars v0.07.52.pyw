@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.51"
+VERSION = "0.07.52"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -811,11 +811,17 @@ def paperShadow(side, background):
     return float(np.mean(np.median(around[10:], axis=0) - around[:8].min(0) > 20)) > 0.6
 
 
+LID_SHADING = 20      # levels of brightness across a strip
+
+
 def stripIsPaper(rows):
     """True when a thin strip is not white like a scanner lid but cream like the item's own margin."""
     if not len(rows):
         return False
     gray = cv2.cvtColor(rows, cv2.COLOR_RGB2GRAY) if rows.ndim == 3 else rows
+    # a margin is one tone; a strip that shades off towards the item is lid in the shadow of its edge
+    if len(gray) >= 8 and np.ptp(np.median(gray, axis=1)) >= LID_SHADING:
+        return False
     return float(np.median(gray)) < LID_WHITE
 
 
