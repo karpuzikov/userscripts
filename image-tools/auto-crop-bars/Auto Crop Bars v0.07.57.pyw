@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.56"
+VERSION = "0.07.57"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -498,10 +498,23 @@ def lidLine(side):
         _, slant, error, slope, offset = best
         fitted = np.maximum(0, offset + slope * along)
         on = (seen > 0) & (np.abs(seen - fitted[told]) <= 1.5)
-        if on.sum() >= TIGHT_SHOWN and fitted.max() >= 0.5 and error <= max(0.05, 0.15 * fitted.max()) and abs(slant) < 0.9:
+        # a lid that fades into the paper's shadow ends a pixel or so up and down all along
+        straight = error <= max(0.05, 0.15 * fitted.max()) or error <= 1 and on.sum() >= 0.8 * TIGHT_PARTS
+        if on.sum() >= TIGHT_SHOWN and fitted.max() >= 0.5 and straight and abs(slant) < 0.9:
             return fitted
         ragged = ragged or on.sum() >= TIGHT_PARTS * 0.5
-    return False if ragged else None
+    if ragged:
+        return False
+    # the scanner's own line can be brown or grey: a row or two far darker than what follows, all along
+    rows = np.stack([np.median(part, axis=1) for part in np.array_split(high[:12].astype(np.float32), TIGHT_PARTS, axis=1)])
+    dim = rows < np.median(rows[:, 5:], axis=1)[:, None] - RIM_DARKER
+    deep = np.argmin(dim, axis=1)
+    if (deep > 0).mean() >= 0.8 and deep.max() <= 4:
+        return np.full(TIGHT_PARTS, min(float(np.median(deep)), EDGE_LINE_DEEP - 0.1))  # cut, never levelled by
+    return None
+
+
+RIM_DARKER = 60         # brightness
 
 
 def tightLines(rgb):
@@ -520,6 +533,9 @@ def tightLines(rgb):
     if lid and max(sideCut(side, lid) for side in fourSides(rgb)) > NARROW_LID:
         return None
     return lines
+
+
+SHADOW_DROP = 15        # brightness or colour
 
 
 def tightBox(rgb, lines, angle):
@@ -543,6 +559,12 @@ def tightBox(rgb, lines, angle):
         soft = 0
         while soft < 4 and fringe[soft]:
             soft += 1
+        # the shadow beside the paper: darker than the print behind it nearly all along; print changes only here and there
+        strip = np.stack([side[edge + step, columns, :3] for step in range(20)]).astype(np.float32)
+        pieces = np.stack([np.median(part, axis=1) for part in np.array_split(strip, min(20, int(on.sum())), axis=1)], 1)
+        dark = (pieces[:5] - np.median(pieces[10:], axis=0)).min(2) <= -SHADOW_DROP
+        shadow = np.nonzero(dark.mean(1) >= 0.6)[0]
+        soft = max(soft, int(shadow.max()) + 1) if len(shadow) else soft
         if line.max() <= 1.5:  # the scanner's own dark line, not the edge of paper
             soft = min(soft, 1)
         deep = line[on] + soft
@@ -2535,7 +2557,7 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
             background and any(sideCut(side, background) for side in fourSides(work))):
         angle, skew = 0.0, 0.0
         debugNote("not a scan, small tilt and no lid to cut: not turned")
-    if tight and not skew:
+    if tight:
         return cutTight(angle)
     debugNote(f"turn applied to the whole picture: {angle}, skew {skew}")
     if (background and (angle or skew) and keepsWhole(angle, None, skew)
@@ -3622,7 +3644,9 @@ def keepToCrispStrips(rgb, box):
 def processImage(upright, scanned, level, crop):
     checkStop()
     """(result, box) for one upright picture; (None, box) when there was nothing to change."""
-    inner = blankWedgeBox(np.asarray(upright.convert("RGB"))) if crop else None
+    pixels = np.asarray(upright.convert("RGB"))
+    # a sliver of lid is measured exactly later on; here it would pass for corners left by an earlier turn
+    inner = blankWedgeBox(pixels) if crop and not (scanned and tightLines(pixels)) else None
     if inner:
         debugStep("leftovers of an earlier turn cut", upright.convert("RGB"), [inner])
         piece = upright.crop(inner)
