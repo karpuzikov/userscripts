@@ -508,7 +508,7 @@ except ImportError as exc:
 
 
 
-VERSION = "1.0.97"
+VERSION = "1.0.98"
 MODEL = "antelopev2"
 KEY = "album.results." + MODEL
 TYPES = {
@@ -3021,6 +3021,24 @@ def button(text, action, objname=""):
     return btn
 
 
+def plural(n, word):
+    return f"{n:,} {word}{'' if n == 1 else 's'}"
+
+
+def wrap_paths(text, width=44):
+    """Break long paths after a backslash: a message box cuts off a line it cannot wrap."""
+    lines = []
+    for path in text.split("\n"):
+        line = ""
+        for part in re.split(r"(?<=\\)", path):
+            if line and len(line) + len(part) > width:
+                lines.append(line)
+                line = ""
+            line += part
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def report_errors(owner, report):
     if not report.errors:
         return
@@ -3028,7 +3046,7 @@ def report_errors(owner, report):
     dlg.setIcon(QMessageBox.Warning)
     dlg.setWindowTitle("Face Album")
     dlg.setTextFormat(Qt.PlainText)
-    dlg.setText(f"{len(report.errors):,} file(s) skipped")
+    dlg.setText(f"{plural(len(report.errors), 'file')} skipped")
     dlg.setInformativeText(report.errors[0][:400])
     dlg.setDetailedText("\n".join(report.errors))
     dlg.exec()
@@ -3375,16 +3393,17 @@ class Actions(QObject):
 
 
 STYLE = """
-QWidget { color:#d6dbe3; background:#15181d; font-family:Tahoma,"Segoe UI"; font-size:12px; }
+QWidget { color:#d6dbe3; background:#15181d; font-family:"Segoe UI Variable Text","Segoe UI"; font-size:14px; }
 QListView#photos { background:#101317; }
 QWidget#rail, QListView#people { background:#1a1e24; }
 QWidget#rail { border-right:1px solid #2a3039; }
 QWidget#rail QLabel { background:transparent; }
-QPushButton#section { font-weight:bold; color:#c9d0da; text-align:left; padding:2px 6px; min-height:18px; border:1px solid #333a45; border-radius:0; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #2b313a,stop:1 #21262d); }
-QLabel#heading { font-size:15px; color:#cdd3dc; font-weight:normal; background:transparent; }
+QLabel#section { font-weight:600; color:#e6eaf0; padding:2px 6px; }
+QMessageBox QLabel#qt_msgbox_label, QMessageBox QLabel#qt_msgbox_informativelabel { min-width:340px; }
+QLabel#heading { font-size:20px; color:#e6eaf0; font-weight:600; background:transparent; }
 QLabel#muted { color:#8d97a5; font-size:12px; background:transparent; }
 QLabel#empty { color:#8d97a5; font-size:14px; }
-QPushButton { color:#dde2ea; font-size:12px; padding:3px 11px; min-height:18px; border:1px solid #3a424e; border-radius:3px; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #2f3640,stop:1 #232930); }
+QPushButton { color:#dde2ea; font-size:14px; padding:3px 11px; min-height:18px; border:1px solid #3a424e; border-radius:3px; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #2f3640,stop:1 #232930); }
 QPushButton:hover { border-color:#5b9bd5; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #38414d,stop:1 #2a313a); }
 QPushButton:pressed { background:#1c2128; }
 QPushButton#primary { color:#fff; border-color:#2a6399; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #3676b4,stop:1 #2a6399); }
@@ -3395,11 +3414,11 @@ QPushButton#ignore { color:#ffc97f; border-color:#8a5a22; background:#2e2418; }
 QPushButton#ignore:hover { border-color:#ffb454; background:#3d2f1b; }
 QPushButton:checked { color:#fff; border-color:#2a6399; background:#2f6eac; }
 QPushButton:disabled { color:#5d6672; border-color:#2a3039; background:#1b1f25; }
-QPushButton#row { text-align:left; border:0; border-radius:0; background:transparent; padding:3px 6px; min-height:30px; font-size:12px; font-weight:normal; color:#c4cbd5; }
+QPushButton#row { text-align:left; border:0; border-radius:0; background:transparent; padding:3px 6px; min-height:30px; font-size:14px; font-weight:normal; color:#c4cbd5; }
 QPushButton#row:hover { background:#242b34; }
 QPushButton#row:checked { color:#fff; background:#245a85; font-weight:bold; }
 QPushButton#all { text-align:left; }
-QLineEdit { background:#101317; color:#e6eaf0; padding:3px 6px; border:1px solid #3a424e; border-radius:2px; }
+QLineEdit { background:#101317; color:#e6eaf0; padding:3px 6px; border:1px solid #6b7686; border-radius:2px; }
 QLineEdit:focus { border-color:#5b9bd5; }
 QMenu { padding:3px; border:1px solid #3d4552; background:#1d2229; }
 QMenu::item { padding:5px 24px 5px 14px; color:#dde2ea; }
@@ -3411,7 +3430,7 @@ QWidget#foot QLabel { color:#9aa5b3; background:transparent; font-size:12px; }
 QWidget#foot QPushButton { min-height:14px; padding:1px 9px; }
 QProgressBar { height:5px; border:0; background:#262c35; border-radius:2px; }
 QProgressBar::chunk { border-radius:2px; background:#5b9bd5; }
-QSlider::groove:horizontal { height:3px; background:#3a424e; border-radius:1px; }
+QSlider::groove:horizontal { height:3px; background:#6b7686; border-radius:1px; }
 QSlider { min-height:24px; }
 QSlider::handle:horizontal { width:16px; margin:-11px 0; background:#aab4c2; border:1px solid #1a1e24; border-radius:2px; }
 QScrollBar:vertical { width:12px; background:#15181d; margin:0px; }
@@ -3813,8 +3832,12 @@ class Delegate(QStyledItemDelegate):
                 thumb = QRect(r.x() + 6, r.y() + 3, 30, 30)
                 draw_shadow(p, thumb)
                 rounded(p, thumb, model.icon(row.cover), 0, True)
+                if option.state & QStyle.State_HasFocus:
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(QColor("#8cc8ff"), 2))
+                    p.drawRect(r.adjusted(1, 1, -1, -1))
                 ft = QFont(option.font)
-                ft.setPixelSize(12)
+                ft.setPixelSize(14)
                 ft.setWeight(QFont.Bold if chosen else QFont.Normal)
                 p.setFont(ft)
                 p.setPen(QColor("#ffffff" if chosen else "#c4cbd5"))
@@ -3857,6 +3880,11 @@ class Delegate(QStyledItemDelegate):
             else:
                 dest = rounded(p, pic, model.photo_icon(row), 0)
             alpha = 1.0 if chosen or not hasattr(self.parent(), "hover_alpha") else self.parent().hover_alpha(index)
+            focused = bool(option.state & QStyle.State_HasFocus)
+            if focused and not chosen:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor("#8cc8ff"), 2, Qt.DashLine))
+                p.drawRect(pic.adjusted(-3, -3, 2, 2))
             if chosen or hover:
                 p.setOpacity(alpha)
                 p.setBrush(Qt.NoBrush)
@@ -4200,6 +4228,8 @@ class Gallery(QListView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setSpacing(0)
+        if kind == "people":
+            self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         if kind == "photos":
             self.setViewMode(QListView.IconMode)
             self.setMovement(QListView.Static)
@@ -4962,9 +4992,7 @@ class Window(QWidget):
         self.rejected = button("Not faces", lambda: self.open_view("rejected"))
         self.rejected.setCheckable(True)
         stash(self.rejected)
-        self.people_label = QPushButton("People")
-        self.people_label.setIcon(icon_section())
-        self.people_label.setFocusPolicy(Qt.NoFocus)
+        self.people_label = QLabel("People")
         self.people_label.setObjectName("section")
         left.addWidget(self.people_label)
         self.unnamed.setObjectName("row")
@@ -4994,6 +5022,7 @@ class Window(QWidget):
         self.people = Gallery("people")
         self.people.selectionModel().currentChanged.connect(self.pick_person)
         self.people.clicked.connect(self.pick_person)
+        self.people.selectionModel().selectionChanged.connect(self.people_selected)
         self.people.setContextMenuPolicy(Qt.CustomContextMenu)
         self.people.customContextMenuRequested.connect(self.person_menu)
         left.addWidget(self.people, 1)
@@ -5007,7 +5036,7 @@ class Window(QWidget):
         self.heading.setTextFormat(Qt.PlainText)
         self.heading.setObjectName("heading")
         self.heading.setMinimumWidth(120)
-        self.heading.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.heading.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self.source = QLabel()
         self.source.setObjectName("muted")
         self.source.setTextFormat(Qt.PlainText)
@@ -5052,11 +5081,10 @@ class Window(QWidget):
         self.refbtn = button("Scan with both models", self.refresh)
         self.detector_choice.currentIndexChanged.connect(self.update_detector)
         self.refbtn.setToolTip("Analyze every photo in the selected folders again (F5)")
-        self.more = button("...", self.more_menu)
+        self.more = button("More", self.more_menu)
         self.more.setToolTip("More options")
         self.more.setAccessibleName("Album options")
         self.more.setToolTip("Album options")
-        self.more.setFixedWidth(40)
         main.addLayout(top)
         self.folder_filter=QComboBox()
         self.folder_filter.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -5254,11 +5282,11 @@ class Window(QWidget):
         top.addWidget(self.more)   # outside view_tools, so the album options stay reachable with faces selected
         for w in [self.similar, self.stop, self.group_ignore, self.more, *self.bar_buttons,
                   *(tools.itemAt(i).widget() for i in range(tools.count()))]:
-            w.setStyleSheet("min-height:18px; max-height:18px; padding-top:3px; padding-bottom:3px;")
+            w.setStyleSheet("min-height:22px; max-height:22px; padding-top:2px; padding-bottom:2px;")
         for i in range(top.count()):
             w = top.itemAt(i).widget()
             if isinstance(w, (QPushButton, QLineEdit)):
-                w.setStyleSheet("min-height:18px; max-height:18px; padding-top:3px; padding-bottom:3px;")
+                w.setStyleSheet("min-height:22px; max-height:22px; padding-top:2px; padding-bottom:2px;")
                 top.setAlignment(w, Qt.AlignVCenter)
         self.confirm_many.hide()
         self.dismiss_many.hide()
@@ -5423,7 +5451,7 @@ class Window(QWidget):
         self.pool = [(p,f) for p in self.photos for f in p.faces if not f[3] and f[1] not in named_ids]
         self.update_queue()
         self.people_label.setText(f"People ({sum(bool(g.name) for g in self.groups):,})")
-        self.people.setToolTip("Right-click to rename. Use Album options → Manage people to restore hidden entries.")
+        self.people.setToolTip("Right-click to rename. Shift-click selects several. Use Album options → Manage people to restore hidden entries.")
         self.all.setText(f"All faces     {counts['faces'] + counts['uncertain']:,}")
         self.all.setToolTip("Includes uncertain detections marked ?. File actions apply to whole photos.")
         self.people.data_model.cache.clear()
@@ -5456,9 +5484,10 @@ class Window(QWidget):
         if self.queue=="Ignored" and not self.buckets["Ignored"]:
             self.queue="Unnamed"
 
-    def collection(self,title,remove=False):
-        paths=set(self.selection())
-        if not paths or self.busy() or self.suggesting:return
+    def collection(self,title,remove=False,paths=None):
+        if paths is None and self.suggesting:return
+        paths=set(self.selection() if paths is None else paths)
+        if not paths or self.busy():return
         if title is None:
             title,ok=QInputDialog.getItem(self,"Add to album","Album",sorted(k for k in self.collections if k!="★"),0,True)
             title=title.strip()
@@ -6069,19 +6098,46 @@ class Window(QWidget):
         idx=self.people.indexAt(pos)
         if not idx.isValid():return
         g=self.people.model().rows[idx.row()]
+        chosen=self.chosen_people()
+        if g not in chosen: chosen=[g]
+        many=len(chosen)>1
+        paths=self.people_paths(chosen)
         menu=QMenu(self)
-        menu.addAction("Edit album name…").triggered.connect(lambda:self.edit_person(g))
-        menu.addAction("Use embedded names").triggered.connect(lambda:self.contact_name(g,None))
-        menu.addAction("Remove from People").triggered.connect(lambda:self.contact_name(g,""))
+        if not many:
+            menu.addAction("Edit album name…").triggered.connect(lambda:self.edit_person(g))
+        menu.addAction("Use embedded names").triggered.connect(lambda:self.contact_name(chosen,None))
+        menu.addAction("Remove from People").triggered.connect(lambda:self.contact_name(chosen,""))
+        if paths:
+            menu.addSeparator()
+            menu.addAction("Star").triggered.connect(lambda:self.collection("★",paths=paths))
+            menu.addAction("Add to album…").triggered.connect(lambda:self.collection(None,paths=paths))
+            menu.addAction(f"Copy {len(paths):,} photos to…").triggered.connect(lambda:self.actions.transfer("copy",paths))
+            menu.addAction(f"Move {len(paths):,} photos to…").triggered.connect(lambda:self.actions.transfer("move",paths))
         menu.addSeparator()
-        menu.addAction("Ignore person").triggered.connect(lambda:self.ignore_person(g))
+        menu.addAction(f"Ignore {len(chosen):,} people" if many else "Ignore person").triggered.connect(lambda:self.ignore_people(chosen))
+        if paths:
+            menu.addAction(f"Delete {len(paths):,} photos\tDel").triggered.connect(lambda:self.delete_people(chosen))
         menu.exec(self.people.viewport().mapToGlobal(pos))
         menu.deleteLater()
 
+    def people_paths(self, people):
+        """Every photo shown on these people's pages, each once."""
+        ids = {g.id for g in people}
+        return [p.path for p in self.photos if any(f[1] in ids for f in p.faces)]
+
+    def delete_people(self, people):
+        paths = self.people_paths(people)
+        if self.busy() or not paths:
+            return
+        who = people[0].title if len(people) == 1 else f"{len(people):,} people"
+        if self.confirm_many_deletes(len(paths), f" of {who}", " Anyone else in them goes too."):
+            self.actions.run("recycle", paths)
+
     def confirm_ignore_person(self,name,count):
-        box=QMessageBox(QMessageBox.Warning,"Ignore person",f"Ignore {name}?",parent=self)
-        box.setInformativeText(f"This hides ALL {count:,} faces of this person, and faces that look like them.")
-        yes=box.addButton("Ignore person",QMessageBox.DestructiveRole)
+        many=name.endswith(" people")
+        box=QMessageBox(QMessageBox.Warning,"Ignore people" if many else "Ignore person",f"Ignore {name}?",parent=self)
+        box.setInformativeText(f"This hides ALL {count:,} faces of {'these people' if many else 'this person'}, and faces that look like them.")
+        yes=box.addButton("Ignore",QMessageBox.DestructiveRole)
         colour(yes,"ignore")
         box.setDefaultButton(box.addButton("Cancel",QMessageBox.RejectRole))
         box.exec()
@@ -6089,10 +6145,15 @@ class Window(QWidget):
 
     def ignore_person(self,group=None):
         group=group or self.current
-        if not group or self.locked() or not self.scan_ready():return
-        keys={self.tile_key(p,f) for p in self.all_photos for f in p.faces if f[1]==group.id}-self.hidden_keys
+        if group: self.ignore_people([group])
+
+    def ignore_people(self,people):
+        if not people or self.locked() or not self.scan_ready():return
+        ids={g.id for g in people}
+        keys={self.tile_key(p,f) for p in self.all_photos for f in p.faces if f[1] in ids}-self.hidden_keys
         if not keys:return
-        if not self.confirm_ignore_person(group.title,len(keys)):return
+        name=people[0].title if len(people)==1 else f"{len(people):,} people"
+        if not self.confirm_ignore_person(name,len(keys)):return
         hidden=self.hide_keys(keys)
         self.current=None
         self.prior_view=None
@@ -6102,7 +6163,7 @@ class Window(QWidget):
         self.groups = [g for g in self.groups if g.count]
         self.fill_people()
         self.set_filter()
-        self.status(f"Ignored {group.title}: {len(hidden):,} faces. Ctrl+Z to undo.")
+        self.status(f"Ignored {name}: {len(hidden):,} faces. Ctrl+Z to undo.")
 
     def refresh_open_person(self):
         """A person's page opened during a scan lists the photos loaded so far: when the live count says
@@ -6273,16 +6334,19 @@ class Window(QWidget):
 
     def contact_name(self,g,name):
         if self.busy():return
+        people = g if isinstance(g, list) else [g]
+        g = people[0]
         with writing(self.dbpath) as db,db:
             contacts=get_setting(db,"local.contacts",{})
             separated=set(get_setting(db,"separated",[]))
-            for i in g.members or [g.id]:
+            for i in [i for person in people for i in (person.members or [person.id])]:
                 if name is None:contacts.pop(str(i),None)
                 else:contacts[str(i)]=name
                 separated.discard(i)
             put(db,"local.contacts",contacts)
             put(db,"separated",sorted(separated))
-        self.current=g
+        self.current=g if len(people)==1 else None
+        self.people.clearSelection()
         self.library=False
         self.reload()
         self.status("Album updated. Embedded names are unchanged.")
@@ -6297,10 +6361,16 @@ class Window(QWidget):
         sm = self.people.selectionModel()
         bar = self.people.verticalScrollBar()
         place = bar.value()
+        picked = {g.id for g in self.chosen_people()}
         sm.blockSignals(True)
         try:
             self.people.data_model.reset(found)
-            if self.current and self.current in found:
+            if len(picked) > 1:
+                from PySide6.QtCore import QItemSelectionModel
+                for row, g in enumerate(found):
+                    if g.id in picked:
+                        sm.select(self.people.data_model.index(row), QItemSelectionModel.Select)
+            elif self.current and self.current in found:
                 self.people.setCurrentIndex(self.people.data_model.index(found.index(self.current)))
         finally:
             sm.blockSignals(False)
@@ -6650,6 +6720,9 @@ class Window(QWidget):
         self.status(f"{'Restored' if restoring else 'Ignored'} {len(keys if restoring else hidden):,}. Ctrl+Z to undo.")
 
     def delete_selection(self):
+        if self.people.hasFocus() and len(self.chosen_people()) > 1:
+            self.delete_people(self.chosen_people())
+            return
         # Only the photos on screen: a group tile must never delete the whole group.
         paths = list(dict.fromkeys(p.path for p in self.action_picks(stacks_too=False)))
         if paths:
@@ -6691,10 +6764,10 @@ class Window(QWidget):
                 self.return_to_suggestions = (self.current.id, self.suggest.verticalScrollBar().value())
             self.actions.run("recycle", paths)
 
-    def confirm_many_deletes(self, count):
+    def confirm_many_deletes(self, count, whose="", more=""):
         """Many photos at once always asks, whatever "Don't show again" says."""
-        box = QMessageBox(QMessageBox.Warning, "Delete", f"Delete {count:,} photos?", parent=self)
-        box.setInformativeText("The original files go to the Recycle Bin.")
+        box = QMessageBox(QMessageBox.Warning, "Delete", f"Delete {count:,} photos{whose}?", parent=self)
+        box.setInformativeText("The original files go to the Recycle Bin." + more)
         yes = box.addButton(f"Delete {count:,}", QMessageBox.DestructiveRole)
         colour(yes,"danger")
         box.setDefaultButton(box.addButton("Cancel", QMessageBox.RejectRole))
@@ -6773,7 +6846,23 @@ class Window(QWidget):
                 index = self.suggest.data_model.index(min(row, len(self.candidates) - 1))
                 self.suggest.selectionModel().setCurrentIndex(index, QItemSelectionModel.NoUpdate)
 
+    def chosen_people(self):
+        rows = self.people.data_model.rows
+        return [rows[i] for i in sorted(x.row() for x in self.people.selectionModel().selectedRows()) if i < len(rows)]
+
+    def people_selected(self, *args):
+        n = len(self.chosen_people())
+        if n > 1:
+            self.status(f"{n:,} people selected   ·   Right-click for actions")
+        elif not self.busy():
+            self.status("")
+
     def pick_person(self, idx, *args):
+        if QApplication.keyboardModifiers() & (Qt.ShiftModifier | Qt.ControlModifier):
+            return
+        if (QApplication.mouseButtons() & Qt.RightButton and len(self.chosen_people()) > 1
+                and self.people.selectionModel().isSelected(idx)):
+            return
         self.prior_view=None
         if idx.isValid():
             group = self.people.data_model.rows[idx.row()]
@@ -7038,6 +7127,7 @@ class Window(QWidget):
         bar.setValue(keep)
         self.grid.setFocus()
         self.stack.setCurrentIndex(0 if rows else 1)
+        self.switch.setVisible(bool(rows) and not self.library and not self.nameless)
         self.empty.setText("No matching photos" if self.library and self.library_rows else "No faces found" if not rows and self.folders else "Drop photos or folders here")
         self.actions.selection_changed()
         if not self.busy():
@@ -7302,17 +7392,19 @@ class Window(QWidget):
         return {11:-1,12:1}.get(result,0)
 
     def status(self, text):
+        if not text and len(self.chosen_people()) > 1:
+            text = f"{len(self.chosen_people()):,} people selected   ·   Right-click for actions"
         if not text and self.library:
             text=f"{len(self.grid.data_model.rows):,} photos   ·   Double-click to inspect faces"
         if not text and self.nameless:
-            text=f"{len(self.grid.data_model.rows):,} photos"
+            text=plural(len(self.grid.data_model.rows), "photo")
         if not text and self.queue:
-            text=f"{len(self.buckets[self.queue]):,} faces"
+            text=plural(len(self.buckets[self.queue]), "face")
         if not text and self.review.isChecked() and not self.suggesting:
             text="Check identity before naming. Keep match confirms in the album only."
         if not text:
             if self.current:
-                text = f"{self.current.count:,} photos    /    {self.current.named:,} named faces"
+                text = f"{plural(self.current.count, 'photo')}    /    {self.current.named:,} with the name in the file"
             else:
                 text = f"{len(self.all_photos):,} photos    /    {sum(len(p.faces) for p in self.all_photos):,} faces    /    {len(self.groups):,} groups"
         self.summary.setText(text)
@@ -7342,8 +7434,10 @@ class Window(QWidget):
         d.setWindowTitle("Folder manager")
         d.resize(760, 560)
         layout = QVBoxLayout(d)
-        layout.addWidget(QLabel("Folders with a check mark are shown in Face Album. Remove the check mark from a folder "
-                                "to hide its photos and skip it when scanning. No file on disk is changed."))
+        about = QLabel("Folders with a check mark are shown in Face Album. Remove the check mark from a folder "
+                       "to hide its photos and skip it when scanning. No file on disk is changed.")
+        about.setWordWrap(True)
+        layout.addWidget(about)
         tree = QTreeWidget()
         tree.setHeaderLabels(["Folder", "Photos", "Watch"])
         tree.setRootIsDecorated(True)
@@ -7651,7 +7745,7 @@ class Window(QWidget):
         from PySide6.QtWidgets import QCheckBox
         where = "\n".join(self.checked_folders()) or "the album"
         box = QMessageBox(QMessageBox.Warning, "Erase face data",
-                          f"Erase all face data from every photo in:\n{where}", parent=self)
+                          "Erase all face data from every photo in:\n" + wrap_paths(where), parent=self)
         box.setInformativeText(
             "Face boxes, names and people keywords are removed from the photo files, including ones other "
             "programs wrote. All people, confirmations and ignored faces are forgotten. Pictures, folders, "
