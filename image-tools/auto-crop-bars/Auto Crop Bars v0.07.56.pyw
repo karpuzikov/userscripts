@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.53"
+VERSION = "0.07.56"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -426,12 +426,11 @@ def rowTilt(mask, reach):
 
 
 class Balanced(float):
-    """A turn set between the paper's edge and the print: the picture is turned as it is, nothing taken off first."""
+    """A turn read from the paper's edge: the picture is turned as it is, nothing taken off first."""
 
 
 SLIVER_DEEPEST = 15     # px: the paper's edge lies no deeper than this on a scan that hardly shows the lid
 SLIVER_SHARE = 0.75     # of the top side: that much of it must lie on one straight edge
-BALANCE_GAIN = 1.5      # how much sharper the rows of dark print must get, turned, to count
 
 
 def measurePaperSliver(rgb):
@@ -458,6 +457,7 @@ def measurePaperSliver(rgb):
         if keep.mean() < SLIVER_SHARE:
             return None
         slope = float(fit[0])
+        STOP_LOCAL.paperEdge = 0, float(fit[1]), len(depth), float(fit[1]) + slope * len(depth)
     lid = findBackground(rgb)  # a grey lid passes the test above, however wide it is
     if lid and max(sideCut(side, lid) for side in fourSides(rgb)) > NARROW_LID:
         return None
@@ -569,22 +569,31 @@ def tightBox(rgb, lines, angle):
     return fullWidth, fullHeight, (cuts[2], cuts[0], fullWidth - cuts[3], fullHeight - cuts[1])
 
 
-def spreadTurn(rgb, lines):
-    """The one turn of a spread that lies crooked as a whole: its rows of print and the line of lid above or below
-    both pages lean alike. 0.0 when they do not say the same."""
-    edge = int(min(rgb.shape[:2]) * 0.03)
-    dark = cv2.GaussianBlur(rgb, (0, 0), 1.0).max(2)[edge:-edge, edge:-edge] < 90
-    rows, gain = rowTilt(dark, 1.0)
-    for sign, line in zip((1, -1), lines):
-        if line is None or (line > 0.5).mean() < 0.5 or np.ptp(line) < 4 or gain < BALANCE_GAIN:
+def edgeTurn(rgb, lines):
+    """The turn that lays the paper's own edge level, where it shows along the top or bottom border: nothing else is
+    asked then, the print least of all. Between the two when both show. None without such a line."""
+    height, width = rgb.shape[:2]
+    leans, shown = [], []
+    for index, sign in ((0, 1), (1, -1)):
+        line = lines[index]
+        if line is None or line.max() < EDGE_LINE_DEEP:  # the scanner's own dark line is a pixel deep
             continue
-        on = np.flatnonzero(line > 0.5)
-        run = (on[-1] - on[0]) * rgb.shape[1] / TIGHT_PARTS
-        paper = sign * float(np.degrees(np.arctan((line[on[-1]] - line[on[0]]) / run)))
-        debugNote(f"across both pages the line of lid leans {paper:.2f}, the rows of print {rows:.2f}")
-        if abs(paper - rows) <= SPREAD_DISAGREE:
-            return round((paper + rows) / 2, 2)
-    return 0.0
+        first, last = np.flatnonzero(line > 0.5)[[0, -1]]
+        x0, x1 = ((place + 0.5) * width / TIGHT_PARTS for place in (first, last))
+        y0, y1 = (line[place] if sign > 0 else height - line[place] for place in (first, last))
+        leans.append(float(np.degrees(np.arctan((y1 - y0) / (x1 - x0)))))
+        shown.append((f"the {SIDE_NAMES[index]} edge of the paper", (float(x0), float(y0), float(x1), float(y1))))
+    if not leans:
+        return None
+    turn = sum(leans) / len(leans)
+    debugNote(f"the paper's edge shows ({', '.join(name for name, _ in shown)}): it leans "
+              f"{' and '.join(f'{lean:.2f}' for lean in leans)}, the print is not asked")
+    levelBy(lambda: shown)
+    return Balanced(round(turn, 2)) if abs(np.tan(np.radians(turn))) * width >= EDGE_LINE_RISE else 0.0
+
+
+EDGE_LINE_DEEP = 2      # px of lid outside the paper's edge before it is a line to level by
+EDGE_LINE_RISE = 3      # px it must rise from one side of the picture to the other to be worth a turn
 
 
 def paperMargins(rgb):
@@ -620,15 +629,12 @@ SHADOW_DEEPEST = 8      # px
 SHADOW_STEP = 5         # how far a row's brightness stands from the rows below it to be the edge's shadow
 
 
-def balancedTurn(rgb, paper):
-    """Paper is not always cut square to its print: turn halfway between the two, or by the paper's edge when
-    the print shows no clear rows."""
-    edge = int(min(rgb.shape[:2]) * 0.03)
-    dark = cv2.GaussianBlur(rgb, (0, 0), 1.0).max(2)[edge:-edge, edge:-edge] < 90
-    rows, gain = rowTilt(dark, 1.0)
-    turn = (paper + rows) / 2 if gain >= BALANCE_GAIN and abs(rows) < 0.95 else paper
-    debugNote(f"paper edge asks {paper:.2f}, rows of print {rows:.2f} (sharper {gain:.2f}x): turn {turn:.2f}")
-    return Balanced(round(turn, 2)) if abs(turn) >= FINE_TILT_MIN else 0.0
+def paperTurn(rgb, paper):
+    """The turn that lays the top edge of the paper level."""
+    paperEdge = STOP_LOCAL.paperEdge
+    levelBy(lambda: [("the top edge of the paper", paperEdge)])
+    debugNote(f"the top edge of the paper leans {paper:.2f}, the print is not asked")
+    return Balanced(round(paper, 2)) if abs(np.tan(np.radians(paper))) * rgb.shape[1] >= EDGE_LINE_RISE else 0.0
 
 
 def measureInkTilt(rgb):
@@ -843,16 +849,33 @@ def measureTiltFromEdges(rgb, background):
         total = sum(weight for _, weight in near)
         return sum(angle * weight for angle, weight in near) / total, total
 
+    def show(places, angle):
+        def find():
+            shown = []
+            for index in places:
+                if lines[index] and abs(lines[index][0] - angle(index)) < 0.5:
+                    side = fourSides(rgb)[index]
+                    slope = np.tan(np.radians(lines[index][0])) * (1, -1, -1, 1)[index]
+                    shown.append((f"the item's {SIDE_NAMES[index]} edge",
+                                  sideLine(side, index, np.nan_to_num(edgeDepths(side, background)), slope)))
+            return shown
+        levelBy(find)
+
     level, upright = agreed(lines[:2]), agreed(lines[2:])
     if lines[0] and lines[0][1] >= EDGE_TRUSTED_TOP:  # the top edge is the reference when it shows
         level = lines[0]
     if not level and not upright:
         return None
     if level and upright and level[1] < EDGE_TRUSTED_TOP and upright[1] > 2 * level[1]:
+        show((2, 3), lambda index: upright[0])
         return upright[0], 0.0
     if not level or not upright:
+        show((0, 1) if level else (2, 3), lambda index: (level or upright)[0])
         return (level or upright)[0], 0.0
     skew = upright[0] - level[0]
+    skewed = EDGE_MIN_SKEW <= abs(skew) < EDGE_MAX_SKEW
+    show(((0,) if level is lines[0] else (0, 1)) + ((2, 3) if skewed else ()),
+         lambda index: (level if index < 2 else upright)[0])
     return level[0], skew if EDGE_MIN_SKEW <= abs(skew) < EDGE_MAX_SKEW else 0.0
 
 
@@ -1197,6 +1220,7 @@ def readHubAngle(gray, disc):
     column = centre / 3 if name[0] == "o" else width - centre / 3
     position = np.degrees((start + column) * perPixel - np.pi)  # clockwise from 12 o'clock
     angle = position if name[0] == "o" else position - 180
+    levelBy(lambda: [("the number around the hole", ringLine(x, y, radius * 0.39, position - 25, position + 25))])
     return round(float((angle + 180) % 360 - 180), 2)
 
 
@@ -1253,7 +1277,8 @@ def readDottedNumber(gray, disc):
     debugNote(f"dotted number beside the hub: {len(best)} readings in one place")
     if len(best) < 3:
         return None
-    turn = middle(best)
+    turn = first = middle(best)
+    levelBy(lambda: [("the number beside the hub", ringLine(x, y, radius * 0.34, first - 25, first + 25))])
     second = gather([at for at in numbers if abs(apart(at, turn)) > 60])
     if len(second) >= 2:
         other = middle(second)
@@ -1263,6 +1288,7 @@ def readDottedNumber(gray, disc):
         if marks:
             near = sum(abs(apart(at, top)) < 90 for at in marks)
             turn = top if near * 2 >= len(marks) else top + 180
+            levelBy(lambda: [("the number's start and end", ringLine(x, y, radius * 0.34, first, other))])
             debugNote(f"second number found, levelled from start to end with the mark on top")
     return round(float(apart(turn, 0)), 2)
 
@@ -1441,6 +1467,266 @@ def debugStep(title, pixels, keep=None):
         record.note(f"kept (left, top, right, bottom): {[tuple(int(v) for v in box) for box in keep]} of "
                     f"{picture.shape[1]}x{picture.shape[0]}; red is cut")
     Image.fromarray(picture).save(target, quality=95, subsampling=0)
+
+
+def levelBy(find):
+    """Remember, for the debug pictures only, what the turn is being read from. find gives [(what it is, (x, y, x, y))]
+    on the picture being measured; it runs only if the turn is really made."""
+    if debugRecording():
+        STOP_LOCAL.guide = find
+
+
+def debugGuide(pixels, turn, title="levelled by this line"):
+    """The step that shows the lines the turn was read from: magenta as they lie, cyan as they should."""
+    find, STOP_LOCAL.guide = getattr(STOP_LOCAL, "guide", None), None
+    if not debugRecording() or not find:
+        return
+    lines = [item for item in find() if item[1]]
+    if not lines:
+        return
+    picture = np.array(np.asarray(pixels)[..., :3]) if np.ndim(pixels) == 3 else cv2.cvtColor(np.asarray(pixels), cv2.COLOR_GRAY2RGB)
+    gray = cv2.cvtColor(picture, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    notes = []
+    for name, line in lines:
+        if "item's" in name:
+            line = onEdge(gray, line)
+        x0, y0, x1, y1 = line
+        leans = float(np.degrees(np.arctan2(y1 - y0, x1 - x0)))
+        level = np.radians(round((leans - turn) / 90) * 90)
+        length = float(np.hypot(x1 - x0, y1 - y0))
+        ends = (x0 + length * np.cos(level), y0 + length * np.sin(level)), (x1, y1)
+        # one pixel wide and nothing around it: the edge itself must stay in sight
+        for end, colour in zip(ends, ((0, 255, 255), (255, 0, 255))):
+            cv2.line(picture, (round(x0), round(y0)), tuple(round(float(value)) for value in end), colour, 1, cv2.LINE_8)
+        # marks well beyond both ends, so that the line can be found
+        along = np.array((x1 - x0, y1 - y0)) / max(length, 1.0)
+        size = max(picture.shape[:2]) / 150
+        for tip, out in (((x0, y0), -along), ((x1, y1), along)):
+            tip = np.array(tip) + out * size * 0.5
+            aside = np.array((-out[1], out[0])) * size * 0.4
+            cv2.fillPoly(picture, [np.round([tip, tip + out * size + aside, tip + out * size - aside]).astype(np.int32)],
+                         (255, 0, 255))
+        notes.append(f"{name}: from ({round(x0)}, {round(y0)}) to ({round(x1)}, {round(y1)}), "
+                     f"{leans - np.degrees(level):.2f} degrees off")
+    debugStep(title, picture)
+    for note in notes:
+        debugNote(note)
+    debugNote("magenta: the lines as they lie in the scan; cyan: where they lie once level")
+
+
+def onEdge(gray, line, reach=8):
+    """The line moved sideways, by reach px at most, onto the pixels of the edge it was read from."""
+    x0, y0, x1, y1 = line
+    flat = abs(x1 - x0) >= abs(y1 - y0)
+    count = int(max(abs(x1 - x0), abs(y1 - y0))) + 1
+    x, y = np.linspace(x0, x1, count), np.linspace(y0, y1, count)
+    steps = np.arange(-reach - 1, reach + 2)
+    columns, rows = (x[None] + (0 if flat else steps[:, None]), y[None] + (steps[:, None] if flat else 0))
+    columns, rows = np.broadcast_arrays(columns, rows)
+    seen = cv2.remap(gray, columns.astype(np.float32), rows.astype(np.float32), cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_REPLICATE) if count < 32000 else None
+    if seen is None:
+        return line
+    step = int(steps[1:-1][np.abs(seen[2:] - seen[:-2]).mean(1).argmax()])
+    return (x0, y0 + step, x1, y1 + step) if flat else (x0 + step, y0, x1 + step, y1)
+
+
+def fitEdge(rgb, line):
+    """(line, share): the line laid to a fraction of a pixel along the edge it runs on, and the share of its length
+    where that edge really lies on it."""
+    x0, y0, x1, y1 = line
+    if abs(x1 - x0) < abs(y1 - y0):
+        (y0, x0, y1, x1), share = fitEdge(rgb.transpose(1, 0, 2), (y0, x0, y1, x1))
+        return (x0, y0, x1, y1), share
+    if x1 < x0:
+        x0, y0, x1, y1 = x1, y1, x0, y0
+    x = np.arange(max(0, int(x0)), min(rgb.shape[1], int(x1) + 1), dtype=np.float32)
+    if not 100 <= len(x) < 32000:
+        return line, 0.0
+    slope = (y1 - y0) / (x1 - x0)
+    middle = y0 + slope * (x - x0)
+    top = max(0, int(middle.min()) - 14)
+    strip = cv2.GaussianBlur(rgb[top:int(middle.max()) + 15, int(x[0]):int(x[-1]) + 1], (0, 0), 1.0).astype(np.float32)
+    steps = np.arange(-9, 10, dtype=np.float32)
+    band = cv2.remap(strip, np.broadcast_to(x - x[0], (len(steps), len(x))).copy(),
+                     (middle - top + steps[:, None]).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    rise = np.abs(np.diff(cv2.blur(band, (9, 1)), axis=0)).max(2)
+    at, columns = np.clip(rise.argmax(0), 1, len(rise) - 2), np.arange(len(x))
+    before, peak, after = rise[at - 1, columns], rise[at, columns], rise[at + 1, columns]
+    off = steps[at] + 0.5 + 0.5 * (before - after) / np.minimum(before - 2 * peak + after, -1e-3)
+    clear = peak > FIT_CLEAR
+    on = clear
+    lean, shift = 0.0, 0.0
+    for limit in (4, 2, 1.2, 1.2):
+        if on.sum() < 50:
+            return line, 0.0
+        lean, shift = np.polyfit(x[on] - x[0], off[on], 1)
+        on = clear & (np.abs(off - lean * (x - x[0]) - shift) <= limit)
+    begin = y0 + slope * (float(x[0]) - x0) + shift
+    return (float(x[0]), float(begin), float(x[-1]), float(begin + (slope + lean) * (x[-1] - x[0]))), float(on.mean())
+
+
+FIT_CLEAR = 12          # brightness step per pixel that shows an edge
+FIT_SHARE = 0.7         # of a line's length that must lie on the edge for the line to be trusted by itself
+FIT_LINES = 4           # the most lines taken from one page
+FIT_AGREE = 0.1         # degrees: how close the lines of a spread's two pages must be to be used together
+
+
+def leanOf(line):
+    """Degrees between a line and the level, or the upright, that it is nearest to."""
+    lean = float(np.degrees(np.arctan2(line[3] - line[1], line[2] - line[0])))
+    return (lean + 45) % 90 - 45
+
+
+def bothPages(rgb, find):
+    """[(name, line, share)] of the clearest lines on each page of a spread, or of the whole of any other picture.
+    find(first column, last column) gives a line, or a list to choose the best of."""
+    height, width = rgb.shape[:2]
+    parts = [("left page", 0, width // 2), ("right page", width // 2, width)] if width > height * 1.5 else [("", 0, width)]
+    lines = []
+    for name, first, last in parts:
+        found = find(first, last)
+        seen = []
+        for line in found if isinstance(found, list) else [found] if found else []:
+            line = moved(line, 1, first, 0)
+            fitted, share = fitEdge(rgb, line)
+            length = float(np.hypot(line[2] - line[0], line[3] - line[1]))
+            straight = share >= FIT_SHARE and length >= width * 0.1
+            if straight and abs(leanOf(fitted) - leanOf(line)) > FIT_AGREE:
+                continue  # something else that runs near it
+            seen.append((straight, share ** 2 * length, (name, fitted if straight else line, share if straight else 0.0)))
+        seen.sort(key=lambda item: item[:2], reverse=True)  # long, and straight all along
+        lines += [item for straight, _, item in seen[:FIT_LINES] if straight] or [item for *_, item in seen[:1]]
+    return lines
+
+
+def pagesTurn(rgb, angle):
+    """angle, read from all the print at once, settled by the clearest line of each page of a spread when the two
+    say the same."""
+    if rgb.shape[1] <= rgb.shape[0] * 1.5:
+        return angle
+    lines = bothPages(rgb, lambda first, last: levelLines(rgb[:, first:last], angle))
+    leans = []
+    for side in ("left page", "right page"):
+        own = [(leanOf(line), line[2] - line[0]) for name, line, share in lines if name == side and share]
+        if not own:
+            return angle
+        leans.append(float(np.average([lean for lean, _ in own], weights=[length for _, length in own])))
+        debugNote(f"straight lines on the {side}: {', '.join(f'{lean:.3f}' for lean, _ in own)}; together {leans[-1]:.3f}")
+    if abs(leans[0] - leans[1]) > FIT_AGREE or max(abs(lean - angle) for lean in leans) > FIT_AGREE:
+        debugNote("the two pages do not say the same: kept to the rows of print")
+        return angle
+    return round(sum(leans) / 2, 2)
+
+
+def named(what, lines):
+    return [(f"{what} on the {name}" if name else what, line) for name, line, _ in lines]
+
+
+def strongestLine(y, x, angle, edges=False, count=0):
+    """(x, y, x, y) of the line at angle that most of the points lie on; edges: that ends a row of shapes. With a
+    count, a list of that many, the strongest first."""
+    if len(y) < 2:
+        return [] if count else None
+    slope = np.tan(np.radians(angle))
+    offsets = y - x * slope
+    low = offsets.min()
+    places = np.round(offsets - low).astype(np.int64)
+    counts = np.bincount(places).astype(np.float64)
+    strength = np.abs(np.diff(counts, append=0)) if edges else counts
+    if count:  # an edge a hair off the angle spreads over a few rows
+        strength = np.convolve(counts, np.ones(3), "same")
+    lines = []
+    while len(lines) < max(count, 1) and strength.max() > 0:
+        best = int(strength.argmax())
+        strength[max(0, best - 12):best + 13] = 0
+        on = np.sort(x[np.abs(places - best) <= 1])
+        # stray points far from the rest do not make the line longer
+        parts = np.split(on, np.nonzero(np.diff(on) > max(8, 0.01 * np.ptp(x)))[0] + 1)
+        parts = [part for part in parts if len(part) >= 0.1 * max(map(len, parts))]
+        on = np.concatenate(parts)
+        while len(on) > 20:  # nor does a thin scatter that only happens to lie on it
+            near, far = on[0], on[-1]
+            tenth, thin = (far - near) / 10, np.histogram(on, 10)[0].max() * 0.35
+            kept = on[(on > near + tenth) | ((on <= near + tenth).sum() >= thin)]
+            kept = kept[(kept < far - tenth) | ((on >= far - tenth).sum() >= thin)]
+            if len(kept) == len(on):
+                break
+            on = kept
+        if len(on):
+            first, last = on[0], on[-1]
+            lines.append(tuple(float(v) for v in (first, low + best + first * slope, last, low + best + last * slope)))
+    return lines if count else lines[0] if lines else None
+
+
+def moved(line, scale=1.0, across=0, down=0):
+    return line and (line[0] * scale + across, line[1] * scale + down, line[2] * scale + across, line[3] * scale + down)
+
+
+def levelLines(rgb, angle, count=12):
+    """The longest level edges of a picture at angle, full size: rules, pictures' edges, rows of letters."""
+    soft = cv2.GaussianBlur(rgb, (0, 0), 1.5).astype(np.int16)
+    down = np.abs(soft[4:, 2:-2] - soft[:-4, 2:-2]).max(2)
+    across = np.abs(soft[2:-2, 4:] - soft[2:-2, :-4]).max(2)
+    y, x = np.nonzero((down > INK_CONTRAST / 2) & (down > across * 2))
+    # only the ridge of each edge, not its slopes
+    ridge = (down[y, x] >= down[np.maximum(y - 1, 0), x]) & (down[y, x] >= down[np.minimum(y + 1, len(down) - 1), x])
+    return [moved(line, 1, 2, 2) for line in strongestLine(y[ridge], x[ridge], angle, count=count)]
+
+
+def straightLine(rgb, angle, inside=None):
+    """The longest straight edge in the picture at angle, level or upright, as measureTilt sees it."""
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.int16)
+    gy, gx = np.zeros_like(gray), np.zeros_like(gray)
+    gy[1:-1], gx[:, 1:-1] = np.abs(gray[2:] - gray[:-2]), np.abs(gray[:, 2:] - gray[:, :-2])
+    level, upright = (gy > TILT_EDGE_CONTRAST) & (gy > gx * 2), (gx > TILT_EDGE_CONTRAST) & (gx > gy * 2)
+    if inside is not None:
+        level, upright = level & inside, upright & inside
+    y, x = np.nonzero(level)
+    across = strongestLine(y, x, angle)
+    y, x = np.nonzero(upright)
+    down = strongestLine(x, y, -angle)
+    if down and (not across or down[2] - down[0] > 1.5 * (across[2] - across[0])):
+        return down[1], down[0], down[3], down[2]
+    return across
+
+
+def discLine(rgb, disc, angle):
+    """straightLine of the print inside a disc that lies at angle."""
+    x, y, radius = disc
+    reach = int(radius * 0.75)
+    matrix = cv2.getRotationMatrix2D((x, y), angle, 1)
+    matrix[:, 2] += (reach - x, reach - y)
+    inner = cv2.warpAffine(rgb, matrix, (2 * reach, 2 * reach), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    rows, columns = np.ogrid[:2 * reach, :2 * reach]
+    distance = np.hypot(columns - reach, rows - reach)
+    line = straightLine(inner, 0.0, (distance < reach * 0.98) & (distance > radius * 0.2))
+    if not line:
+        return None
+    back = cv2.invertAffineTransform(matrix)
+    return (*(back @ (line[0], line[1], 1)), *(back @ (line[2], line[3], 1)))
+
+
+def ringLine(x, y, radius, first, last):
+    """From one place on a ring to another, in degrees clockwise from 12 o'clock."""
+    first, last = np.radians(first), np.radians(last)
+    return (x + radius * np.sin(first), y - radius * np.cos(first), x + radius * np.sin(last), y - radius * np.cos(last))
+
+
+def sideLine(side, index, depth, slope):
+    """The straight edge at slope among a side's depths, on the picture itself; index as in fourSides."""
+    x = np.nonzero(depth > 0)[0]
+    line = strongestLine(depth[x], x, float(np.degrees(np.arctan(slope))))
+    if not line:
+        return None
+    x0, y0, x1, y1 = line
+    far = side.shape[0] - 1
+    if index % 2:
+        y0, y1 = far - y0, far - y1
+    return (x0, y0, x1, y1) if index < 2 else (y0, x0, y1, x1)
+
+
+SIDE_NAMES = "top", "bottom", "left", "right"
 
 
 # The Compact Disc Digital Audio logo is stamped on nearly every disc, always the right way up: where it is found
@@ -1728,6 +2014,9 @@ def readCdLogoAngle(gray, disc):
     near = logoMatches(gray, disc, 700, [best[1] + step for step in range(-6, 7)],
                        [best[2] * factor for factor in (0.94, 1.0, 1.06)], (best[3], best[4]), disc[2] * 0.1, (best[5],))
     angle = near[0][1] if near else best[1]
+    logo, lean, half = near[0] if near else best, np.radians(-angle), disc[2] * 0.2
+    levelBy(lambda: [("the Compact Disc logo", (logo[3] - half * np.cos(lean), logo[4] - half * np.sin(lean),
+                                                logo[3] + half * np.cos(lean), logo[4] + half * np.sin(lean)))])
     return round(float((-angle + 180) % 360 - 180), 2)
 
 
@@ -1809,6 +2098,7 @@ def analyzeDisc(rgb, level, crop):
                                    int(disc[0] + disc[2]), int(disc[1] + disc[2]))])
     angle = 0.0
     if level:
+        STOP_LOCAL.guide = None
         angle, reader = readCdLogoAngle(gray, disc), "the Compact Disc logo"
         if angle is None:
             angle, reader = readDiscAngle(gray, disc), "the printed text"
@@ -1818,7 +2108,9 @@ def analyzeDisc(rgb, level, crop):
                 # by the straight print alone, which is exact
                 angle = refineDiscAngle(rgb, disc, 0.0) or angle
             else:
-                angle = refineDiscAngle(rgb, disc, angle)
+                rough, angle = angle, refineDiscAngle(rgb, disc, angle)
+                if angle != rough:
+                    STOP_LOCAL.guide = None  # the straight print settled it
         if angle is None:
             angle, reader = readHubAngle(gray, fitDiscOutline(rgb, disc, fill)), "the print around the hole"
         if angle is None:
@@ -1831,6 +2123,9 @@ def analyzeDisc(rgb, level, crop):
                 angle, reader = found, "the rows of print"
         debugNote(f"disc angle {angle} read from {reader}" if angle is not None else "disc: no readable text")
         angle = angle or 0.0
+        if angle and not STOP_LOCAL.guide:
+            printed = angle
+            levelBy(lambda: [("a straight line in the disc's print", discLine(rgb, disc, printed))])
     angle = angle if abs(angle) >= TILT_MIN_APPLIED else 0.0
     box = (0, 0, width, height)
     if crop:
@@ -1926,9 +2221,12 @@ def readMatrixAngle(gray, hole):
             runs.append([left, right])
     column = (np.radians(turn) + np.pi) / perPixel
     near = [run for run in runs if run[0] - 45 <= column <= run[1] + 45]
+    ends = turn - 10, turn + 10
     if near:
         run = max(near, key=lambda run: run[1] - run[0])
         turn = float(np.degrees(sum(run) / 2 * perPixel - np.pi))
+        ends = [float(np.degrees(end * perPixel - np.pi)) for end in run]
+    levelBy(lambda: [("the matrix number's start and end", ringLine(x, y, radius * 2.9, *ends))])
     return round(float(apart(turn, 0)), 2)
 
 
@@ -1968,6 +2266,7 @@ def readLogoPairAngle(gray, ring):
         return None
     start, end = sorted(((first[3], first[4]), (other[3], other[4])))
     lean = float(np.degrees(np.arctan2(end[1] - start[1], end[0] - start[0])))
+    levelBy(lambda: [("the two Compact Disc logos", (*start, *end))])
     return round((lean + 45) % 90 - 45, 2)
 
 
@@ -2129,6 +2428,9 @@ def leaningSides(rgb, background):
     if abs(measureTilt(rgb)) > TILT_MIN_APPLIED or abs(slants[0] - slants[1]) > LEAN_AGREE:
         return None
     skew = (slants[0] + slants[1]) / 2
+    levelBy(lambda: [(f"the item's {SIDE_NAMES[index]} edge", sideLine(
+        fourSides(rgb)[index], index, np.nan_to_num(edgeDepths(fourSides(rgb)[index], background, LEAN_SEARCH)),
+        np.tan(np.radians(slants[index - 2])) * (-1, 1)[index - 2])) for index in (2, 3)])
     debugNote(f"the print lies level, the left and right sides lean {slants[0]:.2f} and {slants[1]:.2f}")
     return (0.0, skew) if EDGE_MIN_SKEW <= abs(skew) < EDGE_MAX_SKEW else None
 
@@ -2139,27 +2441,28 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     checkStop()
     STOP_LOCAL.wideLid = False
     STOP_LOCAL.tight = False
+    STOP_LOCAL.guide = None
     found = analyzeDisc(rgb, level, crop) or level and analyzeCloseUp(rgb)
     if found and not crop:
         found = (found[0], found[1], found[2], (0, 0, found[1], found[2]), *found[4:])
     if found:
         return found
     height, width = rgb.shape[:2]
-    tight = tightLines(rgb) if scanned and crop else None
+    lines = tightLines(rgb) if scanned else None
+    tight = lines if crop else None
+    edge = edgeTurn(rgb, lines) if level and lines else None
 
     def cutTight(turn):
         STOP_LOCAL.tight = True
-        turn = Balanced(turn) if abs(turn) >= TIGHT_MIN_TURN else 0.0
+        turn = Balanced(turn) if edge is not None or abs(turn) >= TIGHT_MIN_TURN else 0.0
         debugNote(f"turn applied to the whole picture: {float(turn)}")
         return (turn, *tightBox(rgb, tight, turn), None, 0.0)
 
-    if tight and level and width > height * 1.5:
-        turn = spreadTurn(rgb, tight)
-        if turn:
-            return cutTight(turn)
+    if tight and edge is not None:
+        return cutTight(edge)
     paper = measurePaperSliver(rgb) if scanned and level and crop and min(height, width) > 1500 and width < height * 1.5 else None
     if paper is not None:
-        turn = balancedTurn(rgb, paper)
+        turn = paperTurn(rgb, paper)
     if paper is not None and (turn or measureInkTilt(rgb)):  # level as it stands: the usual reading does
         if tight:
             return cutTight(turn)
@@ -2185,6 +2488,13 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
         if background and not tilt:
             tilt = leaningSides(work, background)
         angle, skew = tilt if tilt else (measureTilt(work), 0.0)
+        if tilt:
+            edges = getattr(STOP_LOCAL, "guide", None)  # found on the small copy
+            levelBy(lambda: [(name, moved(line, 1 / scale)) for name, line in edges()])
+        else:
+            tilted = angle
+            levelBy(lambda: named("a straight line in the print", bothPages(rgb, lambda first, last: moved(
+                straightLine(work[:, round(first * scale):round(last * scale)], tilted), 1 / scale))))
         debugNote(f"tilt {angle:.2f}, skew {skew:.2f}, measured from the {'item edges' if tilt else 'printed lines'}")
         rows, columns = work.shape[:2]
         if columns > rows * 1.5:
@@ -2192,6 +2502,10 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
             debugNote(f"wide picture: left page tilt {pages[0]:.2f}, right page tilt {pages[1]:.2f}")
             if abs(pages[0] - pages[1]) > SPREAD_DISAGREE:
                 angle, skew = min(pages, key=abs), 0.0
+                start = 0 if angle == pages[0] else columns // 2
+                pageTilt = angle
+                levelBy(lambda: [(f"a straight line on the {'right' if start else 'left'} page", moved(
+                    straightLine(work[:, start:start + columns // 2], pageTilt), 1 / scale, start / scale))])
             elif not tilt and max(abs(pages[0]), abs(pages[1])) < TILT_MIN_APPLIED:
                 # the lines across both pages lean, but neither page does by itself: nothing to turn
                 angle, skew = 0.0, 0.0
@@ -2202,11 +2516,19 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
             fine = measureFineTilt(rgb)
             if any(fine):
                 angle, skew = fine
+                levelBy(lambda: named("a straight line in the print", bothPages(
+                    rgb, lambda first, last: straightLine(rgb[:, first:last], fine[0]))))
                 debugNote(f"tilt {angle:.2f}, skew {skew:.2f}, measured at full size")
         if scanned and not background and not angle:
             angle = measureInkTilt(rgb)
             if angle:
+                inked = angle
+                angle = pagesTurn(rgb, inked)
+                levelBy(lambda: named("a line in the print", bothPages(rgb, lambda first, last: levelLines(rgb[:, first:last], inked))))
                 debugNote(f"tilt {angle:.2f}, measured from the rows of print")
+    if edge is not None:  # level only
+        angle, skew = float(edge), 0.0
+        edgeTurn(rgb, lines)  # the debug picture shows the edge again, not what was read since
     # A picture already cut to its own page has no lid to cut as it stands. Turning it would only tip it and
     # open empty slivers, which would then pass for lid.
     if not scanned and abs(angle) < PAGE_TILT_KEPT and not (
@@ -2785,6 +3107,7 @@ def levelPages(pixels):
     booklet = BOOKLET_SHAPE[0] <= width / height <= BOOKLET_SHAPE[1]
     reach = max(8, round(height * 0.012))
     lines, angles = [], []  # per page: the lines along its top, bottom and outer side
+    guides, middle = [], fold
     for number, page in enumerate((gray[:, :fold], gray[:, fold:])):
         outward = page.T if number == 0 else page.T[::-1]
         found = [edgeLine(side, reach) if booklet else None for side in (page, page[::-1], outward)]
@@ -2793,6 +3116,7 @@ def levelPages(pixels):
         angle = printed[number]
         if abs(angle) < 0.2 and seen:  # no long print to go by: the lines along the border tell the slant
             angle = sum(slant * weight for slant, weight in seen) / sum(weight for _, weight in seen)
+            guides.append((number, None, found))
         elif abs(angle) > PAGE_ALONE_TILT and not seen and abs(printed[1 - number]) < 0.2:
             debugNote("pages not levelled separately: one page's slant is inside its artwork")
             return None  # the other page is level and no border line slants with it
@@ -2801,6 +3125,8 @@ def levelPages(pixels):
                 slant = "no single slant" if line[0] is None else f"slant {line[0]:.2f}"
                 debugNote(f"{'left' if number == 0 else 'right'} page, {name}: line up to "
                           f"{line[3].max():.0f} px wide, {slant}")
+        if angle == printed[number]:
+            guides.append((number, angle, found))
         lines.append(found)
         angles.append(angle if abs(angle) >= TILT_MIN_APPLIED else 0.0)
     # where the search for edge lines is wider than a page would have them (its floor of 8 px), something
@@ -2825,6 +3151,30 @@ def levelPages(pixels):
             return None
     debugNote(f"pages turned: left {angles[0]:.2f}, right {angles[1]:.2f}")
     PAGE_TURNS[:] = angles
+    if any(angles):
+        def pageGuides():
+            shown = []
+            for number, tilt, borders in guides:
+                page, start = ("left", "right")[number], number * middle
+                if tilt:
+                    half = work.shape[1] // 2
+                    shown.append((f"a straight line on the {page} page", moved(
+                        straightLine(work[:, number * half:(number + 1) * half, :3], tilt), 1 / scale, number * half / scale)))
+                elif tilt is None:
+                    index, line = max(((index, line) for index, line in enumerate(borders) if line and line[0] is not None),
+                                      key=lambda item: item[1][1])
+                    along, slope = line[2], np.tan(np.radians(line[0]))
+                    ends = along.min(), along.max()
+                    depth = [float(np.median(line[3] - slope * along) + slope * end) for end in ends]
+                    if index == 1:
+                        depth = [height - value for value in depth]
+                    elif index == 2 and number:
+                        depth = [width - value for value in depth]
+                    points = [(start + end, value) if index < 2 else (value, end) for end, value in zip(ends, depth)]
+                    shown.append((f"the {page} page's {('top', 'bottom', 'outer side')[index]}", (*points[0], *points[1])))
+            return shown
+        levelBy(pageGuides)
+        debugGuide(pixels, 0.0, "pages levelled by these lines")
     debugStep("split into two pages", pixels, [(0, 0, fold - 2, height), (fold + 2, 0, width, height)])
     matrices = [cv2.getRotationMatrix2D((fold, height / 2), angle, 1) for angle in angles]
     edges = []  # per page: its outer side, top and bottom, as they lie after the turn
@@ -3316,6 +3666,7 @@ def processPicture(upright, scanned, level, crop):
     unturned = upright
     changed = angle or skew or box != (0, 0, *upright.size)
     if angle or skew:
+        debugGuide(rgb, angle)
         if paper and upright.mode != "L":  # greyscale scans stay greyscale
             upright = upright.convert("RGB")
         elif upright.mode not in {"RGB", "RGBA", "L"}:
@@ -3351,8 +3702,10 @@ def processPicture(upright, scanned, level, crop):
         if pages is not None:
             result, changed = Image.fromarray(pages), True
     if level and scanned and not isinstance(paper, DiscFill):
+        STOP_LOCAL.guide = None
         turn = findTurn(np.asarray(result.convert("RGB")))
         if turn:
+            debugGuide(np.asarray(result.convert("RGB")), turn)
             if result.mode not in {"RGB", "RGBA", "L"}:
                 result = result.convert("RGB")
             result = Image.fromarray(turnImage(np.asarray(result), turn))
