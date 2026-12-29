@@ -508,7 +508,7 @@ except ImportError as exc:
 
 
 
-VERSION = "1.0.98"
+VERSION = "1.0.99"
 MODEL = "antelopev2"
 KEY = "album.results." + MODEL
 TYPES = {
@@ -8236,50 +8236,6 @@ def integrate_studio():
     page_registry.AlbumPage = ManagedAlbum
     return ManagedAlbum
 
-def save_program(source, directory):
-    """Back up only the versioned runnable file, without replacing an existing copy."""
-    data = source.read_bytes()
-    directory.mkdir(parents=True, exist_ok=True)
-    suffix = 1
-    while True:
-        extra = f" ({suffix})" if suffix > 1 else ""
-        target = directory / f"FaceAlbum-{VERSION}{extra}.pyw"
-        try:
-            stream = target.open("xb")
-        except FileExistsError:
-            if target.is_file() and target.read_bytes() == data:
-                return target, False
-            suffix += 1
-            continue
-        try:
-            with stream:
-                stream.write(data)
-                stream.flush()
-                import os
-
-                os.fsync(stream.fileno())
-            if target.read_bytes() != data:
-                raise OSError("Program backup verification failed")
-        except Exception:
-            target.unlink(missing_ok=True)
-            raise
-        return target, True
-
-
-def backup_on_launch():
-    if sys.platform != "win32":
-        return ""
-    directory = Path(r"C:\Projects\Face Album")
-    program = Path(__file__).resolve()
-    if program.suffix.lower() != ".pyw":
-        program = program.parent.parent / "standalone" / f"FaceAlbum-{VERSION}.pyw"
-    try:
-        target, created = save_program(program, directory)
-    except OSError as exc:
-        return f"Program backup failed  /  {directory}  /  {exc}"
-    return f"Program backed up to {target}" if created else ""
-
-
 def main(args=None):
     args = list(sys.argv[1:] if args is None else args)
     if "--studio" in args:
@@ -8307,9 +8263,6 @@ def main(args=None):
     except Exception as exc:
         QMessageBox.warning(None, "Album unavailable", str(exc))
         return 1
-    backup_status = backup_on_launch()
-    if backup_status:
-        win.status(backup_status)
     win.show()
     win.grid.setFocus()
     folders = [p for p in args if Path(p).is_dir() or (Path(p).is_file() and Path(p).suffix.lower() in TYPES)]
