@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.52"
+VERSION = "0.07.53"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -462,6 +462,129 @@ def measurePaperSliver(rgb):
     if lid and max(sideCut(side, lid) for side in fourSides(rgb)) > NARROW_LID:
         return None
     return float(np.degrees(np.arctan(slope)))
+
+
+TIGHT_REACH = 48        # px searched from a border for the straight line where lid ends
+TIGHT_DEEPEST = 16      # px: a scan with more lid than this on a side is not a tight one
+TIGHT_PARTS = 60
+TIGHT_SHOWN = 12        # of those places that must show the line: fewer are print
+TIGHT_MIN_TURN = 0.1    # degrees
+FRINGE_STEP = 25         # brightness or colour that sets the paper's soft edge apart from the print behind it
+
+
+def lidLine(side):
+    """Where the thin lid along a border ends, as its depth in px at TIGHT_PARTS places: a straight line that may
+    run out of the picture. None when there is no lid; False when something is there that is no straight line."""
+    band = side[:TIGHT_REACH, :, :3].astype(np.int16)
+    low, high = band.min(2), band.max(2)
+    dark = high < 90
+    lid = np.minimum.accumulate(dark, axis=0) | (low > 225) & (high - low < 25)
+    along = (np.arange(TIGHT_PARTS) + 0.5) / TIGHT_PARTS * side.shape[1]
+    ragged = False
+    for mask in (lid, dark):  # the lid with the scanner's dark line on it, or that line alone
+        depth = np.where(mask.all(0), TIGHT_REACH, np.argmin(mask, axis=0)).astype(np.float64)
+        depth = np.array([np.median(part) for part in np.array_split(depth, TIGHT_PARTS)])
+        told = depth < TIGHT_REACH - 2  # deeper is white print
+        if told.sum() < TIGHT_PARTS * 0.35 or (depth[told] > 0).sum() < 8:
+            continue
+        seen, where, best = depth[told], along[told], None
+        for slant in np.arange(-1, 1.001, 0.02):
+            slope = np.tan(np.radians(slant))
+            offsets = seen - slope * where
+            errors = np.minimum(np.abs(seen - np.maximum(0, offsets[:, None] + slope * where)), 4).mean(1)
+            pick = int(errors.argmin())
+            if best is None or errors[pick] + 0.002 * abs(slant) < best[0]:
+                best = errors[pick] + 0.002 * abs(slant), slant, float(errors[pick]), slope, offsets[pick]
+        _, slant, error, slope, offset = best
+        fitted = np.maximum(0, offset + slope * along)
+        on = (seen > 0) & (np.abs(seen - fitted[told]) <= 1.5)
+        if on.sum() >= TIGHT_SHOWN and fitted.max() >= 0.5 and error <= max(0.05, 0.15 * fitted.max()) and abs(slant) < 0.9:
+            return fitted
+        ragged = ragged or on.sum() >= TIGHT_PARTS * 0.5
+    return False if ragged else None
+
+
+def tightLines(rgb):
+    """lidLine of the top, bottom, left and right of a scan whose item fills it up to a sliver of lid; None for
+    any other picture."""
+    lines = []
+    for side in fourSides(rgb):
+        checkStop()
+        line = lidLine(side)
+        if line is False or line is not None and line.max() > TIGHT_DEEPEST:
+            return None
+        lines.append(line)
+    if all(line is None for line in lines):
+        return None
+    lid = findBackground(rgb)  # a grey lid is not seen above, however wide it is
+    if lid and max(sideCut(side, lid) for side in fourSides(rgb)) > NARROW_LID:
+        return None
+    return lines
+
+
+def tightBox(rgb, lines, angle):
+    """(width, height, box) of the picture turned by angle: past the corners the turn leaves empty, and past
+    the measured lid where that still shows. Nothing else is cut."""
+    height, width = rgb.shape[:2]
+    fullWidth, fullHeight = straightSize(width, height, angle)
+    sin, cos = np.sin(np.radians(angle)), np.cos(np.radians(angle))
+    cuts = []
+    for index, (side, line) in enumerate(zip(fourSides(rgb), lines)):
+        if line is None:
+            cuts.append(0)
+            continue
+        along = (np.arange(TIGHT_PARTS) + 0.5) / TIGHT_PARTS * side.shape[1]
+        on = line > 0.5
+        columns = np.concatenate([part for part, seen in zip(np.array_split(np.arange(side.shape[1]), TIGHT_PARTS), on) if seen])
+        edge = np.round(np.interp(columns, along, line)).astype(int)
+        # behind the lid the paper's edge leaves a soft or coloured line a few pixels wide
+        rows = np.stack([np.median(side[edge + step, columns, :3], axis=0) for step in range(20)])
+        fringe = np.abs(rows - np.median(rows[10:], axis=0)).max(1) > FRINGE_STEP
+        soft = 0
+        while soft < 4 and fringe[soft]:
+            soft += 1
+        if line.max() <= 1.5:  # the scanner's own dark line, not the edge of paper
+            soft = min(soft, 1)
+        deep = line[on] + soft
+        # the ends of the line, to the corners of the picture
+        if on.sum() > 1:
+            grow = (deep[-1] - deep[0]) / (along[on][-1] - along[on][0])
+            ends = [(0.0, deep[0] - grow * along[0])] if on[0] else []
+            ends += [(float(side.shape[1]), deep[-1] + grow * along[0])] if on[-1] else []
+        else:
+            ends = []
+        x = np.concatenate((along[on], [end[0] for end in ends]))
+        deep = np.concatenate((deep, [end[1] for end in ends]))
+        if index < 2:
+            pointX, pointY = x, deep if index == 0 else height - deep
+        else:
+            pointX, pointY = deep if index == 2 else width - deep, x
+        turnedX = (pointX - width / 2) * cos + (pointY - height / 2) * sin + fullWidth / 2
+        turnedY = -(pointX - width / 2) * sin + (pointY - height / 2) * cos + fullHeight / 2
+        reach = (turnedY, fullHeight - turnedY, turnedX, fullWidth - turnedX)[index].max()
+        cuts.append(max(0, int(np.ceil(reach - 0.05))))
+        debugNote(f"{('top', 'bottom', 'left', 'right')[index]}: the paper's edge is {soft} px soft")
+    debugNote(f"tight scan: lid up to {[0 if line is None else round(float(line.max()), 1) for line in lines]} px; "
+              f"cut after the turn (top, bottom, left, right): {cuts} px")
+    return fullWidth, fullHeight, (cuts[2], cuts[0], fullWidth - cuts[3], fullHeight - cuts[1])
+
+
+def spreadTurn(rgb, lines):
+    """The one turn of a spread that lies crooked as a whole: its rows of print and the line of lid above or below
+    both pages lean alike. 0.0 when they do not say the same."""
+    edge = int(min(rgb.shape[:2]) * 0.03)
+    dark = cv2.GaussianBlur(rgb, (0, 0), 1.0).max(2)[edge:-edge, edge:-edge] < 90
+    rows, gain = rowTilt(dark, 1.0)
+    for sign, line in zip((1, -1), lines):
+        if line is None or (line > 0.5).mean() < 0.5 or np.ptp(line) < 4 or gain < BALANCE_GAIN:
+            continue
+        on = np.flatnonzero(line > 0.5)
+        run = (on[-1] - on[0]) * rgb.shape[1] / TIGHT_PARTS
+        paper = sign * float(np.degrees(np.arctan((line[on[-1]] - line[on[0]]) / run)))
+        debugNote(f"across both pages the line of lid leans {paper:.2f}, the rows of print {rows:.2f}")
+        if abs(paper - rows) <= SPREAD_DISAGREE:
+            return round((paper + rows) / 2, 2)
+    return 0.0
 
 
 def paperMargins(rgb):
@@ -2015,16 +2138,31 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     paper colour or None, skew). lidless: what looked like a lid turned out to be print."""
     checkStop()
     STOP_LOCAL.wideLid = False
+    STOP_LOCAL.tight = False
     found = analyzeDisc(rgb, level, crop) or level and analyzeCloseUp(rgb)
     if found and not crop:
         found = (found[0], found[1], found[2], (0, 0, found[1], found[2]), *found[4:])
     if found:
         return found
     height, width = rgb.shape[:2]
+    tight = tightLines(rgb) if scanned and crop else None
+
+    def cutTight(turn):
+        STOP_LOCAL.tight = True
+        turn = Balanced(turn) if abs(turn) >= TIGHT_MIN_TURN else 0.0
+        debugNote(f"turn applied to the whole picture: {float(turn)}")
+        return (turn, *tightBox(rgb, tight, turn), None, 0.0)
+
+    if tight and level and width > height * 1.5:
+        turn = spreadTurn(rgb, tight)
+        if turn:
+            return cutTight(turn)
     paper = measurePaperSliver(rgb) if scanned and level and crop and min(height, width) > 1500 and width < height * 1.5 else None
     if paper is not None:
         turn = balancedTurn(rgb, paper)
     if paper is not None and (turn or measureInkTilt(rgb)):  # level as it stands: the usual reading does
+        if tight:
+            return cutTight(turn)
         if turn:
             turnedWidth, turnedHeight = straightSize(width, height, turn)
             top, bottom, left, right = lidLeft(straightenImage(rgb, turn))
@@ -2075,6 +2213,8 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
             background and any(sideCut(side, background) for side in fourSides(work))):
         angle, skew = 0.0, 0.0
         debugNote("not a scan, small tilt and no lid to cut: not turned")
+    if tight and not skew:
+        return cutTight(angle)
     debugNote(f"turn applied to the whole picture: {angle}, skew {skew}")
     if (background and (angle or skew) and keepsWhole(angle, None, skew)
             and max(sideCut(side, background) for side in fourSides(work)) <= SCAN_MARGIN):
@@ -2431,13 +2571,30 @@ FOLD_NEAR = 6        # px from the fold where the two pages' print is compared
 FOLD_BETTER = 0.9    # the move must cut the mismatch there to this share
 
 
-def lineShift(gray):
+def findFold(gray):
+    """Column of a spread's fold: the thin line near the middle that runs through the whole height, or None."""
+    height, width = gray.shape
+    reach, middle = round(width * 0.025), width // 2
+    near = gray[:, middle - reach - 20:middle + reach + 20].astype(np.float32)
+    rows = np.stack([np.median(near[band], axis=0) for band in np.array_split(np.arange(height), 60)])
+    line = cv2.GaussianBlur(np.clip(rows - cv2.blur(rows, (17, 1)), -15, 15), (0, 0), 1.0)[:, 20:-20]
+    # even the bands that show it least must show it: a column of letters or a picture's edge has breaks
+    weak = np.maximum(np.percentile(line, 15, axis=0), -np.percentile(line, 85, axis=0))
+    best = int(weak.argmax())
+    debugNote(f"fold looked for: column {middle - reach + best} of {width}, shows by {weak[best]:.1f}")
+    return middle - reach + best if weak[best] >= FOLD_MIN_SHOW else None
+
+
+FOLD_MIN_SHOW = 1.0
+
+
+def lineShift(gray, fold):
     """Rows the left page must move down, from a slanted edge that runs from one page onto the other (a
     photo's edge, a band). Each side is sheared so that lines of one slant lie flat and end at the height
     where they meet the fold; there the two sides must agree. None without such an edge."""
     checkStop()
     height, width = gray.shape
-    fold, gap, span = width // 2, max(12, width // 150), width // 8
+    gap, span = max(12, width // 150), width // 8
     soft = cv2.GaussianBlur(gray, (0, 0), 3).astype(np.float32)
     rise = cv2.Sobel(soft, cv2.CV_32F, 0, 1)
     sides = [(rise[:, fold - gap - span:fold - gap], -gap - span), (rise[:, fold + gap:fold + gap + span], gap)]
@@ -2480,15 +2637,15 @@ def lineShift(gray):
     return step
 
 
-def foldStep(gray):
+def foldStep(gray, fold):
     checkStop()
     """Rows the left page of a spread must move down to meet the right one at the fold, from the rules and
     bands that run across both. The median across a page's inner part keeps those and drops text."""
-    crossing = lineShift(gray)
+    crossing = lineShift(gray, fold)
     if crossing is not None:
         return crossing
     height, width = gray.shape
-    fold, gap, span = width // 2, max(12, width // 150), width // 4
+    gap, span = max(12, width // 150), width // 4
     pages = []
     for part in (gray[:, fold - gap - span:fold - gap], gray[:, fold + gap:fold + gap + span]):
         rise = cv2.Sobel(part, cv2.CV_32F, 0, 1)
@@ -2653,6 +2810,19 @@ def levelPages(pixels):
     if largest >= SPREAD_MAX_TILT or nothing and (abs(printed[0] - printed[1]) <= SPREAD_DISAGREE or largest < 0.2):
         debugNote("pages not levelled separately")
         return None
+    apart = abs(angles[0] - angles[1]) > SPREAD_DISAGREE
+    found = findFold(gray)
+    if found is not None:
+        fold = found
+    if apart:
+        if found is None:
+            debugNote("no fold found: the picture is not split")
+            return None
+    else:  # both pages lean alike: one turn, and a page moves only if an edge crosses the fold and misses itself
+        angles = [sum(angles) / 2] * 2
+        if STOP_LOCAL.tight:
+            debugNote("both pages lean alike: the picture is not split")
+            return None
     debugNote(f"pages turned: left {angles[0]:.2f}, right {angles[1]:.2f}")
     PAGE_TURNS[:] = angles
     debugStep("split into two pages", pixels, [(0, 0, fold - 2, height), (fold + 2, 0, width, height)])
@@ -2709,6 +2879,8 @@ def levelPages(pixels):
         source = (down - matrix[1, 0] * fold - matrix[1, 2]) / matrix[1, 1]
         lean = matrix[0, 0] * fold + matrix[0, 1] * source + matrix[0, 2] - fold
         fade = np.clip(1 - np.abs(across - fold) / (width * FOLD_FADE), 0, 1)
+        if not apart:
+            lean = np.zeros_like(lean)  # one turn for both: nothing to join
         columns = across[None, :] + (lean[:, None] * fade[None, :]).astype(np.float32)
         back = cv2.invertAffineTransform(matrix).astype(np.float32)
         mapX = back[0, 0] * columns + back[0, 1] * down[:, None] + back[0, 2]
@@ -2726,7 +2898,12 @@ def levelPages(pixels):
     across = fold - edges[0][0]
     debugStep("each page turned, border strips", trial, [(0, edges[0][1], across, edges[0][2]),
                                                          (across, edges[1][1], trial.shape[1], edges[1][2])])
-    step = foldStep(cv2.cvtColor(trial, cv2.COLOR_RGB2GRAY))
+    flat = cv2.cvtColor(trial, cv2.COLOR_RGB2GRAY)
+    if apart:
+        step = foldStep(flat, across)
+    else:
+        # the edge is read beside the fold, and once more beside the middle: the fold's glare can hide it
+        step = (lineShift(flat, across) or lineShift(flat, flat.shape[1] // 2) or 0) if found is not None else 0
     first = min(edges[0][1] + step, edges[1][1])
     last = max(edges[0][2] + step, edges[1][2])
     built = [turned(0, step, first, last - first), turned(1, 0, first, last - first)]
@@ -3181,7 +3358,7 @@ def processPicture(upright, scanned, level, crop):
             result = Image.fromarray(turnImage(np.asarray(result), turn))
             changed = True
             debugStep(f"turned {turn} so the text reads level", result.convert("RGB"))
-    if crop and not isinstance(paper, DiscFill):
+    if crop and not isinstance(paper, DiscFill) and not STOP_LOCAL.tight:
         inner = trimSliver(np.asarray(result.convert("L")))
         if inner != (0, 0, *result.size):
             debugStep("thin bright edge lines", result.convert("RGB"), [inner])
