@@ -29,7 +29,7 @@ Download and double-click the `.pyw` on Windows with Python 3.10+ installed. Mis
 Headless:
 
 ```powershell
-py Audio_Analysis_Suite_v0.01.02.pyw --headless --dr --auth --workers 4 "C:\\Music\\test.wav"
+py Audio_Analysis_Suite_v0.01.02.pyw --headless --dr --auth --workers 4 "C:\\Library\\test.wav"
 ```
 
 ## Testing status
