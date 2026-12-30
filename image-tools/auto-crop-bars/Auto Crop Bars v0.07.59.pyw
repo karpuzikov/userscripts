@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.58"
+VERSION = "0.07.59"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -2163,10 +2163,6 @@ def analyzeDisc(rgb, level, crop):
     height, width = gray.shape
     rows, columns = np.ogrid[:height, :width]
     outside = rgb[np.hypot(columns - disc[0], rows - disc[1]) > disc[2] * 1.04]
-    hub = gray[np.hypot(columns - disc[0], rows - disc[1]) < disc[2] * 0.11]
-    spread = np.percentile(hub, 95) - np.percentile(hub, 5)
-    if spread > 40:  # a CD shows bare background through its hole; a round design does not
-        return None
     if len(outside) < 500:  # the disc fills the scan
         outside = np.concatenate((rgb[1], rgb[-2], rgb[:, 1], rgb[:, -2]))
     fill = DiscFill(int(value) for value in np.median(outside, axis=0))
@@ -2174,6 +2170,16 @@ def analyzeDisc(rgb, level, crop):
         return None  # and lies on a plain background
     if max(fill) - min(fill) > 40:  # a lid is never coloured: this is a round design on a printed page
         return None
+
+    def bareHub(x, y, radius):
+        """A CD shows bare background through its hole; a round design does not."""
+        hub = gray[np.hypot(columns - x, rows - y) < radius * 0.11]
+        return np.percentile(hub, 95) - np.percentile(hub, 5) <= 40
+
+    if not bareHub(*disc):  # the circle finder may be off by more than the hole's rim is away
+        disc = fitDiscOutline(rgb, disc, fill)
+        if not bareHub(*disc):
+            return None
     debugStep("disc found", rgb, [(int(disc[0] - disc[2]), int(disc[1] - disc[2]),
                                    int(disc[0] + disc[2]), int(disc[1] + disc[2]))])
     angle = 0.0
@@ -2226,19 +2232,22 @@ def findHubHole(gray):
     middle = gray[height * 9 // 20:height * 11 // 20, width * 9 // 20:width * 11 // 20]
     if np.median(middle) < 220:
         return None
-    _, labels, stats, centres = cv2.connectedComponentsWithStats((gray > np.median(middle) - 20).astype(np.uint8))
-    label = labels[height // 2, width // 2]
-    if not label:
-        return None
-    left, top, across, down, area = stats[label]
-    round_ = (abs(across - down) < 0.05 * across and abs(area / (np.pi * across * down / 4) - 1) < 0.08
-              and left > 0 and top > 0 and left + across < width and top + down < height)
-    if not round_ or not 0.2 < across / min(width, height) < 0.6:
-        return None
-    x, y = centres[label]
-    if np.hypot(x - width / 2, y - height / 2) > 0.1 * min(width, height):
-        return None
-    return float(x), float(y), (across + down) / 4
+    for drop in (20, 28, 35):  # the disc's own shadow can dim one side of the hole
+        _, labels, stats, centres = cv2.connectedComponentsWithStats((gray > np.median(middle) - drop).astype(np.uint8))
+        label = labels[height // 2, width // 2]
+        if not label:
+            continue
+        left, top, across, down, area = stats[label]
+        x, y = centres[label]
+        if (abs(across - down) < 0.05 * across and abs(area / (np.pi * across * down / 4) - 1) < 0.08
+                and left > 0 and top > 0 and left + across < width and top + down < height
+                and 0.2 < across / min(width, height) < 0.6
+                and np.hypot(x - width / 2, y - height / 2) <= 0.1 * min(width, height)):
+            return float(x), float(y), (across + down) / 4
+    return None
+
+
+MATRIX_HOLE = 130       # px: the hole's radius a close-up is brought down to
 
 
 def readMatrixAngle(gray, hole):
@@ -2246,13 +2255,55 @@ def readMatrixAngle(gray, hole):
     read badly, so the ring is read in narrow bands many ways over, and the place where words keep being
     found is where the number is. Its tops point outwards, as matrix numbers are stamped."""
     checkStop()
+    if hole[2] > MATRIX_HOLE:  # a finer scan is brought to the size the letters are looked for at
+        ratio = MATRIX_HOLE / hole[2]
+        gray = cv2.resize(gray, None, fx=ratio, fy=ratio, interpolation=cv2.INTER_AREA)
+        hole = tuple(value * ratio for value in hole)
+    else:
+        ratio = 1.0
     x, y, radius = hole
     perPixel = 1.0 / (radius * 2.7)  # radians per strip column
     radii = np.arange(radius * 3.6, radius * 2.2, -1.0)
     turns = np.arange(0, 2 * np.pi * 1.2, perPixel) - np.pi
     strip = cv2.remap(gray, (x + radii[:, None] * np.sin(turns[None])).astype(np.float32),
                       (y - radii[:, None] * np.cos(turns[None])).astype(np.float32), cv2.INTER_CUBIC)
+    around = int(round(2 * np.pi / perPixel))
+
+    def apart(a, b):
+        return (a - b + 180) % 360 - 180
+
+    def level(ends):
+        """The angle of the line from the start of the print to its end."""
+        line = []
+        for along, row in ends:
+            at, reach = along * perPixel - np.pi, radius * 3.6 - row
+            line += [float(x + reach * np.sin(at)) / ratio, float(y - reach * np.cos(at)) / ratio]
+        levelBy(lambda: [("the matrix number's start and end", tuple(line))])
+        return float(np.degrees(np.arctan2(line[3] - line[1], line[2] - line[0])))
+
     piece = len(turns) // 4
+    pieces = {}
+    for number in range(5):  # plainly printed letters are read at once, in the full height of the ring
+        start = max(0, number * piece - 60)
+        part = strip[:, start:(number + 1) * piece + 60]
+        if part.shape[1] < 100:
+            continue
+        part = cv2.createCLAHE(2.0, (8, 8)).apply(part)
+        for scale in (1, 2, 3):
+            big = cv2.resize(part, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+            pieces[f"o{scale}_{number}"] = (start, part.shape[1], scale, big)
+            pieces[f"i{scale}_{number}"] = (start, part.shape[1], scale, big[::-1, ::-1])
+    clear = []  # (way up, number, column)
+    for name, (_, words) in recogniseText([(name, item[3]) for name, item in pieces.items()]).items():
+        start, width, scale, _ = pieces[name]
+        clear += [(name[0], word, start + (centre / scale if name[0] == "o" else width - centre / scale))
+                  for word, centre in words if re.fullmatch(r"\d{4,}", word) and isReadable(word)]
+    for way, word, column in sorted(clear, key=lambda item: -len(item[1])):
+        same = [other for other in clear if other[:2] == (way, word) and abs(apart(*(np.degrees(c * perPixel) for c in (other[2], column)))) <= 3]
+        ends = printEnds(strip, column, around) if len(same) >= 2 else None
+        if ends:
+            debugNote(f"matrix close-up: the number is read clearly, {len(same)} times")
+            return round(float(apart(level(ends) - (0 if way == "o" else 180), 0)), 2)
     pieces = {}
     for row in range(0, len(radii) - 40, 40):
         for number in range(5):
@@ -2275,9 +2326,6 @@ def readMatrixAngle(gray, hole):
                 column = centre / scale if name[0] == "o" else width - centre / scale
                 found.append(np.degrees((start + column) * perPixel - np.pi))
                 rows.append(int(name.split("_")[1]))
-
-    def apart(a, b):
-        return (a - b + 180) % 360 - 180
 
     groups = [[other for other in found if abs(apart(other, one)) <= 6] for one in found]
     best = max(groups, key=len, default=[])
@@ -2306,6 +2354,11 @@ def readMatrixAngle(gray, hole):
         run = max(near, key=lambda run: run[1] - run[0])
         turn = float(np.degrees(sum(run) / 2 * perPixel - np.pi))
         ends = [float(np.degrees(end * perPixel - np.pi)) for end in run]
+    else:  # dark letters, or none that stand alone
+        whole = printEnds(strip, column, around)
+        if whole:
+            return round(level(whole), 2)
+    x, y, radius = (value / ratio for value in hole)
     levelBy(lambda: [("the matrix number's start and end", ringLine(x, y, radius * 2.9, *ends))])
     return round(float(apart(turn, 0)), 2)
 
@@ -2372,6 +2425,10 @@ def analyzeCloseUp(rgb):
         if abs(angle) < 30 and min(wide, high) > 0:
             across, down = int(np.ceil((width - wide) / 2)), int(np.ceil((height - high) / 2))
             box = (max(across, 0), max(down, 0), width - max(across, 0), height - max(down, 0))
+        if reader == "the matrix number":  # the corners are never cut at the cost of the ring with the print
+            x, y, reach = *hole[:2], hole[2] * 3.6
+            if x - reach < box[0] or y - reach < box[1] or x + reach > box[2] or y + reach > box[3]:
+                box = (0, 0, width, height)
     return angle, width, height, box, fill, 0.0
 
 
