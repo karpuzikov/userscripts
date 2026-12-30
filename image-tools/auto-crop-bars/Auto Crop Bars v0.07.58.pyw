@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.57"
+VERSION = "0.07.58"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -1208,9 +1208,56 @@ def isReadable(word):
     return bool(re.fullmatch(r"\d{4,}|[A-Z]{3,}|[A-Z]?[a-z]{2,}", word))
 
 
+def printEnds(strip, column, around):
+    """((column, row) of the start, (column, row) of the end) of the whole line of print that has a letter at the
+    column, or None. The strip is an unrolled ring, around columns to the full turn. Dim letters that recognition misses
+    count too: they are followed from the word that was read to both ends of the line."""
+    ring = strip[:, :around].astype(np.float32)
+    ring = np.concatenate((ring, ring, ring), axis=1)  # the line may run over the seam
+    seed = int(round(column)) % around + around
+    soft = cv2.GaussianBlur(ring, (0, 0), 1.5)
+    marks = np.zeros_like(soft)
+    marks[:, 2:-2] = soft[:, 4:] - soft[:, :-4]  # what runs along the ring, such as its own edges, falls away
+    rows = np.abs(marks[:, seed - 60:seed + 60]).mean(1)
+    top = bottom = int(np.argmax(rows))
+    while top > 0 and rows[top - 1] > rows.max() * 0.4:
+        top -= 1
+    while bottom < len(rows) - 1 and rows[bottom + 1] > rows.max() * 0.4:
+        bottom += 1
+    tall = bottom - top + 1
+    if not 8 <= tall <= 70:
+        return None
+    strength = np.abs(marks[top:bottom + 1]).mean(0)
+    on = cv2.blur(strength[None], (9, 1))[0] > max(1.2, 4 * np.percentile(strength, 25))
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], on.astype(np.int8), [0]))))
+    runs = []
+    for left, right in zip(edges[::2], edges[1::2]):
+        if right - left < tall / 2:  # a speck
+            continue
+        if runs and left - runs[-1][1] <= tall * 1.5:  # a space between words is narrower than this
+            runs[-1][1] = right
+        else:
+            runs.append([left, right])
+    run = next((run for run in runs if run[0] - tall <= seed <= run[1] + tall), None)
+    if run is None or run[1] - run[0] > around * 0.8:
+        return None
+    shift = column - seed
+
+    def height(left, right):
+        """The middle row of the letters between two columns: the ring may not lie quite round the disc's middle."""
+        low, high = max(0, top - tall // 2), bottom + 1 + tall // 2
+        ink = np.abs(marks[low:high, left:right]).mean(1)
+        inked = np.flatnonzero(ink > ink.max() * 0.4)
+        return low + (inked[0] + inked[-1]) / 2
+
+    wide = 3 * tall
+    return (run[0] + shift, height(run[0], run[0] + wide)), (run[1] - 1 + shift, height(run[1] - wide, run[1]))
+
+
 def readHubAngle(gray, disc):
     """The data side of a disc only has the matrix number around the hub. The ring is unrolled into a
-    straight strip and read; the disc is then turned so that the number stands upright."""
+    straight strip and read; the disc is then turned so that the middle between the start and the end of the
+    whole line of print stands on top."""
     checkStop()
     x, y, radius = disc
     perPixel = 1.0 / (radius * 0.39)  # radians per strip column, at the middle of the ring
@@ -1241,8 +1288,19 @@ def readHubAngle(gray, disc):
     start, width, _ = pieces[name]
     column = centre / 3 if name[0] == "o" else width - centre / 3
     position = np.degrees((start + column) * perPixel - np.pi)  # clockwise from 12 o'clock
-    angle = position if name[0] == "o" else position - 180
-    levelBy(lambda: [("the number around the hole", ringLine(x, y, radius * 0.39, position - 25, position + 25))])
+    ends = printEnds(strip, start + column, int(round(2 * np.pi / perPixel)))
+    if ends:  # the line from the start to the end lies level
+        line = []
+        for along, row in ends:
+            turn, reach = along * perPixel - np.pi, radius * 0.52 - row
+            line += [float(x + reach * np.sin(turn)), float(y - reach * np.cos(turn))]
+        firstX, firstY, lastX, lastY = line
+        angle = float(np.degrees(np.arctan2(lastY - firstY, lastX - firstX)))
+        levelBy(lambda: [("the start and the end of the print around the hole", tuple(line))])
+    else:
+        angle = position
+        levelBy(lambda: [("the number around the hole", ringLine(x, y, radius * 0.39, position - 25, position + 25))])
+    angle = angle if name[0] == "o" else angle - 180
     return round(float((angle + 180) % 360 - 180), 2)
 
 
