@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.59"
+VERSION = "0.07.60"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -61,7 +61,7 @@ installMissingAutoCropBarsPackages()
 
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
-from PIL import Image, ImageOps  # noqa: E402
+from PIL import Image, ImageDraw, ImageFont, ImageOps  # noqa: E402
 from PIL import JpegImagePlugin
 
 Image.MAX_IMAGE_PIXELS = None
@@ -472,6 +472,54 @@ TIGHT_MIN_TURN = 0.1    # degrees
 FRINGE_STEP = 25         # brightness or colour that sets the paper's soft edge apart from the print behind it
 
 
+def fitLid(seen, where, along):
+    """(depth at along, slant in degrees, mean error) of the straight line nearest to the depths seen at where;
+    it may run out of the picture."""
+    best = None
+    for slant in np.arange(-1, 1.001, 0.02):
+        slope = np.tan(np.radians(slant))
+        offsets = seen - slope * where
+        errors = np.minimum(np.abs(seen - np.maximum(0, offsets[:, None] + slope * where)), 4).mean(1)
+        pick = int(errors.argmin())
+        if best is None or errors[pick] + 0.002 * abs(slant) < best[0]:
+            best = errors[pick] + 0.002 * abs(slant), slant, float(errors[pick]), slope, offsets[pick]
+    _, slant, error, slope, offset = best
+    return np.maximum(0, offset + slope * along), slant, error
+
+
+FAINT_STEP = 25         # how much paler than the print behind it a dim lid must be
+FAINT_COLOUR = 45       # the most colour a dim lid takes on from the print beside it
+
+
+def faintLine(side):
+    """lidLine for a lid too dim or tinted to pass for white: a pale, nearly colourless strip on coloured print,
+    along one straight line. None without one."""
+    band = side[:30, :, :3].astype(np.float32)
+    if len(band) < 30:
+        return None
+    rows = np.stack([np.median(part, axis=1) for part in np.array_split(band, TIGHT_PARTS, axis=1)])
+    paler = rows.min(2) - np.median(rows[:, 18:], axis=1).min(1)[:, None]
+    lid = paler > FAINT_STEP
+    deep = np.argmin(lid, axis=1)
+    deep[lid.all(1)] = 30
+    if deep.max() > TIGHT_DEEPEST:
+        return None
+    if (deep > 0).sum() < TIGHT_SHOWN:
+        return None
+    # a row half as pale as the lid is half a pixel of it: the edge to a fraction of a pixel, however soft it is
+    whole = np.percentile(paler[deep > 0, 0], 90)
+    depth = (np.clip(paler / whole, 0, 1) * (np.arange(30) < deep[:, None])).sum(1)
+    along = (np.arange(TIGHT_PARTS) + 0.5) / TIGHT_PARTS * side.shape[1]
+    fitted, slant, error = fitLid(depth, along, along)
+    on = (depth > 0) & (np.abs(depth - fitted) <= 1.5)
+    under = fitted > 1
+    if (on.sum() < TIGHT_SHOWN or fitted.max() < EDGE_LINE_DEEP or error > 1 or abs(slant) >= 0.9
+            or on[under].mean() < 0.85 or np.median(np.ptp(rows[fitted > 2, 0], axis=1)) > FAINT_COLOUR):
+        return None
+    seen = on & (depth > 0.5)  # where it has run out of the picture it says nothing about the slant
+    return np.maximum(0, np.polyval(np.polyfit(along[seen], depth[seen], 1), along)) if seen.sum() >= TIGHT_SHOWN else fitted
+
+
 def lidLine(side):
     """Where the thin lid along a border ends, as its depth in px at TIGHT_PARTS places: a straight line that may
     run out of the picture. None when there is no lid; False when something is there that is no straight line."""
@@ -487,22 +535,16 @@ def lidLine(side):
         told = depth < TIGHT_REACH - 2  # deeper is white print
         if told.sum() < TIGHT_PARTS * 0.35 or (depth[told] > 0).sum() < 8:
             continue
-        seen, where, best = depth[told], along[told], None
-        for slant in np.arange(-1, 1.001, 0.02):
-            slope = np.tan(np.radians(slant))
-            offsets = seen - slope * where
-            errors = np.minimum(np.abs(seen - np.maximum(0, offsets[:, None] + slope * where)), 4).mean(1)
-            pick = int(errors.argmin())
-            if best is None or errors[pick] + 0.002 * abs(slant) < best[0]:
-                best = errors[pick] + 0.002 * abs(slant), slant, float(errors[pick]), slope, offsets[pick]
-        _, slant, error, slope, offset = best
-        fitted = np.maximum(0, offset + slope * along)
-        on = (seen > 0) & (np.abs(seen - fitted[told]) <= 1.5)
+        fitted, slant, error = fitLid(depth[told], along[told], along)
+        on = (depth[told] > 0) & (np.abs(depth[told] - fitted[told]) <= 1.5)
         # a lid that fades into the paper's shadow ends a pixel or so up and down all along
         straight = error <= max(0.05, 0.15 * fitted.max()) or error <= 1 and on.sum() >= 0.8 * TIGHT_PARTS
         if on.sum() >= TIGHT_SHOWN and fitted.max() >= 0.5 and straight and abs(slant) < 0.9:
             return fitted
         ragged = ragged or on.sum() >= TIGHT_PARTS * 0.5
+    faint = faintLine(side)
+    if faint is not None:
+        return faint
     if ragged:
         return False
     # the scanner's own line can be brown or grey: a row or two far darker than what follows, all along
@@ -592,19 +634,25 @@ def tightBox(rgb, lines, angle):
 
 
 def edgeTurn(rgb, lines):
-    """The turn that lays the paper's own edge level, where it shows along the top or bottom border: nothing else is
-    asked then, the print least of all. Between the two when both show. None without such a line."""
+    """The turn that lays the paper's own edge level, where it shows along a border: nothing else is asked then, the
+    print least of all. The top and the bottom come first, between the two when both show; then the left and the
+    right. None without such a line."""
     height, width = rgb.shape[:2]
     leans, shown = [], []
-    for index, sign in ((0, 1), (1, -1)):
+    for index in range(4):
+        if index == 2 and leans:
+            break
         line = lines[index]
         if line is None or line.max() < EDGE_LINE_DEEP:  # the scanner's own dark line is a pixel deep
             continue
+        length, across = (width, height) if index < 2 else (height, width)
         first, last = np.flatnonzero(line > 0.5)[[0, -1]]
-        x0, x1 = ((place + 0.5) * width / TIGHT_PARTS for place in (first, last))
-        y0, y1 = (line[place] if sign > 0 else height - line[place] for place in (first, last))
-        leans.append(float(np.degrees(np.arctan((y1 - y0) / (x1 - x0)))))
-        shown.append((f"the {SIDE_NAMES[index]} edge of the paper", (float(x0), float(y0), float(x1), float(y1))))
+        x0, x1 = ((place + 0.5) * length / TIGHT_PARTS for place in (first, last))
+        y0, y1 = (across - line[place] if index % 2 else line[place] for place in (first, last))
+        lean = float(np.degrees(np.arctan((y1 - y0) / (x1 - x0))))
+        leans.append(lean if index < 2 else -lean)
+        ends = (x0, y0, x1, y1) if index < 2 else (y0, x0, y1, x1)
+        shown.append((f"the {SIDE_NAMES[index]} edge of the paper", tuple(float(value) for value in ends)))
     if not leans:
         return None
     turn = sum(leans) / len(leans)
@@ -1529,24 +1577,183 @@ def debugFile(title, path):
         shutil.copy2(path, debugRecording().add(title, path.suffix))
 
 
-def debugStep(title, pixels, keep=None):
-    """One step's picture. keep lists the (left, top, right, bottom) areas that survive: the rest is tinted red."""
+SHEET = 1840, 1000       # px: a debug picture fits a screen, so nothing on it has to be looked for
+SHEET_CUT = 255, 176, 32
+SHEET_STRIP = 150       # px: a magnified border is this thick
+SHEET_BACK = 24, 26, 30
+
+
+def sheetFont(size):
+    try:
+        return ImageFont.truetype("segoeui.ttf", size)
+    except OSError:
+        return ImageFont.load_default(size)
+
+
+def magnified(band, length):
+    """A thin level band of the picture as long as length, each of its rows drawn thick: a slant of a pixel shows."""
+    tall = max(1, SHEET_STRIP // len(band)) * len(band)
+    band = cv2.resize(band, (length, len(band)), interpolation=cv2.INTER_AREA)
+    return cv2.resize(band, (length, tall), interpolation=cv2.INTER_NEAREST)
+
+
+def debugSheet(title, heading, picture, cut=None, lines=(), turn=0.0):
+    """One step on one screen: the whole picture, and around it each border that matters, or each line the turn was
+    read from, magnified across until a single pixel can be seen. cut: a mask of what goes. lines: [(name, line)]."""
     record = debugRecording()
     if not record:
+        return
+    target = record.add(title, ".png")
+    record.note(heading)
+    picture = np.array(picture[..., :3])
+    height, width = picture.shape[:2]
+    if cut is not None and cut.any():
+        picture[cut] = (picture[cut] * 0.35 + np.array(SHEET_CUT) * 0.65).astype(np.uint8)
+    # what to magnify: (place around the picture, caption, first row, last row, line, its level twin)
+    strips = {name: [] for name in SIDE_NAMES}
+    if cut is not None:
+        for index, name in enumerate(SIDE_NAMES):
+            side = fourSides(cut[..., None])[index][..., 0]
+            deep = np.argmin(side, axis=0)[~side.all(0)]
+            corner = len(deep) // 100 + 1  # there the slant of the next side would be read
+            deep = deep[corner:-corner]
+            deepest = int(deep.max()) if len(deep) else 0
+            if deepest <= 60:
+                amount = f"{int(deep.min())} to {deepest} px" if deepest > deep.min() else f"{deepest} px"
+                caption = f"{name.capitalize()}: {amount} cut" if deepest else f"{name.capitalize()}: nothing cut"
+                rows = min(max(12, deepest + 8), side.shape[0])
+                strips[name].append((caption, 0 if index % 2 == 0 else side.shape[0] - rows, rows, None))
+    drawn = []
+    for name, line in lines:
+        x0, y0, x1, y1 = line
+        lean = leanOf(line)
+        flat = abs(x1 - x0) >= abs(y1 - y0)
+        level = np.radians(round((np.degrees(np.arctan2(y1 - y0, x1 - x0)) - turn) / 90) * 90)
+        length = float(np.hypot(x1 - x0, y1 - y0))
+        drawn.append((line, (x0, y0, x0 + length * np.cos(level), y0 + length * np.sin(level))))
+        if abs(lean) <= 1.5 and length >= (width if flat else height) * 0.1:
+            low, high = sorted((y0, y1) if flat else (x0, x1))
+            size = height if flat else width
+            start = max(0, int(low) - 8)
+            rows = min(size, int(high) + 9) - start
+            middle = (low + high) / 2 < size / 2
+            place = ("top" if middle else "bottom") if flat else ("left" if middle else "right")
+            if len(strips[place]) < 1 and rows <= SHEET_STRIP:
+                strips[place].append((f"{name[0].upper()}{name[1:]}, {abs(lean):.2f}\u00b0 off", start, rows, len(drawn) - 1))
+    room = {name: (SHEET_STRIP + 40) * bool(strips[name]) for name in SIDE_NAMES}
+    # lines too slanted for a strip are seen on the picture itself; a short one is shown close up beside it
+    close = [pair for pair in drawn if np.hypot(pair[0][2] - pair[0][0], pair[0][3] - pair[0][1]) < width * 0.35
+             and abs(leanOf(pair[0])) > 1.5][:1]
+    wide = 620 if close else 0
+    scale = min((SHEET[0] - 40 - room["left"] - room["right"] - wide) / width,
+                (SHEET[1] - 90 - room["top"] - room["bottom"]) / height)
+    small = max(1, round(width * scale)), max(1, round(height * scale))
+    left, top = 20 + room["left"], 70 + room["top"]
+    canvas = np.empty((max(top + small[1] + room["bottom"] + 20, 400), max(left + small[0] + room["right"] + wide + 20, 900), 3), np.uint8)
+    canvas[:] = SHEET_BACK
+    canvas[top:top + small[1], left:left + small[0]] = cv2.resize(
+        picture, small, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_NEAREST)
+    colours = (0, 255, 255), (255, 0, 255)
+
+    def draw(line, colour, across, down, x, y, area):
+        """A line of the picture, one pixel wide, on a part of the sheet that shows it at another scale."""
+        ends = [(round((line[at] - x) * across), round((line[at + 1] - y) * down)) for at in (0, 2)]
+        cv2.line(area, *ends, colour, 1, cv2.LINE_8)
+
+    captions = []
+    for actual, wanted in drawn:
+        for line, colour in ((wanted, colours[0]), (actual, colours[1])):
+            draw(line, colour, scale, scale, 0, 0, canvas[top:top + small[1], left:left + small[0]])
+    for place, items in strips.items():
+        flat = place in ("top", "bottom")
+        for caption, start, rows, number in items:
+            band = picture[start:start + rows] if flat else picture[:, start:start + rows].swapaxes(0, 1)
+            strip = magnified(np.ascontiguousarray(band), small[0] if flat else small[1]).copy()
+            thick = strip.shape[0] / rows
+            caption = f"{caption} (magnified {thick / scale:.0f}\u00d7 across)"
+            if number is not None:
+                for line, colour in zip(drawn[number][::-1], colours):
+                    line = line if flat else (line[1], line[0], line[3], line[2])
+                    draw(line, colour, scale, thick, 0, start, strip)
+            if flat:
+                y = 70 + 28 if place == "top" else top + small[1] + 12
+                canvas[y:y + len(strip), left:left + small[0]] = strip
+                captions.append((caption, left, y - 28 if place == "top" else y + len(strip) + 2, False))
+            else:
+                x = 20 + 28 if place == "left" else left + small[0] + 12
+                canvas[top:top + small[1], x:x + len(strip)] = strip.swapaxes(0, 1)
+                captions.append((caption, x - 28 if place == "left" else x + len(strip) + 2, top, True))
+    for actual, wanted in close:
+        reach = np.hypot(actual[2] - actual[0], actual[3] - actual[1]) * 0.65
+        x, y = max(0, int((actual[0] + actual[2]) / 2 - reach)), max(0, int((actual[1] + actual[3]) / 2 - reach))
+        part = picture[y:y + int(2 * reach), x:x + int(2 * reach)]
+        grow = 600 / max(part.shape[:2])
+        part = cv2.resize(part, (round(part.shape[1] * grow), round(part.shape[0] * grow)), interpolation=cv2.INTER_CUBIC)
+        for line, colour in ((wanted, colours[0]), (actual, colours[1])):
+            draw(line, colour, grow, grow, x, y, part)
+        corner = left + small[0] + room["right"] + 20
+        part = part[:canvas.shape[0] - top]
+        canvas[top:top + part.shape[0], corner:corner + part.shape[1]] = part[:, :canvas.shape[1] - corner]
+        captions.append(("Close up", corner, top - 28, False))
+    sheet = Image.fromarray(canvas)
+    pen = ImageDraw.Draw(sheet)
+    pen.text((20, 16), heading, font=sheetFont(26), fill=(234, 236, 239))
+    if drawn:  # each line's name in its own colour
+        x = 20
+        for text, colour in (("as scanned", colours[1]), ("level", colours[0])):
+            pen.text((x + 0, 48), text, font=sheetFont(15), fill=colour)
+            x += int(pen.textlength(text, font=sheetFont(15))) + 20
+    for caption, x, y, upright in captions:
+        if not upright:
+            pen.text((x, y), caption, font=sheetFont(16), fill=(200, 204, 210))
+            continue
+        label = Image.new("RGB", (int(pen.textlength(caption, font=sheetFont(16))) + 4, 26), SHEET_BACK)
+        ImageDraw.Draw(label).text((0, 0), caption, font=sheetFont(16), fill=(200, 204, 210))
+        sheet.paste(label.rotate(90, expand=True), (x, y))
+    sheet.save(target)
+
+
+def debugStep(title, pixels, keep=None):
+    """One step's picture. keep lists the (left, top, right, bottom) areas that survive."""
+    if not debugRecording():
         return
     picture = np.asarray(pixels)
     if picture.ndim == 2:
         picture = cv2.cvtColor(picture, cv2.COLOR_GRAY2RGB)
-    picture = np.array(picture[..., :3])
-    target = record.add(title, ".jpg")  # named first, so what is noted stands under its step
+    cut = None
     if keep is not None:
         cut = np.ones(picture.shape[:2], bool)
         for left, top, right, bottom in keep:
             cut[max(0, top):max(0, bottom), max(0, left):max(0, right)] = False
-        picture[cut] = (picture[cut] * 0.35 + np.array((255, 0, 0)) * 0.65).astype(np.uint8)
-        record.note(f"kept (left, top, right, bottom): {[tuple(int(v) for v in box) for box in keep]} of "
-                    f"{picture.shape[1]}x{picture.shape[0]}; red is cut")
-    Image.fromarray(picture).save(target, quality=95, subsampling=0)
+        debugNote(f"kept (left, top, right, bottom): {[tuple(int(v) for v in box) for box in keep]} of "
+                  f"{picture.shape[1]}x{picture.shape[0]}")
+    debugSheet(title, f"{title[0].upper()}{title[1:]}", picture, cut)
+
+
+def debugCrop(rgb, angle, paper, skew, size, box):
+    """The step that shows, on the scan as it was, all that the turn and the crop take away together."""
+    if not debugRecording():
+        return
+    height, width = rgb.shape[:2]
+    above = below = before = after = 0
+    if (angle or skew) and keepsWhole(angle, paper, skew):
+        above, below, before, after = whiteMargins(rgb)
+    centre = np.array((before + (width - before - after) / 2, above + (height - above - below) / 2))
+    sin, cos = np.sin(np.radians(angle)), np.cos(np.radians(angle))
+    lean = np.array(((1, np.tan(np.radians(skew))), (0, 1)))
+    back = np.linalg.inv(lean @ np.array(((cos, sin), (-sin, cos))))
+    left, top, right, bottom = box
+    corners = np.array(((left, top), (right, top), (right, bottom), (left, bottom)), float) - np.array(size) / 2
+    corners = corners @ back.T + centre - 0.5
+    if not (angle or skew):  # whole pixels: the last kept one is inside
+        corners[1:3, 0] -= 0.5
+        corners[2:, 1] -= 0.5
+    kept = np.zeros((height, width), np.uint8)
+    cv2.fillPoly(kept, [np.round(corners * 256).astype(np.int32)], 1, cv2.LINE_8, 8)
+    turned = f"Turned {abs(angle):.2f}\u00b0 {'counter-clockwise' if angle > 0 else 'clockwise'}" if angle or skew else "Not turned"
+    now = right - left, bottom - top
+    change = f"cropped from {width} \u00d7 {height} to {now[0]} \u00d7 {now[1]}" if now != (width, height) else "nothing cut"
+    debugSheet("cut off", f"{turned}, {change}", rgb, kept == 0)
 
 
 def levelBy(find):
@@ -1557,41 +1764,21 @@ def levelBy(find):
 
 
 def debugGuide(pixels, turn, title="levelled by this line"):
-    """The step that shows the lines the turn was read from: magenta as they lie, cyan as they should."""
+    """The step that shows the lines the turn was read from, as they lie and as they should."""
     find, STOP_LOCAL.guide = getattr(STOP_LOCAL, "guide", None), None
     if not debugRecording() or not find:
         return
     lines = [item for item in find() if item[1]]
     if not lines:
         return
-    picture = np.array(np.asarray(pixels)[..., :3]) if np.ndim(pixels) == 3 else cv2.cvtColor(np.asarray(pixels), cv2.COLOR_GRAY2RGB)
-    gray = cv2.cvtColor(picture, cv2.COLOR_RGB2GRAY).astype(np.float32)
-    notes = []
+    picture = np.asarray(pixels) if np.ndim(pixels) == 3 else cv2.cvtColor(np.asarray(pixels), cv2.COLOR_GRAY2RGB)
+    gray = cv2.cvtColor(np.ascontiguousarray(picture[..., :3]), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    lines = [(name, onEdge(gray, line) if "item's" in name else line) for name, line in lines]
+    names = list(dict.fromkeys(name for name, _ in lines))
+    debugSheet(title, f"{title.split(' this')[0].split(' these')[0].capitalize()} {' and '.join(names[:2])}", picture, None, lines, turn)
     for name, line in lines:
-        if "item's" in name:
-            line = onEdge(gray, line)
         x0, y0, x1, y1 = line
-        leans = float(np.degrees(np.arctan2(y1 - y0, x1 - x0)))
-        level = np.radians(round((leans - turn) / 90) * 90)
-        length = float(np.hypot(x1 - x0, y1 - y0))
-        ends = (x0 + length * np.cos(level), y0 + length * np.sin(level)), (x1, y1)
-        # one pixel wide and nothing around it: the edge itself must stay in sight
-        for end, colour in zip(ends, ((0, 255, 255), (255, 0, 255))):
-            cv2.line(picture, (round(x0), round(y0)), tuple(round(float(value)) for value in end), colour, 1, cv2.LINE_8)
-        # marks well beyond both ends, so that the line can be found
-        along = np.array((x1 - x0, y1 - y0)) / max(length, 1.0)
-        size = max(picture.shape[:2]) / 150
-        for tip, out in (((x0, y0), -along), ((x1, y1), along)):
-            tip = np.array(tip) + out * size * 0.5
-            aside = np.array((-out[1], out[0])) * size * 0.4
-            cv2.fillPoly(picture, [np.round([tip, tip + out * size + aside, tip + out * size - aside]).astype(np.int32)],
-                         (255, 0, 255))
-        notes.append(f"{name}: from ({round(x0)}, {round(y0)}) to ({round(x1)}, {round(y1)}), "
-                     f"{leans - np.degrees(level):.2f} degrees off")
-    debugStep(title, picture)
-    for note in notes:
-        debugNote(note)
-    debugNote("magenta: the lines as they lie in the scan; cyan: where they lie once level")
+        debugNote(f"{name}: from ({round(x0)}, {round(y0)}) to ({round(x1)}, {round(y1)}), {leanOf(line):.2f} degrees off")
 
 
 def onEdge(gray, line, reach=8):
@@ -2613,10 +2800,9 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     work = cv2.resize(rgb, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else rgb
     background = None if lidless else findBackground(work)
     plain = work  # the real pixels: the thin-line trim must not see the lid cleaning
-    debugStep("measuring copy", work)
     if background:
         work = cleanLid(work, background)
-        debugStep("scanner lid found and cleaned", work)
+        debugNote("scanner lid found")
     else:
         debugNote("no scanner lid found")
     angle, skew = 0.0, 0.0
@@ -2693,8 +2879,6 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     if not crop:
         return angle, fullWidth, fullHeight, box, fill, skew
     rows, columns = straight.shape[:2]
-    if angle or skew:
-        debugStep("measuring copy turned", straight)
     cuts = [sideCut(side, background) for side in fourSides(straight)] if background else [0] * 4
     STOP_LOCAL.wideLid = max(cuts) > NARROW_LID  # trimSideBars reads it: a real lid was seen on this picture
     # how far the fill the turn added reaches in from the top, bottom, left and right
@@ -3804,8 +3988,8 @@ def processPicture(upright, scanned, level, crop):
     angle, _, _, box, paper, skew = analyzeImage(rgb, scanned, level, crop)
     unturned = upright
     changed = angle or skew or box != (0, 0, *upright.size)
+    debugGuide(rgb, angle, "levelled by this line" if angle or skew else "already level by this line")
     if angle or skew:
-        debugGuide(rgb, angle)
         if paper and upright.mode != "L":  # greyscale scans stay greyscale
             upright = upright.convert("RGB")
         elif upright.mode not in {"RGB", "RGBA", "L"}:
@@ -3814,7 +3998,6 @@ def processPicture(upright, scanned, level, crop):
         upright = Image.fromarray(straightenImage(np.asarray(upright), angle, None if cutGaps else paper, skew))
         if cutGaps:
             box = (0, 0, *upright.size)  # the box was measured on the larger canvas
-        debugStep(f"full size turned {angle}", upright)
     if scanned and crop and paper is not None and not isinstance(paper, DiscFill):
         gray = np.asarray(upright.convert("L"))
         box = trimEdgeBlend(gray, trimSideBars(gray, box, float(np.mean(paper))), float(np.mean(paper)))
@@ -3824,8 +4007,7 @@ def processPicture(upright, scanned, level, crop):
                 debugNote(f"crisp white strip: cut no deeper than it, {box} becomes {kept}")
                 box = kept
         changed = bool(angle or skew) or box != (0, 0, *upright.size)
-    if debugRecording():
-        debugStep("full size crop", upright.convert("RGB"), [box])
+    debugCrop(rgb, angle, paper, skew, upright.size, box)
     result = upright.crop(box) if box != (0, 0, *upright.size) else upright
     booklet = BOOKLET_SHAPE[0] <= result.width / result.height <= BOOKLET_SHAPE[1]
     if level and (booklet or not scanned and not angle and not skew) and result.mode in {"RGB", "RGBA"}:
