@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Harmony ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.14
+// @version      1.0.15
 // @description  Combines Harmony ISRC copying and one-click MusicBrainz external-ID linking.
 // @author       karpuzikov
 // @license      MIT
@@ -85,7 +85,7 @@ const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
 (() => {
     'use strict';
 
-    const CURRENT_VERSION = '1.0.14';
+    const CURRENT_VERSION = '1.0.15';
     const CHECK_KEY = 'harmony-toolbox-self-update-check-v1';
     const CHECK_INTERVAL = 10 * 60 * 1000;
     const META_API =
@@ -1375,6 +1375,16 @@ const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
     const normalizeTitle = value => String(value ?? '').normalize('NFKC')
         .replace(/[\u2018\u2019\u02bc]/g, "'").replace(/[\u2010-\u2015\u2212]/g, '-')
         .replace(/\s+/g, ' ').trim().toLowerCase();
+    // The same mix is written many ways: "My Life - Original Mix" is "My Life",
+    // "X - A vs B Mix" is "X (A vs. B radio edit) (Explicit)". Each step below
+    // ignores a little more; the first step that finds a recording wins.
+    const titleWords = value => normalizeTitle(value).replace(/'/g, '').replace(/&/g, ' and ')
+        .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').replace(/ original (?:mix|version)(?= |$)/g, ' ')
+        .replace(/ +/g, ' ').trim();
+    const withoutRating = value => titleWords(String(value ?? '').replace(/[([](?:explicit|clean)[)\]]/gi, ' '));
+    const withoutMixWords = value => withoutRating(value)
+        .replace(/ (?:radio|mix|remix|edit|version)(?= |$)/g, '').trim();
+    const TITLE_STEPS = [normalizeTitle, titleWords, withoutRating, withoutMixWords];
 
     // Tracks: medium/track index from the form, ISRC from the matching tracklist row.
     const tracks = [];
@@ -1423,14 +1433,18 @@ const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
         }
     }
 
-    // Same rules as the Beatport importer: one recording, or one by title,
+    // All candidates already have the track's ISRC: one recording, or one by title,
     // then by artists, then the clearly closest length.
     function choose(track, candidates) {
         const all = candidates.filter(c => !c.video);
         if (!all.length) return { reason: 'no recording has this ISRC' };
         if (all.length === 1) return { candidate: all[0] };
-        const wanted = normalizeTitle(track.title);
-        const titled = all.filter(c => normalizeTitle(c.title) === wanted);
+        let titled = [];
+        for (const step of TITLE_STEPS) {
+            const wanted = step(track.title);
+            titled = wanted ? all.filter(c => step(c.title) === wanted) : [];
+            if (titled.length) break;
+        }
         if (!titled.length) return { reason: `${all.length} recordings have this ISRC, none with this title` };
         if (titled.length === 1) return { candidate: titled[0] };
         const credited = titled.filter(c => {
@@ -1491,7 +1505,10 @@ const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
             const query = batch.map(code => `isrc:${code}`).join(' OR ');
             const data = await getJsonRetry(`https://musicbrainz.org/ws/2/recording?fmt=json&limit=100&query=${encodeURIComponent(query)}`);
             for (const rec of data.recordings || []) {
-                for (const code of rec.isrcs || []) byIsrc.get(code.toUpperCase())?.push(rec);
+                for (const code of rec.isrcs || []) {
+                    const found = byIsrc.get(code.toUpperCase());
+                    if (found && !found.some(other => other.id === rec.id)) found.push(rec);
+                }
             }
             if (i + 25 < codes.length) await wait(1100);
         }
