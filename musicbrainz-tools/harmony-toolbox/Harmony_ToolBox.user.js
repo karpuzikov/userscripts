@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Harmony ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.17
+// @version      1.0.18
 // @description  Combines Harmony ISRC copying and one-click MusicBrainz external-ID linking.
 // @author       karpuzikov
 // @license      MIT
@@ -59,7 +59,7 @@ function __mbtbRetryGm(details) {
     const again = why => {
         attempt++;
         console.warn(`[Harmony ToolBox] MusicBrainz ${why}; retry ${attempt} in 1 s.`);
-        details.onretry?.(attempt);
+        details.onretry?.(attempt, why);
         timer = setTimeout(issue, 1000);
     };
     const issue = () => {
@@ -86,7 +86,7 @@ const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
 (() => {
     'use strict';
 
-    const CURRENT_VERSION = '1.0.17';
+    const CURRENT_VERSION = '1.0.18';
     const CHECK_KEY = 'harmony-toolbox-self-update-check-v1';
     const CHECK_INTERVAL = 10 * 60 * 1000;
     const META_API =
@@ -1433,9 +1433,14 @@ const harmonyImportForm = new Promise(resolve => {
 
     // GM_xmlhttpRequest here repeats a request until MusicBrainz answers; the
     // timeout turns a request that hangs into one more repeat.
-    const getJson = (url, onretry) => new Promise((resolve, reject) => GM_xmlhttpRequest({
-        method: 'GET', url, headers: { Accept: 'application/json' }, timeout: 15000, onretry,
-        onload: r => r.status === 200 ? resolve(JSON.parse(r.responseText)) : reject(new Error(`MusicBrainz ${r.status}`)),
+    const getIsrcRecordings = (isrc, onretry) => new Promise((resolve, reject) => GM_xmlhttpRequest({
+        method: 'GET', url: `https://musicbrainz.org/ws/2/isrc/${isrc}?fmt=json&inc=artist-credits`,
+        headers: { Accept: 'application/json' }, timeout: 15000, onretry,
+        onload: r => {
+            if (r.status === 200) resolve(JSON.parse(r.responseText).recordings || []);
+            else if (r.status === 400 || r.status === 404) resolve([]); // No recording has this ISRC.
+            else reject(new Error(`MusicBrainz ${r.status}`));
+        },
     }));
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -1542,28 +1547,19 @@ const harmonyImportForm = new Promise(resolve => {
     }
 
     (async () => {
-        // One search finds up to 50 ISRCs instead of one request per ISRC;
-        // more than 100 recordings come in pages.
         const codes = [...new Set(tracks.map(t => t.isrc))];
-        const byIsrc = new Map(codes.map(code => [code, []]));
-        for (let i = 0; i < codes.length; i += 50) {
-            const batch = codes.slice(i, i + 50);
-            const text = `Looking up recordings for ISRCs ${i + 1}–${i + batch.length} of ${codes.length}`;
-            const query = encodeURIComponent(batch.map(code => `isrc:${code}`).join(' OR '));
-            for (let offset = 0, count = 1; offset < count; offset += 100) {
-                if (i || offset) await wait(1100);
-                say(`${text}...`);
-                const data = await getJson(
-                    `https://musicbrainz.org/ws/2/recording?fmt=json&limit=100&offset=${offset}&query=${query}`,
-                    attempt => say(`${text}: MusicBrainz is busy, try ${attempt + 1}...`));
-                count = data.count;
-                for (const rec of data.recordings || []) {
-                    for (const code of rec.isrcs || []) {
-                        const found = byIsrc.get(code.toUpperCase());
-                        if (found && !found.some(other => other.id === rec.id)) found.push(rec);
-                    }
-                }
-            }
+        const byIsrc = new Map();
+        // Look up each track's own ISRC link, one per second, and keep every
+        // answer. The search could do it in one request, but its data is older
+        // than the links and it is the first thing turned away when busy.
+        for (const code of codes) {
+            if (byIsrc.size) await wait(1000);
+            const text = `Checked ${byIsrc.size} of ${codes.length} ISRCs`;
+            say(`${text}...`);
+            byIsrc.set(code, await getIsrcRecordings(code, (attempt, why) => {
+                const reason = typeof why === 'number' ? `MusicBrainz is busy (${why})` : 'no answer from MusicBrainz';
+                say(`${text}: ${reason}, try ${attempt + 1}...`);
+            }));
         }
 
         const matched = [];
