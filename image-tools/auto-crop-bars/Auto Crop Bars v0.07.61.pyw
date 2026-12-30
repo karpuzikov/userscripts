@@ -21,7 +21,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.60"
+VERSION = "0.07.61"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -647,6 +647,9 @@ def edgeTurn(rgb, lines):
             continue
         length, across = (width, height) if index < 2 else (height, width)
         first, last = np.flatnonzero(line > 0.5)[[0, -1]]
+        if last - first + 1 < EDGE_LINE_LONG * TIGHT_PARTS:
+            debugNote(f"the {SIDE_NAMES[index]} edge of the paper shows at a corner only: not levelled by")
+            continue
         x0, x1 = ((place + 0.5) * length / TIGHT_PARTS for place in (first, last))
         y0, y1 = (across - line[place] if index % 2 else line[place] for place in (first, last))
         lean = float(np.degrees(np.arctan((y1 - y0) / (x1 - x0))))
@@ -662,6 +665,7 @@ def edgeTurn(rgb, lines):
     return Balanced(round(turn, 2)) if abs(np.tan(np.radians(turn))) * width >= EDGE_LINE_RISE else 0.0
 
 
+EDGE_LINE_LONG = 0.25   # of a side: a shorter piece is a worn corner
 EDGE_LINE_DEEP = 2      # px of lid outside the paper's edge before it is a line to level by
 EDGE_LINE_RISE = 3      # px it must rise from one side of the picture to the other to be worth a turn
 
@@ -898,6 +902,27 @@ def fitSideLine(depth, rows, floor=None):
     return float(slope), int(keep.sum())
 
 
+PRINT_BEYOND = 0.1           # share of a side
+EDGE_UNBROKEN = 0.6          # share of an edge's own length that must show it: a row of letters is full of gaps
+
+
+def printBeyond(depth, rows, slope):
+    """Whether the straight line at slope among a side's depths lies inside the artwork: print beyond it runs right
+    to the border, where an item's own edge would have nothing but lid; or it is a row of letters, gaps between them."""
+    x = np.arange(len(depth))
+    deep = np.nan_to_num(depth)
+    offsets = np.sort((deep - slope * x)[deep > rows * EDGE_RIM + 1])
+    reach = max(2, len(offsets) // 4)
+    tight = int((offsets[reach:] - offsets[:-reach]).argmin()) if len(offsets) > reach else 0
+    line = float(np.median(offsets[tight:tight + reach])) + slope * x
+    on = np.flatnonzero(np.abs(deep - line) <= 2.5)
+    if len(on) > 20:
+        first, last = np.percentile(on, (2, 98))
+        if len(on) < EDGE_UNBROKEN * (last - first + 1):
+            return True
+    return bool(np.mean((np.nan_to_num(depth, nan=rows) <= rows * EDGE_RIM + 1) & (line > SCAN_MARGIN + rows * EDGE_RIM)) > PRINT_BEYOND)
+
+
 def measureTiltFromEdges(rgb, background):
     """(rotation, skew) that makes the item's edges level and upright, or None without straight edges."""
     checkStop()
@@ -906,6 +931,9 @@ def measureTiltFromEdges(rgb, background):
         depth = edgeDepths(side, background)
         runsOff = runsOff or np.mean(depth == 0) > 0.6
         fit = fitSideLine(depth, side.shape[0])
+        if fit and printBeyond(depth, side.shape[0], fit[0]):
+            debugNote(f"{SIDE_NAMES[len(lines)]}: a straight line inside the artwork, not the item's edge")
+            fit = None
         lines.append((sign * float(np.degrees(np.arctan(fit[0]))), fit[1] / side.shape[1]) if fit else None)
     found = [line for line in lines if line]
     if runsOff and len(found) == 1 and found[0][1] < EDGE_TRUSTED_TOP:
@@ -1114,7 +1142,8 @@ foreach ($file in Get-ChildItem -LiteralPath $env:ACB_OCR_FOLDER -Filter *.png) 
     $bitmap = Wait-Op ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
     $r = Wait-Op ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
     $text = ($r.Lines | ForEach-Object { $_.Words } | ForEach-Object { "$($_.Text)@$([int]($_.BoundingRect.X + $_.BoundingRect.Width / 2))" }) -join ' '
-    [Console]::Out.WriteLine("$($file.BaseName)`t$($r.TextAngle)`t$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text)))")
+    $places = ($r.Lines | ForEach-Object { ($_.Words | ForEach-Object { $b = $_.BoundingRect; "$([int]$b.X),$([int]$b.Y),$([int]$b.Width),$([int]$b.Height)" }) -join ' ' }) -join '|'
+    [Console]::Out.WriteLine("$($file.BaseName)`t$($r.TextAngle)`t$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text)))`t$places")
     $stream.Dispose()
 }
 """
@@ -1212,8 +1241,9 @@ def checkStop():
         raise StopRequested()
 
 
-def recogniseText(images):
-    """{name: (text angle or None, [(word, centre x)])} from Windows' own text recognition."""
+def recogniseText(images, places=False):
+    """{name: (text angle or None, [(word, centre x)])} from Windows' own text recognition; with places, {name: the
+    lines of text, each a list of its words' (x, y, width, height)}."""
     with tempfile.TemporaryDirectory() as folder:
         for name, image in images:
             Image.fromarray(image).save(os.path.join(folder, f"{name}.png"), compress_level=1)
@@ -1242,7 +1272,10 @@ def recogniseText(images):
     found = {}
     for line in answer.splitlines():
         parts = line.split("\t")
-        if len(parts) != 3:
+        if len(parts) != 4:
+            continue
+        if places:
+            found[parts[0]] = [[tuple(map(int, word.split(","))) for word in row.split(" ")] for row in parts[3].split("|") if row]
             continue
         words = [word.rsplit("@", 1) for word in base64.b64decode(parts[2]).decode("utf-8", "replace").split(" ") if "@" in word]
         found[parts[0]] = (float(parts[1].replace(",", ".")) if parts[1] else None,
@@ -1254,6 +1287,143 @@ def isReadable(word):
     if set(word) <= set("01689OoIlHNSXZsxz"):  # reads the same upside down, so it says nothing about which way is up
         return False
     return bool(re.fullmatch(r"\d{4,}|[A-Z]{3,}|[A-Z]?[a-z]{2,}", word))
+
+
+TEXT_LETTERS = 8         # letters standing on straight rows before text is believed
+TEXT_AGREE = 0.2         # degrees: rows of print this alike lean together
+TEXT_SHARE = 0.6         # of all that was read must lean together
+TEXT_LONG = 0.06         # of the page's width: the longest row must be at least so long
+
+
+def textRows(rgb, places):
+    """[(line, lean, weight, letters)] of the rows of text: each line lies under the feet of the row's letters,
+    found to a fraction of a pixel. places: the words of each row, from recogniseText."""
+    rows = []
+    for words in places:
+        x, y, w, h = np.array(words).T
+        rows.append([x.min(), y.min(), (x + w).max(), (y + h).max(), float(np.median(h))])
+    rows.sort()
+    joined = True
+    while joined:  # wide gaps between words or letters part a row
+        joined = False
+        for first in range(len(rows)):
+            for second in range(len(rows)):
+                a, b = rows[first], rows[second]
+                least = min(a[4], b[4])
+                if (first != second and a[0] < b[0] and -least < b[0] - a[2] < 3 * least and max(a[4], b[4]) < 1.5 * least
+                        and min(a[3], b[3]) - max(a[1], b[1]) > 0.7 * least):
+                    rows[first] = [a[0], min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]), (a[4] + b[4]) / 2]
+                    del rows[second]
+                    joined = True
+                    break
+            if joined:
+                break
+    read = []
+    for x0, y0, x1, y1, tall in rows:
+        checkStop()
+        around = max(4, int(tall * 0.5))
+        left, top = max(0, x0 - around), max(0, y0 - around)
+        part = rgb[top:y1 + around, left:x1 + around]
+        soft = cv2.GaussianBlur(part, (0, 0), max(0.8, tall / 25)).astype(np.float32)
+        ink = np.abs(soft - np.median(soft.reshape(-1, 3), axis=0)).max(2)
+        half, mask = cv2.threshold(np.clip(ink, 0, 255).astype(np.uint8), 0, 255, cv2.THRESH_OTSU)
+        count, labels, shapes, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        feet = []
+        for number in range(1, count):
+            x, y, w, h, _ = shapes[number]
+            if not tall * 0.45 <= h <= tall * 1.6 or w > tall * 3 or y == 0 or y + h == len(part):
+                continue
+            low = (labels[y + h - max(1, h // 12):y + h, x:x + w] == number).any(0)
+            start = max(0, y + h - 4)
+            fade = np.sort(ink[start:y + h + 4][:, x + np.flatnonzero(low)], axis=1)
+            fade = fade[:, -max(1, fade.shape[1] // 2):].mean(1)
+            ends = np.flatnonzero((fade[:-1] >= half) & (fade[1:] < half))
+            foot = start + ends[-1] + (fade[ends[-1]] - half) / (fade[ends[-1]] - fade[ends[-1] + 1]) if len(ends) else y + h - 1
+            feet.append((left + x + w / 2, top + foot))
+        if len(feet) < 4:
+            continue
+        x, y = np.array(feet).T
+        first, second = np.nonzero(x[None] - x[:, None] >= tall * 3)
+        slopes = (y[second] - y[first]) / np.maximum(x[second] - x[first], 1)
+        near = np.abs(slopes) < np.tan(np.radians(TILT_MAX_DEGREES))
+        first, slopes = first[near], slopes[near]
+        if not len(slopes):
+            continue
+        # letters with tails, commas and strangers stand elsewhere: the line that most letters stand on
+        on = np.abs(y[None] - y[first][:, None] - slopes[:, None] * (x[None] - x[first][:, None])) <= max(1.0, tall * 0.05)
+        on = on[int((on.sum(1) - np.abs(slopes)).argmax())]
+        if on.sum() < max(4, 0.5 * len(x)):
+            continue
+        slope, foot = np.polyfit(x[on], y[on], 1)
+        length = float(np.ptp(x[on]))
+        spread = max(0.3, float((y[on] - slope * x[on] - foot).std()))
+        ends = x[on].min(), x[on].max()
+        read.append((tuple(float(v) for v in (ends[0], foot + slope * ends[0], ends[1], foot + slope * ends[1])),
+                     float(np.degrees(np.arctan(slope))), (length / spread) ** 2, int(on.sum())))
+    return read
+
+
+def textLean(rows, width):
+    """(lean, lines) that the rows of text agree on, or None."""
+    if not rows:
+        return None
+    leans, weights = np.array([row[1] for row in rows]), np.array([row[2] for row in rows])
+    order = np.argsort(leans)
+    total = np.cumsum(weights[order])
+    middle = leans[order][np.searchsorted(total, total[-1] / 2)]
+    alike = np.abs(leans - middle) <= TEXT_AGREE
+    longest = max(row[0][2] - row[0][0] for row, same in zip(rows, alike) if same)
+    if (weights[alike].sum() < TEXT_SHARE * weights.sum() or longest < TEXT_LONG * width
+            or sum(row[3] for row, same in zip(rows, alike) if same) < TEXT_LETTERS):
+        return None
+    kept = sorted((row for row, same in zip(rows, alike) if same), key=lambda row: -row[2])
+    return float(np.average(leans[alike], weights=weights[alike])), [row[0] for row in kept]
+
+
+def textTurns(rgb):
+    """What the rows of text say: [(name of the page, (lean, lines) or None)], one entry for a single page and two
+    for a spread. Text that lies on its side is read as well."""
+    height, width = rgb.shape[:2]
+    scale = min(1.0, WORK_SIDE / max(height, width))
+    small = cv2.resize(rgb, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else rgb
+    halves = [("left page", 0, width / 2), ("right page", width / 2, width)] if width > height * 1.5 else [("", 0, width)]
+    for turns in ((0,), (1, 2, 3)):
+        found = recogniseText([(str(quarter), np.ascontiguousarray(np.rot90(small, quarter))) for quarter in turns], places=True)
+        best = None
+        for quarter in turns:
+            rows = textRows(np.ascontiguousarray(np.rot90(rgb, quarter)), [
+                [tuple(round(value / scale) for value in word) for word in row] for row in found.get(str(quarter), [])])
+            back = {0: lambda x, y: (x, y), 1: lambda x, y: (width - 1 - y, x),
+                    2: lambda x, y: (width - 1 - x, height - 1 - y), 3: lambda x, y: (y, height - 1 - x)}[quarter]
+            rows = [((*back(*line[:2]), *back(*line[2:])), *rest) for line, *rest in rows]
+            told = []
+            for name, first, last in halves:
+                own = [row for row in rows if first <= (row[0][0] + row[0][2]) / 2 < last]
+                if quarter % 2:  # rows that run up the page are measured along it
+                    level = [((line[1], 0, line[3], 0) if line[1] < line[3] else (line[3], 0, line[1], 0), *rest) for line, *rest in own]
+                    lean = textLean(level, height)
+                    lean = lean and (lean[0], [row[0] for row in own if abs(row[1] - lean[0]) <= TEXT_AGREE])
+                else:
+                    level = [((min(line[0], line[2]), 0, max(line[0], line[2]), 0), *rest) for line, *rest in own]
+                    lean = textLean(level, last - first)
+                    lean = lean and (lean[0], [row[0] for row in sorted(own, key=lambda row: -row[2])
+                                               if abs(row[1] - lean[0]) <= TEXT_AGREE])
+                told.append((name, lean))
+            size = sum(row[2] for row in rows) if any(lean for _, lean in told) else 0
+            if size and (best is None or size > best[0]):
+                best = size, told
+        if best:
+            for name, lean in best[1]:
+                if lean:
+                    debugNote(f"{len(lean[1])} rows of text{' on the ' + name if name else ''} lean {lean[0]:.3f}")
+            return best[1]
+    return [(name, None) for name, *_ in halves]
+
+
+def textGuide(told):
+    """levelBy's lines for textTurns: the longest rows of each page."""
+    return [(f"a row of text on the {name}" if name else "a row of text", line)
+            for name, lean in told if lean for line in lean[1][:3]]
 
 
 def printEnds(strip, column, around):
@@ -2810,17 +2980,25 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
         tilt = measureTiltFromEdges(work, background) if background else None
         if background and not tilt:
             tilt = leaningSides(work, background)
-        angle, skew = tilt if tilt else (measureTilt(work), 0.0)
+        told = textTurns(rgb) if scanned and not tilt and edge is None else None
+        angle, skew = tilt if tilt else (0.0 if scanned else measureTilt(work), 0.0)
         if tilt:
             edges = getattr(STOP_LOCAL, "guide", None)  # found on the small copy
             levelBy(lambda: [(name, moved(line, 1 / scale)) for name, line in edges()])
-        else:
+        elif told:
+            leans = [lean[0] for _, lean in told if lean]
+            if leans:  # pages that lean apart are turned one by one later on
+                angle = sum(leans) / len(leans)
+                levelBy(lambda: textGuide(told))
+            else:
+                debugNote("no edge of the paper and no text to level by: lines in the artwork are not asked")
+        elif not scanned:
             tilted = angle
             levelBy(lambda: named("a straight line in the print", bothPages(rgb, lambda first, last: moved(
                 straightLine(work[:, round(first * scale):round(last * scale)], tilted), 1 / scale))))
-        debugNote(f"tilt {angle:.2f}, skew {skew:.2f}, measured from the {'item edges' if tilt else 'printed lines'}")
+        debugNote(f"tilt {angle:.2f}, skew {skew:.2f}, measured from the {'item edges' if tilt else 'text' if scanned else 'printed lines'}")
         rows, columns = work.shape[:2]
-        if columns > rows * 1.5:
+        if columns > rows * 1.5 and not scanned:
             pages = measureTilt(work[:, :columns // 2]), measureTilt(work[:, columns // 2:])
             debugNote(f"wide picture: left page tilt {pages[0]:.2f}, right page tilt {pages[1]:.2f}")
             if abs(pages[0] - pages[1]) > SPREAD_DISAGREE:
@@ -2835,20 +3013,6 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
                 debugNote("neither page leans by itself: the whole picture is not turned")
         angle = round(angle, 2) if abs(angle) >= TILT_MIN_APPLIED or skew else 0.0
         skew = round(skew, 2)
-        if scanned and not tilt and abs(angle) < 0.8:  # the small copy is coarse: full size settles a slight tilt
-            fine = measureFineTilt(rgb)
-            if any(fine):
-                angle, skew = fine
-                levelBy(lambda: named("a straight line in the print", bothPages(
-                    rgb, lambda first, last: straightLine(rgb[:, first:last], fine[0]))))
-                debugNote(f"tilt {angle:.2f}, skew {skew:.2f}, measured at full size")
-        if scanned and not background and not angle:
-            angle = measureInkTilt(rgb)
-            if angle:
-                inked = angle
-                angle = pagesTurn(rgb, inked)
-                levelBy(lambda: named("a line in the print", bothPages(rgb, lambda first, last: levelLines(rgb[:, first:last], inked))))
-                debugNote(f"tilt {angle:.2f}, measured from the rows of print")
     if edge is not None:  # level only
         angle, skew = float(edge), 0.0
         edgeTurn(rgb, lines)  # the debug picture shows the edge again, not what was read since
@@ -3411,7 +3575,7 @@ PAGE_TURNS = [0.0, 0.0]  # what the last levelPages turned its two pages by
 FOLD_FADE = 0.08        # share of a spread's width over which the slide at the fold dies out
 
 
-def levelPages(pixels):
+def levelPages(pixels, scanned=False):
     checkStop()
     """A spread whose two pages lie at different angles. Each page is turned by itself about the fold, cut
     at its own measured edges and set level with the other by the print that crosses the fold. None when
@@ -3422,8 +3586,12 @@ def levelPages(pixels):
     scale = min(1.0, WORK_SIDE / width)
     work = cv2.resize(pixels, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else pixels
     fold = width // 2
-    printed = [measureTilt(work[:, :work.shape[1] // 2, :3]), measureTilt(work[:, work.shape[1] // 2:, :3])]
-    debugNote(f"two-page check: left page tilt {printed[0]:.2f}, right page tilt {printed[1]:.2f} by the print")
+    told = textTurns(np.ascontiguousarray(pixels[..., :3])) if scanned else [("", None)] * 2
+    if scanned:
+        printed = [round(lean[0], 2) if lean else 0.0 for _, lean in told]
+    else:
+        printed = [measureTilt(work[:, :work.shape[1] // 2, :3]), measureTilt(work[:, work.shape[1] // 2:, :3])]
+    debugNote(f"two-page check: left page tilt {printed[0]:.2f}, right page tilt {printed[1]:.2f} by the {'text' if scanned else 'print'}")
     gray = cv2.cvtColor(pixels, cv2.COLOR_RGB2GRAY)
     booklet = BOOKLET_SHAPE[0] <= width / height <= BOOKLET_SHAPE[1]
     reach = max(8, round(height * 0.012))
@@ -3435,7 +3603,7 @@ def levelPages(pixels):
         signs = (1, -1, -1 if number == 0 else 1)
         seen = [(sign * line[0], line[1]) for sign, line in zip(signs, found) if line and line[0] is not None]
         angle = printed[number]
-        if abs(angle) < 0.2 and seen:  # no long print to go by: the lines along the border tell the slant
+        if abs(angle) < 0.2 and seen and not told[number][1]:  # no long print to go by: the lines along the border tell the slant
             angle = sum(slant * weight for slant, weight in seen) / sum(weight for _, weight in seen)
             guides.append((number, None, found))
         elif abs(angle) > PAGE_ALONE_TILT and not seen and abs(printed[1 - number]) < 0.2:
@@ -3477,7 +3645,9 @@ def levelPages(pixels):
             shown = []
             for number, tilt, borders in guides:
                 page, start = ("left", "right")[number], number * middle
-                if tilt:
+                if told[number][1]:
+                    shown += textGuide(told[number:number + 1])
+                elif tilt:
                     half = work.shape[1] // 2
                     shown.append((f"a straight line on the {page} page", moved(
                         straightLine(work[:, number * half:(number + 1) * half, :3], tilt), 1 / scale, number * half / scale)))
@@ -4011,7 +4181,7 @@ def processPicture(upright, scanned, level, crop):
     result = upright.crop(box) if box != (0, 0, *upright.size) else upright
     booklet = BOOKLET_SHAPE[0] <= result.width / result.height <= BOOKLET_SHAPE[1]
     if level and (booklet or not scanned and not angle and not skew) and result.mode in {"RGB", "RGBA"}:
-        pages = levelPages(np.asarray(result))
+        pages = levelPages(np.asarray(result), scanned)
         if pages is not None and angle and not skew and not crop and all(abs(angle + turn) < TILT_MIN_APPLIED
                                                                          for turn in PAGE_TURNS):
             # the pages' own turns only undo the turn of the whole picture: the print was level all along,
@@ -4019,7 +4189,7 @@ def processPicture(upright, scanned, level, crop):
             debugNote(f"the pages' turns undo the whole picture's {angle}: the picture stays as it is")
             box = (0, 0, *unturned.size)
             result, changed = unturned, False
-            pages = levelPages(np.asarray(unturned)) if unturned.mode in {"RGB", "RGBA"} else None
+            pages = levelPages(np.asarray(unturned), scanned) if unturned.mode in {"RGB", "RGBA"} else None
         if pages is not None:
             result, changed = Image.fromarray(pages), True
     if level and scanned and not isinstance(paper, DiscFill):
