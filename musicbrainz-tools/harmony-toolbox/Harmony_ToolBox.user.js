@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Harmony ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.15
+// @version      1.0.16
 // @description  Combines Harmony ISRC copying and one-click MusicBrainz external-ID linking.
 // @author       karpuzikov
 // @license      MIT
@@ -85,7 +85,7 @@ const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
 (() => {
     'use strict';
 
-    const CURRENT_VERSION = '1.0.15';
+    const CURRENT_VERSION = '1.0.16';
     const CHECK_KEY = 'harmony-toolbox-self-update-check-v1';
     const CHECK_INTERVAL = 10 * 60 * 1000;
     const META_API =
@@ -1324,9 +1324,28 @@ const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
     }
 })();
 
+// Harmony's own code redraws the import form shortly after the page loads and
+// drops everything added before that. Its inputs carry data-fresh-key until the
+// redraw is done, so wait for that before changing the form.
+const harmonyImportForm = new Promise(resolve => {
+    const SELECTOR = 'form[action*="musicbrainz.org/release/add"]';
+    if (!document.querySelector(SELECTOR)) return;
+    const check = () => {
+        const form = document.querySelector(SELECTOR);
+        if (!form || form.querySelector('[data-fresh-key]')) return;
+        observer.disconnect();
+        resolve(form);
+    };
+    const observer = new MutationObserver(check);
+    observer.observe(document.body, {
+        childList: true, subtree: true, attributes: true, attributeFilter: ['data-fresh-key'],
+    });
+    check();
+});
+
 // Import YYYY-01-01 release dates as just the year: 1 January is almost always
 // a placeholder from the store, not the real release day.
-(() => {
+(async () => {
     'use strict';
     const SCRIPT = 'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/harmony-toolbox';
 
@@ -1350,27 +1369,25 @@ const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
         return changed;
     }
 
-    for (const form of document.querySelectorAll('form[action*="musicbrainz.org/release/add"]')) {
-        const changed = yearOnly(form);
-        if (!changed.length) continue;
-        // Say so next to the import button, inline.
-        const button = form.querySelector('button[type="submit"], input[type="submit"]');
-        const hint = document.createElement('small');
-        hint.textContent = ` Date will be imported as ${changed.join(', ')} only.`;
-        hint.title = '1 January is usually a placeholder, so month and day are left out.';
-        (button || form).after(hint);
-    }
+    const form = await harmonyImportForm;
+    const changed = yearOnly(form);
+    if (!changed.length) return;
+    // Say so next to the import button, inline.
+    const button = form.querySelector('button[type="submit"], input[type="submit"]');
+    const hint = document.createElement('small');
+    hint.textContent = ` Date will be imported as ${changed.join(', ')} only.`;
+    hint.title = '1 January is usually a placeholder, so month and day are left out.';
+    (button || form).after(hint);
 })();
 
 // Prefill existing recordings by ISRC. Harmony already shows each track's ISRC
 // as a musicbrainz.org/isrc/ link; look the recordings up and add
 // mediums.M.track.T.recording to the import form when the match is safe.
-(() => {
+(async () => {
     'use strict';
     const SCRIPT = 'https://github.com/karpuzikov/userscripts/tree/main/musicbrainz-tools/harmony-toolbox';
     const MAX_DIFFERENCE_MS = 7000;
-    const form = document.querySelector('form[action*="musicbrainz.org/release/add"]');
-    if (!form) return;
+    const form = await harmonyImportForm;
 
     const normalizeTitle = value => String(value ?? '').normalize('NFKC')
         .replace(/[\u2018\u2019\u02bc]/g, "'").replace(/[\u2010-\u2015\u2212]/g, '-')
@@ -1465,7 +1482,9 @@ const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
     // Inline status after the import button, like the date hint.
     const button = form.querySelector('button[type="submit"], input[type="submit"]');
     const status = document.createElement('small');
-    (button || form).after(status);
+    const waitText = document.createElement('small');
+    waitText.setAttribute('role', 'status');
+    (button || form).after(status, waitText);
     const say = (text, title = '') => { status.textContent = ` ${text}`; status.title = title; };
 
     const log = (...args) => console.log('[Harmony ToolBox] ISRC recordings:', ...args);
@@ -1475,25 +1494,33 @@ const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
     // away (a later submit would be blocked as a popup) and send the form into
     // it once the recordings are in.
     let done = false;
-    let waiting = false;
+    let importTab = null;
+    let importTarget = '';
     form.addEventListener('submit', event => {
         if (done) return;
         event.preventDefault();
-        if (waiting) return;
-        waiting = true;
-        const target = `harmony-toolbox-import-${Date.now()}`;
-        window.open('about:blank', target);
-        say('Still matching recordings by ISRC; the MusicBrainz tab fills in when it is done.');
-        const timer = setInterval(() => {
-            if (!done) return;
-            clearInterval(timer);
-            const original = form.target;
-            form.target = target;
-            HTMLFormElement.prototype.submit.call(form);
-            form.target = original;
-            waiting = false;
-        }, 300);
+        // Pressing Import again reopens the tab if it was closed or blocked.
+        if (!importTab || importTab.closed) {
+            importTarget = `harmony-toolbox-import-${Date.now()}`;
+            importTab = window.open('about:blank', importTarget);
+        }
+        waitText.textContent = importTab
+            ? ' Import starts when matched.'
+            : ' New tab blocked: press Import again when matched.';
     });
+    function sendWaitingImport() {
+        const wasPressed = Boolean(importTarget);
+        waitText.textContent = '';
+        if (!wasPressed) return;
+        if (!importTab || importTab.closed) {
+            waitText.textContent = ' Ready: press Import again.';
+            return;
+        }
+        const original = form.target;
+        form.target = importTarget;
+        HTMLFormElement.prototype.submit.call(form);
+        form.target = original;
+    }
 
     (async () => {
         // A search finds up to 25 ISRCs at once instead of one request per ISRC.
@@ -1546,7 +1573,7 @@ const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
     })().catch(error => {
         log('failed', error);
         say(`Recording lookup by ISRC failed: ${error.message}. Tracks will be imported as new recordings.`);
-    }).finally(() => { done = true; log('done'); });
+    }).finally(() => { done = true; log('done'); sendWaitingImport(); });
 })();
 
 // Tidal covers for Enhanced Cover Art Uploads (ECAU): its "+ Add Cover Art"
