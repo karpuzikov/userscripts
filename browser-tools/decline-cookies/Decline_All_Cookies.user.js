@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Decline All Cookies
 // @namespace    karpuzikov
-// @version      1.2.5
+// @version      1.2.6
 // @description  Automatically rejects cookie/consent banners (known CMPs + generic text matching). No UI.
 // @match        *://*/*
 // @exclude      https://challenges.cloudflare.com/*
@@ -26,7 +26,8 @@
     '.osano-cm-denyAll', '.osano-cm-deny', '#cc-deny', '.cc-deny', '.cc-btn.cc-dismiss.cc-deny',
     '#cookie-law-info-bar .cli_action_button.wt-cli-reject-btn', '.wt-cli-reject-btn',
     '.iubenda-cs-reject-btn', '#iubenda-cs-banner .iubenda-cs-reject-btn',
-    '[data-cookiefirst-action="reject"]', '.cookie-consent__reject', '#reject-cookies', '.cookiesplus-reject'
+    '[data-cookiefirst-action="reject"]', '.cookie-consent__reject', '#reject-cookies', '.cookiesplus-reject',
+    '[data-role="reject-rodo"]'
   ];
 
   const REJECT_RE = new RegExp('^(' + [
@@ -34,7 +35,7 @@
     'only (necessary|essential|required)( cookies)?', 'necessary (cookies )?only', 'essential (cookies )?only',
     'use necessary cookies only', 'continue without accepting', 'no,? thanks', 'disagree', 'i do not accept',
     'do not accept', "don'?t accept", 'opt[- ]out( of all)?',
-    'отклонить( все)?', 'отказаться( от всех)?', 'только необходимые( cookie| файлы cookie)?', 'не принимать', 'не согласен',
+    'отклонить( все)?', 'отказаться( от всех)?', 'только необходимые( cookie| файлы cookie)?', 'не принимать', 'не согласен', 'nie zgadzam się',
     'alle ablehnen', 'ablehnen', 'nur notwendige( cookies)?', 'nur erforderliche( cookies)?',
     'tout refuser', 'refuser( tout)?', 'continuer sans accepter',
     'rechazar( todo| todas)?( las)?( cookies)?', 'solo necesarias', 'rifiuta( tutti)?', 'rifiuta tutto',
