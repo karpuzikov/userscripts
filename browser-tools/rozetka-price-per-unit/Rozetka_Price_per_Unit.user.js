@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Price Per Unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.15.3
+// @version      0.15.4
 // @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki, Sinsay, Reserved, Cropp, House and New Yorker catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
@@ -263,7 +263,7 @@
         #${PRICE_PER_UNIT_INPUT_ID}-units > div { display: inline-flex; align-items: center; gap: 4px; }
         #${PRICE_PER_UNIT_INPUT_ID}-units { gap: 8px; }
         #${PRICE_PER_UNIT_INPUT_ID}-units:empty { display: none; }
-        #${PRICE_PER_UNIT_INPUT_ID}-units button { min-width: var(--ppu-height, 32px); padding: 0 8px; cursor: pointer; }
+        #${PRICE_PER_UNIT_INPUT_ID}-units button { min-width: var(--ppu-height, 32px); padding: 0 8px; cursor: pointer; text-box: trim-both cap alphabetic; }
         #${PRICE_PER_UNIT_INPUT_ID}-units button[aria-pressed="true"] { border-color: currentColor; font-weight: 600; }
         #${PRICE_PER_UNIT_INPUT_ID}-units button:focus-visible { outline: 1px solid currentColor; outline-offset: 1px; }
         /* The badge reads as the shop's own small print under the price. */
