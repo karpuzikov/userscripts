@@ -20,6 +20,12 @@ test('reads quantities in the typed unit, multipacks and counted words', () => {
 
 test('an X inside a model name is not a multipack multiplier', () => {
   assert.equal(quantity('SSD диск SANDISK SN850X 4TB M.2 2280 NVMe', 'TB'), 4);
+  assert.equal(quantity('SSD диск SANDISK Optimus GX PRO 850X 4TB M.2 2280', 'TB'), 4);
+  assert.equal(quantity('SSD диск SANDISK Optimus GX PRO 850X 2TB M.2 2280', 'TB'), 2);
+  assert.equal(quantity('SSD диск SANDISK Optimus GX PRO 850X 1TB M.2 2280', 'GB'), 1000);
+  assert.equal(quantity('Вода 6х 1,5 л', 'л'), 9);
+  assert.equal(quantity('Вода 6 х 1,5 л', 'л'), 9);
+  assert.equal(quantity('Вода 6 шт. по 1,5 л', 'л'), 9);
   assert.equal(quantity('SSD диск Apacer AS350X 256GB 2.5" SATAIII', 'GB'), 256);
   assert.equal(quantity('Apacer AS340X 240GB 2.5" SATAIII', 'GB'), 240);
   assert.equal(quantity('SSD диск Apacer AS2280P4X 256GB NVMe', 'GB'), 256);

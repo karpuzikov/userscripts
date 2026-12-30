@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Price Per Unit
 // @namespace    https://rozetka.com.ua/
-// @version      0.15.2
+// @version      0.15.3
 // @description  Shows the price per unit you choose (GB, л, кг, шт, рулон...) under every Rozetka, EVA, Brain, LC Waikiki, Sinsay, Reserved, Cropp, House and New Yorker catalog price and sorts by it.
 // @match        https://*.rozetka.com.ua/*
 // @match        https://rozetka.com.ua/*
@@ -35,7 +35,8 @@
     const NUMBER_PATTERN = '(\\d+(?:[.,]\\d+)?)';
     const NOT_PART_OF_WORD_BEFORE = '(?<![\\p{L}\\d.,])';
     const NOT_PART_OF_WORD_AFTER = '(?![\\p{L}])';
-    const MULTIPLIER_BEFORE_PATTERN = /(?<![\p{L}\d.,])(\d+)\s*(?:шт\.?|pcs)?\s*(?:[xх×*]|шт\.?\s*по)\s*$/iu;
+    // "2x16", "2 х 16", "6 шт х 1,5", "6 шт по". A 3+ digit number glued to an X and then a space is a model name (850X 4TB).
+    const MULTIPLIER_BEFORE_PATTERN = /(?<![\p{L}\d.,])(\d+)(?:\s*(?:шт\.?|pcs)\s*[xх×*]\s*|\s+[xх×*]\s*|(?<=(?<!\d)\d{1,2})[xх×*]\s*|[xх×*]|\s*шт\.?\s*по\s*)$/iu;
     const MULTIPLIER_AFTER_PATTERN = /^\s*(?:[xх×*]\s*(\d+)|(\d+)\s*(?:шт|pcs))/iu;
     // "Набір пива 12 банок ... 0,5 л": a pack count elsewhere in the title.
     const PACK_COUNT_ANYWHERE_PATTERN = /(?<![\p{L}\d.,])(\d+)\s*(?:шт|pcs|бан\p{L}*|пляш\p{L}*|пач\p{L}*|рул\p{L}*)/iu;
