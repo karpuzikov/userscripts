@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Harmony ToolBox
 // @namespace    https://github.com/karpuzikov/userscripts
-// @version      1.0.18
+// @version      1.0.19
 // @description  Combines Harmony ISRC copying and one-click MusicBrainz external-ID linking.
 // @author       karpuzikov
 // @license      MIT
@@ -86,7 +86,7 @@ const GM_xmlhttpRequest = __mbtbNativeGm ? __mbtbRetryGm : undefined;
 (() => {
     'use strict';
 
-    const CURRENT_VERSION = '1.0.18';
+    const CURRENT_VERSION = '1.0.19';
     const CHECK_KEY = 'harmony-toolbox-self-update-check-v1';
     const CHECK_INTERVAL = 10 * 60 * 1000;
     const META_API =
@@ -1549,11 +1549,11 @@ const harmonyImportForm = new Promise(resolve => {
     (async () => {
         const codes = [...new Set(tracks.map(t => t.isrc))];
         const byIsrc = new Map();
-        // Look up each track's own ISRC link, one per second, and keep every
+        // Look up each track's own ISRC link, 1.2 s apart, and keep every
         // answer. The search could do it in one request, but its data is older
         // than the links and it is the first thing turned away when busy.
         for (const code of codes) {
-            if (byIsrc.size) await wait(1000);
+            if (byIsrc.size) await wait(1200);
             const text = `Checked ${byIsrc.size} of ${codes.length} ISRCs`;
             say(`${text}...`);
             byIsrc.set(code, await getIsrcRecordings(code, (attempt, why) => {
