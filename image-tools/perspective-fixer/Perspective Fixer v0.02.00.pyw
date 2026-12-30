@@ -4,32 +4,38 @@ from __future__ import annotations
 
 import ctypes
 import datetime as dt
+import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import traceback
+import urllib.request
 import uuid
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 PRODUCT = "Perspective Fixer"
 REQUIRED_PACKAGES = {"numpy": "numpy", "cv2": "opencv-python-headless", "PIL": "Pillow",
                      "pillow_heif": "pillow-heif", "PySide6": "PySide6"}
 
 
-def installMissingPackages():
-    missing = [package for module, package in REQUIRED_PACKAGES.items() if importlib.util.find_spec(module) is None]
-    if not missing:
-        return
+def installPackages(packages, *options):
     console = Path(sys.executable).with_name("python.exe")        # its own window, so the progress is visible
-    result = subprocess.run([str(console), "-m", "pip", "install", "--disable-pip-version-check", *missing],
+    result = subprocess.run([str(console), "-m", "pip", "install", "--disable-pip-version-check", *options, *packages],
                             creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
     importlib.invalidate_caches()
-    if result.returncode != 0:
+    return result.returncode == 0
+
+
+def installMissingPackages():
+    missing = [package for module, package in REQUIRED_PACKAGES.items() if importlib.util.find_spec(module) is None]
+    if missing and not installPackages(missing):
         ctypes.windll.user32.MessageBoxW(None, "Could not install: " + ", ".join(missing)
                                          + "\n\nCheck the internet connection and start again.", PRODUCT, 0x10)
         sys.exit(1)
@@ -43,10 +49,10 @@ import pillow_heif  # noqa: E402
 from PIL import Image, ImageOps  # noqa: E402
 from PySide6.QtCore import (QObject, QPointF, QRectF, QRunnable, QSize, QStandardPaths, Qt, QThreadPool,  # noqa: E402
                             Signal)
-from PySide6.QtGui import (QColor, QImage, QKeySequence, QPainter, QPalette, QPen, QPolygonF, QShortcut)  # noqa: E402
+from PySide6.QtGui import (QActionGroup, QColor, QImage, QKeySequence, QPainter, QPalette, QPen, QPolygonF, QShortcut)  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout, QLabel,  # noqa: E402
-                               QMainWindow, QMessageBox, QPushButton, QSizePolicy, QSplitter, QStyle,
-                               QStyleOptionSpinBox, QVBoxLayout, QWidget)
+                               QMainWindow, QMenu, QMessageBox, QPushButton, QSizePolicy, QSplitter, QStyle,
+                               QStyleOptionButton, QStyleOptionSpinBox, QStylePainter, QVBoxLayout, QWidget)
 
 Image.MAX_IMAGE_PIXELS = None
 pillow_heif.register_heif_opener()
@@ -383,14 +389,308 @@ def freePath(path):
     return candidate
 
 
-def startEdit(image):
-    """(edit, whether the corners were found)"""
-    corners = findCorners(image)
+def startEdit(image, finder=None, keepCase=True):
+    """(edit, whether the corners were found, objects the AI saw)"""
+    objects = finder.findObjects(image) if finder else []
+    corners = placeCorners(image, objects[0], keepCase) if objects else None
+    if corners is None:
+        corners, objects = findCorners(image), []
     if corners is not None and isValidOutline(corners):
-        return Edit(corners), True
+        return Edit(corners), True, objects
     height, width = image.shape[:2]
     box = np.array([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]) * [width, height]
-    return Edit(box), False
+    return Edit(box), False, objects
+
+
+# ---------------------------------------------------------------- local AI (Segment Anything 2.1)
+# The AI says where whole objects are, roughly; the edge finder above then places the corners exactly.
+
+AI_SIDE = 1024                   # the network always sees a square of this size
+AI_BATCH = 16
+AI_GRID = 12                     # points asked per direction when looking for all objects
+AI_MIN_SURE = 0.6                # the network's own confidence in an outline...
+AI_SURE_FILL = 0.95              # ...not needed when the shape is this close to four-sided
+AI_MIN_FILL = 0.88               # how well the object must agree with a four-sided outline
+
+
+def overlapShare(first, second):
+    """Shared area divided by each one's own area."""
+    shared = cv2.intersectConvexConvex(np.float32(first), np.float32(second))[0]
+    return shared / max(outlineArea(first), 1), shared / max(outlineArea(second), 1)
+
+
+def orderCorners(corners):
+    """Clockwise, starting with the corner nearest the top left."""
+    away = corners - corners.mean(0)
+    corners = corners[np.argsort(np.arctan2(away[:, 1], away[:, 0]))]
+    return np.roll(corners, -int(np.argmin(corners.sum(1))), 0)
+
+
+def fitFourSides(mask, shape):
+    """(share of agreement, corners) of the four-sided outline that follows a contour's straight stretches.
+    A finger over an edge or a cup touching it makes a bump, and bumps have no straight stretch."""
+    points = shape.reshape(-1, 2).astype(float)
+    around = len(points)
+    simple = cv2.approxPolyDP(shape, 0.004 * cv2.arcLength(shape, True), True).reshape(-1, 2).astype(float)
+    if len(simple) < 4:
+        return None
+    vector = np.roll(simple, -1, 0) - simple
+    length = np.hypot(*vector.T)
+    lines = []                                                     # normal x, normal y, distance, length
+    for k in np.argsort(-length)[:9]:
+        if length[k] < 0.03 * around:
+            break
+        normal = np.array([vector[k][1], -vector[k][0]]) / length[k]
+        distance = normal @ (simple[k] + vector[k] / 2)
+        if all(normal @ other[:2] < 0.985 or abs(distance - other[2]) > 8 for other in lines):
+            lines.append((*normal, distance))
+    if len(lines) < 4:
+        return None
+    lines = np.array(lines)
+    if cv2.contourArea(shape, True) < 0:                           # normals must point outwards
+        lines = -lines
+    sample = points[::max(1, around // 240)]
+    gaps = np.abs(sample @ lines[:, :2].T - lines[:, 2])           # sample x line
+    area, best = cv2.contourArea(shape), None
+    for four in itertools.combinations(range(len(lines)), 4):
+        sides = lines[list(four)]
+        sides = sides[np.argsort(np.arctan2(sides[:, 1], sides[:, 0]))]
+        following = sides[[1, 2, 3, 0]]
+        cross = sides[:, 0] * following[:, 1] - sides[:, 1] * following[:, 0]
+        if np.abs(cross).min() < 0.3:
+            continue
+        corners = np.c_[(sides[:, 2] * following[:, 1] - following[:, 2] * sides[:, 1]) / cross,
+                        (sides[:, 0] * following[:, 2] - following[:, 0] * sides[:, 2]) / cross]
+        if not isValidOutline(corners):
+            corners = corners[::-1]
+            if not isValidOutline(corners):
+                continue
+        support = (gaps[:, list(four)].min(1) < 5).mean()
+        size = outlineArea(corners)
+        score = support * min(size, area) / max(size, area)
+        if best is None or score > best[0]:
+            best = score, corners
+    if best is None:
+        return None
+    # Each side again through all contour points on it, then the agreement in area.
+    corners, final = best[1], []
+    for k in range(4):
+        start, along = corners[k], corners[(k + 1) % 4] - corners[k]
+        reach = np.linalg.norm(along)
+        along = along / reach
+        offset = (points - start) @ [along[1], -along[0]]
+        place = (points - start) @ along
+        near = points[(np.abs(offset) < 5) & (place > 0.03 * reach) & (place < 0.97 * reach)]
+        if len(near) < 10:
+            return None
+        dx, dy, x, y = cv2.fitLine(np.float32(near[::3]), cv2.DIST_L1, 0, 0.01, 0.01).ravel()
+        final.append(np.cross([x, y, 1.0], [x + dx, y + dy, 1.0]))
+    crossings = np.cross(np.roll(final, 1, 0), final)
+    if np.abs(crossings[:, 2]).min() < 0.1:                        # two sides in a row are parallel
+        return None
+    corners = crossings[:, :2] / crossings[:, 2:]
+    if not isValidOutline(corners):
+        return None
+    outline = np.zeros_like(mask)
+    cv2.fillConvexPoly(outline, corners.round().astype(np.int32), 1)
+    # The mask itself, not its contour: a table around an object has a hole and must not count as full.
+    shared = cv2.countNonZero(mask & outline)
+    return shared / max(cv2.countNonZero(mask) + outlineArea(corners) - shared, 1), corners
+
+
+class ObjectFinder:
+    def __init__(self, folder):
+        if str(runtimeFolder()) not in sys.path:
+            sys.path.insert(0, str(runtimeFolder()))
+        import onnxruntime
+        onnxruntime.set_default_logger_severity(3)
+        options = onnxruntime.SessionOptions()
+        options.enable_mem_pattern = False                         # required by DirectML
+        wanted = [name for name in ("DmlExecutionProvider", "CPUExecutionProvider")
+                  if name in onnxruntime.get_available_providers()]
+
+        def load(providers):
+            return [onnxruntime.InferenceSession(str(folder / name), options, providers=providers)
+                    for name in ("vision_encoder.onnx", "prompt_encoder_mask_decoder.onnx")]
+        try:
+            self.encoder, self.decoder = load(wanted)
+        except Exception:                                          # no usable graphics card: the processor does it
+            writeErrorLog(traceback.format_exc())
+            self.encoder, self.decoder = load(["CPUExecutionProvider"])
+        self.image = self.features = None
+
+    def look(self, image):
+        if image is self.image:
+            return
+        square = cv2.resize(image, (AI_SIDE, AI_SIDE), interpolation=cv2.INTER_AREA)
+        pixels = cv2.cvtColor(square, cv2.COLOR_BGR2RGB).astype(np.float32) / 255
+        pixels = (pixels - np.float32([0.485, 0.456, 0.406])) / np.float32([0.229, 0.224, 0.225])
+        found = self.encoder.run(None, {"pixel_values": pixels.transpose(2, 0, 1)[None]})
+        self.image, self.features = image, {f"image_embeddings.{k}": value for k, value in enumerate(found)}
+
+    def ask(self, points=None, boxes=None):
+        """Outlines [(sureness, corners)] for points or boxes given as shares (0-1) of the picture."""
+        prompts, answers, seen = points if points is not None else boxes, [], set()
+        for start in range(0, len(prompts), AI_BATCH):
+            part = np.float32(prompts[start:start + AI_BATCH]) * AI_SIDE
+            count = len(part)
+            isPoint = points is not None
+            features = {name: np.repeat(value, count, 0) for name, value in self.features.items()}
+            sure, masks, _ = self.decoder.run(None, {
+                "input_points": part.reshape(count, 1, 1, 2) if isPoint else np.zeros((count, 1, 0, 2), np.float32),
+                "input_labels": np.ones((count, 1, int(isPoint)), np.int64),
+                "input_boxes": np.zeros((count, 0, 4), np.float32) if isPoint else part.reshape(count, 1, 4), **features})
+            for confidence, mask in zip(sure.reshape(-1), masks.reshape(-1, *masks.shape[-2:])):
+                inside = mask > 0                                  # neighbouring points give the same shape
+                key = tuple((np.r_[inside[::8].sum(1), inside[:, ::8].sum(0)] // 6).tolist())
+                if key in seen:
+                    continue
+                seen.add(key)
+                outline = self.outlineOf(mask)
+                if outline and (confidence >= AI_MIN_SURE or outline[0] >= AI_SURE_FILL):
+                    answers.append((outline[0] * (0.6 + 0.4 * float(confidence)), outline[1]))
+        return answers
+
+    def outlineOf(self, mask):
+        if not 0.01 < (mask > 0).mean() < 0.98:
+            return None
+        big = (cv2.resize(mask, (AI_SIDE, AI_SIDE), interpolation=cv2.INTER_LINEAR) > 0).astype(np.uint8)
+        # Along most of two borders of the picture: this is the table or wall, not an object.
+        if sum(line.mean() > 0.5 for line in (big[8], big[-9], big[:, 8], big[:, -9])) >= 2:
+            return None
+        shape = max(cv2.findContours(big, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea)
+        fitted = fitFourSides(big, shape)
+        if fitted is None or fitted[0] < AI_MIN_FILL:
+            return None
+        fill, corners = fitted
+        height, width = self.image.shape[:2]
+        corners = orderCorners((corners + 0.5) * [width / AI_SIDE, height / AI_SIDE] - 0.5)
+        return (min(fill, 1.0), corners) if isValidOutline(corners) else None
+
+    def findObjects(self, image):
+        """Every separate four-sided object, the most likely one first: a list of the AI's answers for it,
+        each four corners, the most typical answer first."""
+        self.look(image)
+        steps = (np.arange(AI_GRID) + 0.5) / AI_GRID
+        answers = self.ask(points=np.stack(np.meshgrid(steps, steps), -1).reshape(-1, 2))
+        # An object that fills the picture is only seen in parts from points inside it: ask for the whole.
+        answers += self.ask(boxes=[[k, k, 1 - k, 1 - k] for k in (0.01, 0.015, 0.02, 0.025, 0.03, 0.035, 0.04, 0.05)])
+        answers.sort(key=lambda answer: -answer[0])
+        groups = []                                                # the same object seen from different points
+        for answer in answers:
+            group = next((group for group in groups if min(overlapShare(answer[1], group[0][1])) > 0.85), None)
+            if group is None:
+                groups.append([answer])
+            else:
+                group.append(answer)
+        distinct = []
+        for group in groups:                                       # the answer closest to all the others wins
+            every = np.array([corners for _, corners in group])
+            apart = np.abs(every[:, None] - every[None]).max((2, 3)).sum(1)
+            distinct.append((group[0][0], every[np.argsort(apart)]))
+
+        def hides(outer, inner):
+            """Whether inner is only a part of outer; not when outer is a poor answer few others support."""
+            return (outer is not inner and overlapShare(inner[1][0], outer[1][0])[0] > 0.85
+                    and outlineArea(outer[1][0]) > outlineArea(inner[1][0])
+                    and not (outer[0] < 0.92 * inner[0] and len(outer[1]) < len(inner[1])))
+        whole = [entry for entry in distinct if not any(hides(other, entry) for other in distinct)]
+        # A poor outline around a better one is the table or wall behind it.
+        whole = [entry for entry in whole if not any(
+            other is not entry and overlapShare(other[1][0], entry[1][0])[0] > 0.85
+            and outlineArea(other[1][0]) < outlineArea(entry[1][0]) and not hides(entry, other) for other in distinct)]
+        size = np.array(image.shape[1::-1])
+
+        def likely(entry):
+            offCentre = np.linalg.norm(entry[1][0].mean(0) / size - 0.5)
+            return entry[0] * outlineArea(entry[1][0]) ** 0.5 * (1 - 0.6 * offCentre)
+        def partsOf(entry):
+            """Things that touch, such as a CD and its obi, are also seen as one. If parts side by side
+            fill the outline, they can be chosen on their own too."""
+            parts = []
+            for part in sorted(distinct, key=lambda other: -outlineArea(other[1][0])):
+                if (part is not entry and overlapShare(part[1][0], entry[1][0])[0] > 0.85
+                        and outlineArea(part[1][0]) < 0.85 * outlineArea(entry[1][0])
+                        and all(max(overlapShare(part[1][0], other[1][0])) < 0.1 for other in parts)):
+                    parts.append(part)
+            parts = [part for part in parts if outlineArea(part[1][0]) > 0.1 * outlineArea(entry[1][0])]
+            filled = sum(outlineArea(part[1][0]) for part in parts)
+            return parts if len(parts) > 1 and filled > 0.8 * outlineArea(entry[1][0]) else []
+        found = [part[1] for entry in sorted(whole, key=likely, reverse=True) for part in (entry, *partsOf(entry))]
+
+        def isCutOff(corners):
+            """A whole side lies on the picture's border."""
+            onBorder = np.concatenate([corners < 0.005 * size, corners > 0.995 * size], 1)
+            return onBorder.sum(0).max() >= 2
+        return found[:1] + [answers for answers in found[1:] if not isCutOff(answers[0])]
+
+    def findAt(self, image, point):
+        """Outlines around a clicked point, the largest convincing one first."""
+        self.look(image)
+        share = np.array(point) / image.shape[1::-1]
+        answers = [(score, corners) for score, corners in self.ask(points=[share])
+                   if cv2.pointPolygonTest(np.float32(corners), [float(v) for v in point], False) >= 0]
+        return [corners[None] for score, corners in sorted(answers, key=lambda answer: -answer[0] * outlineArea(answer[1]) ** 0.25)]
+
+
+SNAP_ROOM = 0.10                 # surroundings kept around an object while its corners are placed
+CASE_REACH = 0.012              # the AI's corners are at most this far off (share of the object)
+CASE_LOSS = 0.008                # a side that cuts off more than this of the case is put back
+PRINT_REACH = 0.13               # a print sits at most this far inside its case
+
+
+def widenOutline(inner, outer, allowed):
+    """inner, but with the sides of outer where inner cuts off more than allowed: an edge next to
+    the border of a clear case is often the easier one to see."""
+    inset = measureInset(outer, inner)
+    lines = []
+    for k, places in enumerate(((1, 3), (2, 4), (5, 7), (0, 6))):  # top, right, bottom, left
+        source = outer if inset[list(places)].mean() > allowed else inner
+        lines.append(np.cross([*source[k], 1.0], [*source[(k + 1) % 4], 1.0]))
+    crossings = np.cross(np.roll(lines, 1, 0), lines)
+    return crossings[:, :2] / crossings[:, 2:]
+
+
+def placeCorners(image, answers, keepCase):
+    """Exact corners from the AI's rough answers: of the whole object, or of the print inside its case.
+    None if there is nothing to see."""
+    rough = answers[0]
+    lengths = [np.linalg.norm(rough[(k + 1) % 4] - rough[k]) for k in range(4)]
+    width, height = max(lengths[0], lengths[2]), max(lengths[1], lengths[3])
+    scale = min(1.0, 800 / max(width, height))
+    width, height = width * scale, height * scale
+    room = SNAP_ROOM * max(width, height)
+    box = np.float32([[room, room], [room + width, room], [room + width, room + height], [room, room + height]])
+    straight = cv2.getPerspectiveTransform(np.float32(rough), box)
+    # Seen straight and alone, the object is much easier than in the whole photo.
+    view = cv2.warpPerspective(image, straight, (round(width + 2 * room), round(height + 2 * room)),
+                               flags=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    if view.std((0, 1)).max() < 3:                                 # one even colour: the AI saw something in nothing
+        return None
+    chosen, outlines, side = box.astype(float), findOutlines(view), max(width, height)
+    scores, _, corners = outlines or (np.zeros(1), None, chosen[None])
+    inset = measureInset(chosen, corners) / side
+    if keepCase:
+        # Clear plastic has several edges side by side and each answer follows others of them, so a
+        # side may agree with any answer; of the outlines left, the one holding more of the case wins.
+        seen = cv2.perspectiveTransform(np.float32(answers), straight).astype(float)
+        off = np.min([np.abs(measureInset(answer, corners)) for answer in seen], 0) / side
+        fits = off.max(1) < CASE_REACH
+        value = scores - 12 * off.mean(1) - 8 * inset.mean(1)
+    else:
+        fits = (inset.min(1) > -0.03) & (inset.max(1) < PRINT_REACH)
+        value = scores
+    best = int(np.argmax(np.where(fits, value, -9)))
+    if fits[best] and scores[best] > 0.3:
+        chosen = corners[best]
+        if keepCase:
+            chosen = widenOutline(chosen, box.astype(float), CASE_LOSS * side)
+        else:
+            chosen = chooseOutlines((scores[fits], outlines[1][fits], corners[fits]))
+    corners = cv2.perspectiveTransform(np.float32(chosen)[None], np.linalg.inv(straight))[0].astype(float)
+    limit = np.array(image.shape[1::-1]) - 1
+    refined = refineCorners(image, np.clip(corners, 0, limit))
+    return refined if isValidOutline(refined) else np.clip(corners, 0, limit)
 
 
 # ---------------------------------------------------------------- app data
@@ -419,6 +719,76 @@ def writeErrorLog(text):
     path.write_text(f"{PRODUCT} {VERSION}\n{text}", encoding="utf-8")
 
 
+# Name in the menu: (folder, revision on Hugging Face, {file: (bytes, SHA-256)})
+AI_MODELS = {
+    "AI small": ("small", "e0218acf80c8609ba2c7e53ef9666927653193fa", {
+        "vision_encoder.onnx": (467440, "aacf1f7137bb6fffcf6bf166abcfabe28f57a76059254f3fb611c4a64a208119"),
+        "vision_encoder.onnx_data": (162476288, "260fd1f0a34e72a3dc79a739e563b4facc0ba75504818b433a1f808e66637456"),
+        "prompt_encoder_mask_decoder.onnx": (213114, "079c59b261f723ff5c6a125e69b0170a957b21c58738c28d2b0394ecd0587d7f"),
+        "prompt_encoder_mask_decoder.onnx_data": (20958208, "f9e59a584ab8ced21fa812c211bc01084204db1c9e92a5ef4fb3a49972b4e864")}),
+    "AI large": ("base-plus", "d5b7de42af8e81934c516f391925cc7aad95f507", {
+        "vision_encoder.onnx": (702836, "6fd992cf796e6ad5a29f3b92a127f2ce33f7f320d63c8b3f02bf3775f5f692f4"),
+        "vision_encoder.onnx_data": (305746496, "f8a5f1b14d02eb7ed3b3576ad6774b8ebcfef6cc20674d5f316d6144c60a08a5"),
+        "prompt_encoder_mask_decoder.onnx": (213114, "f39eeec20243ed1c8f2cd013812e77813d937ddbc800fa4bc703761adc7e63cd"),
+        "prompt_encoder_mask_decoder.onnx_data": (20958208, "445cd3f72a218815db10e336f4f1c46a6eb2713a0160a85af5365134607f32a7")})}
+AI_RUNTIME = "onnxruntime-directml==1.24.4"                     # works with every graphics card
+
+
+class Stopped(Exception):
+    pass
+
+
+def runtimeFolder():
+    """The app's own copy: another onnxruntime in the same Python may not reach the graphics card,
+    and replacing it could break other programs."""
+    return dataFolder() / "runtime"
+
+
+def modelFolder(name):
+    return dataFolder() / "models" / f"sam2.1-{AI_MODELS[name][0]}"
+
+
+def modelSize(name):
+    return sum(size for size, _ in AI_MODELS[name][2].values())
+
+
+def isModelReady(name):
+    """Files get their final name only after their checksum was right, so name and size are enough here."""
+    paths = [(modelFolder(name) / file, size) for file, (size, _) in AI_MODELS[name][2].items()]
+    return (runtimeFolder() / "onnxruntime" / "__init__.py").is_file() and all(
+        path.is_file() and path.stat().st_size == size for path, size in paths)
+
+
+def downloadModel(name, progress, stop):
+    folder, (kind, revision, files) = modelFolder(name), AI_MODELS[name]
+    folder.mkdir(parents=True, exist_ok=True)
+    received, total = 0, modelSize(name)
+    for file, (size, checksum) in files.items():
+        target = folder / file
+        if target.is_file() and target.stat().st_size == size:
+            received += size
+            continue
+        partial, digest = folder / (file + ".part"), hashlib.sha256()
+        address = f"https://huggingface.co/onnx-community/sam2.1-hiera-{kind}-ONNX/resolve/{revision}/onnx/{file}"
+        try:
+            with urllib.request.urlopen(address, timeout=30) as answer, open(partial, "wb") as output:
+                while block := answer.read(1 << 20):
+                    if stop.is_set():
+                        raise Stopped
+                    output.write(block)
+                    digest.update(block)
+                    received += len(block)
+                    progress(int(100 * received / total))
+            if digest.hexdigest() != checksum:
+                raise OSError("The downloaded file is damaged")
+            os.replace(partial, target)
+        finally:
+            partial.unlink(missing_ok=True)
+    if not (runtimeFolder() / "onnxruntime" / "__init__.py").is_file():
+        if not installPackages([AI_RUNTIME], "--no-deps", "--upgrade", "--target", str(runtimeFolder())):
+            raise OSError("The AI runtime could not be installed")
+
+
 class JobSignals(QObject):
     done = Signal(object, object)                                  # result, error
     progress = Signal(int)
@@ -434,6 +804,8 @@ class Job(QRunnable):
     def run(self):
         try:
             result, error = self.work(self.signals.progress.emit), None
+        except Stopped as problem:
+            result, error = None, problem
         except Exception as problem:
             result, error = None, problem
             writeErrorLog(traceback.format_exc())
@@ -464,6 +836,15 @@ QComboBox:focus, QDoubleSpinBox:focus {{ border-color: {INFO}; }}
 QComboBox:disabled, QDoubleSpinBox:disabled {{ color: #6B7480; }}
 QComboBox QAbstractItemView {{ background: {ELEVATED}; color: {TEXT}; border: 1px solid {BORDER};
                selection-background-color: {BORDER}; outline: 0; }}
+QPushButton::menu-indicator {{ image: none; width: 0; }}
+QPushButton#menu {{ padding: 0 28px 0 12px; text-align: left; }}
+QMenu {{ background: {ELEVATED}; color: {TEXT}; border: 1px solid {BORDER}; padding: 4px; }}
+QMenu::item {{ background: transparent; padding: 6px 16px 6px 8px; border-radius: 4px; }}
+QMenu::item:selected {{ background: {BORDER}; }}
+QMenu::item:disabled {{ color: {MUTED}; }}
+QMenu::separator {{ height: 1px; background: {BORDER}; margin: 4px 8px; }}
+QMenu::indicator {{ width: 14px; height: 14px; margin-left: 6px; border: 2px solid {MUTED}; border-radius: 9px; }}
+QMenu::indicator:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; }}
 QLabel#status {{ color: {MUTED}; }}
 QLabel#status[bad="true"] {{ color: {NEGATIVE}; }}
 QLabel#numbers {{ font-family: "JetBrains Mono", Consolas; color: {MUTED}; }}
@@ -500,6 +881,21 @@ class NumberBox(QDoubleSpinBox):
         for part, rise in ((QStyle.SubControl.SC_SpinBoxUp, 1), (QStyle.SubControl.SC_SpinBoxDown, -1)):
             middle = QRectF(self.style().subControlRect(QStyle.ComplexControl.CC_SpinBox, option, part, self)).center()
             painter.drawPolyline([middle + QPointF(-4, 2 * rise), middle + QPointF(0, -2 * rise), middle + QPointF(4, 2 * rise)])
+
+
+class MenuButton(QPushButton):
+    """Shows the current choice. Drawn as a plain button plus arrow: Qt ignores the padding of buttons with a menu."""
+
+    def paintEvent(self, event):
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        option.features &= ~QStyleOptionButton.ButtonFeature.HasMenu
+        painter = QStylePainter(self)
+        painter.drawControl(QStyle.ControlElement.CE_PushButton, option)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(BODY if self.isEnabled() else "#6B7480"), 1.5))
+        middle = QPointF(self.width() - 15, self.height() / 2)
+        painter.drawPolyline([middle + QPointF(-4, -2), middle + QPointF(0, 2), middle + QPointF(4, -2)])
 
 
 class ImageView(QWidget):
@@ -548,14 +944,18 @@ class ImageView(QWidget):
 
 
 class CornerView(ImageView):
-    """The photo with four corners. Drag one, or select it (click, Tab) and click or use the arrow keys."""
+    """The photo with four corners. Drag one, or select it (click, Tab) and click or use the arrow keys.
+    With the AI on, a click on another object chooses that one."""
     editStarted = Signal()
+    objectPicked = Signal(object)
     cornersMoved = Signal(object)
     GRAB, LOUPE, LOUPE_ZOOM = 22, 168, 4
 
     def __init__(self, hint, name):
         super().__init__(hint, name)
         self.corners, self.selected, self.dragOffset, self.full, self.adjusting = None, None, None, None, False
+        self.changing = False                                      # controls change, so focus moves are not the Tab key
+        self.others, self.picking, self.placing = [], False, False  # placing: the next click puts the selected corner
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
 
@@ -578,7 +978,7 @@ class CornerView(ImageView):
         return int(np.argmin(gaps)) if min(gaps) < self.GRAB else None
 
     def select(self, index, adjusting=False):
-        self.selected, self.adjusting = index, adjusting
+        self.selected, self.adjusting, self.placing = index, adjusting, index is not None
         self.setAccessibleDescription("" if index is None else f"{CORNER_NAMES[index]} corner selected")
         self.update()
 
@@ -594,13 +994,18 @@ class CornerView(ImageView):
         if self.corners is None or event.button() != Qt.MouseButton.LeftButton:
             return
         hit = self.cornerAt(event.position())
-        if hit is None and self.selected is None:
+        if hit is None and not self.placing:
+            self.select(None)
+            position = event.position()
+            if self.picking and self.pictureArea().contains(position):
+                self.objectPicked.emit(self.toImage(position))
             return
         self.editStarted.emit()
         self.adjusting = True
         if hit is None:                                            # click = put the selected corner here
             self.dragOffset = np.zeros(2)
             self.moveCorner(self.toImage(event.position()))
+            self.placing = False
         else:
             self.select(hit, True)
             self.dragOffset = self.corners[hit] - self.toImage(event.position())
@@ -611,8 +1016,11 @@ class CornerView(ImageView):
             return
         if self.dragOffset is not None:
             self.moveCorner(self.toImage(event.position()) + self.dragOffset)
+            self.placing = False                                   # it was dragged, so it is where it should be
         elif self.cornerAt(event.position()) is not None:
             self.setCursor(Qt.CursorShape.SizeAllCursor)
+        elif self.picking and not self.placing and self.pictureArea().contains(event.position()):
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
         else:
             self.unsetCursor()
 
@@ -621,7 +1029,7 @@ class CornerView(ImageView):
         self.update()
 
     def focusInEvent(self, event):
-        if self.corners is not None and event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason):
+        if self.corners is not None and not self.changing and event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason):
             self.select(0 if event.reason() == Qt.FocusReason.TabFocusReason else 3, True)
         super().focusInEvent(event)
 
@@ -630,7 +1038,7 @@ class CornerView(ImageView):
         super().focusOutEvent(event)
 
     def focusNextPrevChild(self, forward):
-        if self.corners is not None and self.selected is not None:
+        if self.corners is not None and self.selected is not None and not self.changing:
             following = self.selected + (1 if forward else -1)
             if 0 <= following < 4:
                 self.select(following, True)
@@ -653,6 +1061,12 @@ class CornerView(ImageView):
     def paintOver(self, painter, area):
         if self.corners is None:
             return
+        for outline in self.others:
+            shape = QPolygonF([self.toScreen(corner) for corner in outline])
+            for pen in (QPen(QColor(0, 0, 0, 170), 4), QPen(QColor(TEXT), 2, Qt.PenStyle.DashLine)):
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPolygon(shape)
         points = [self.toScreen(corner) for corner in self.corners]
         for colour, width in ((QColor(0, 0, 0, 170), 4), (QColor(INFO), 2)):
             painter.setPen(QPen(colour, width))
@@ -706,6 +1120,12 @@ class Photo:
     edit: Edit | None = None
     found: bool = True
     undo: list = field(default_factory=list)
+    objects: list = field(default_factory=list)                    # everything the AI saw in the photo
+
+    def currentObject(self):
+        """Index of the object the corners are on, or None."""
+        shares = [min(overlapShare(answers[0], self.edit.corners)) for answers in self.objects]
+        return int(np.argmax(shares)) if shares and max(shares) > 0.7 else None
 
 
 class MainWindow(QMainWindow):
@@ -714,6 +1134,11 @@ class MainWindow(QMainWindow):
         self.settings = readSettings()
         self.photos, self.index, self.image, self.profile, self.small = [], -1, None, None, None
         self.job, self.savedPath, self.busy = None, None, False
+        self.finder, self.finderName, self.stop, self.downloading = None, None, threading.Event(), False
+        self.detection = self.settings.get("detection", "Standard")
+        if self.detection not in AI_MODELS or not isModelReady(self.detection):
+            self.detection = "Standard"
+        self.keepCase = self.settings.get("keepCase", True)
         self.setWindowTitle(f"{PRODUCT} {VERSION}")
         self.setAcceptDrops(True)
         self.setMinimumHeight(480)                                 # the width limit follows the visible controls
@@ -724,6 +1149,9 @@ class MainWindow(QMainWindow):
         self.counter = QLabel(objectName="numbers")
         self.nextButton = self.makeButton("Next", lambda: self.goTo(self.index + 1), "PgDown", "Next photo")
         self.detectButton = self.makeButton("Find corners", self.detectAgain, "Ctrl+F", "Find the corners again")
+        self.detectionButton = self.makeDetectionMenu()
+        self.otherButton = self.makeButton("Other object", self.pickNext, "Ctrl+E", "Go to the next object in the photo")
+        self.stopButton = self.makeButton("Stop", self.stop.set, None, "Stop the download")
         self.undoButton = self.makeButton("Undo", self.undo, "Ctrl+Z", "Undo the last change")
         self.status = QLabel(objectName="status")
         self.showButton = self.makeButton("Show file", self.showSaved, None, "Show the saved picture in its folder")
@@ -751,13 +1179,15 @@ class MainWindow(QMainWindow):
         self.photoView = CornerView("Drop photos here", "Photo with corners")
         self.photoView.editStarted.connect(self.remember)
         self.photoView.cornersMoved.connect(lambda corners: self.apply(replace(self.photo.edit, corners=corners)))
+        self.photoView.objectPicked.connect(self.pickAt)
         self.flatView = ImageView("", "Flat picture")
 
         splitter = QSplitter()
         splitter.setHandleWidth(12)
         splitter.setChildrenCollapsible(False)
         splitter.addWidget(self.makePane([self.openButton, self.previousButton, self.counter, self.nextButton,
-                                          self.detectButton, self.undoButton, self.status, self.showButton, None], self.photoView))
+                                          self.detectButton, self.detectionButton, self.otherButton, self.undoButton,
+                                          self.status, self.stopButton, self.showButton, None], self.photoView))
         shapeLabel, marginLabel = QLabel("Shape"), QLabel("Margin")
         self.flatControls = [shapeLabel, self.shapeBox, marginLabel, self.marginBox, self.rotateButton, self.sizeLabel, self.saveButton]
         splitter.addWidget(self.makePane([shapeLabel, self.shapeBox, self.widthBox, self.timesLabel, self.heightBox, marginLabel,
@@ -780,6 +1210,25 @@ class MainWindow(QMainWindow):
         if shortcut:
             # A button's own shortcut acts 100 ms late, even if the button was disabled meanwhile.
             QShortcut(QKeySequence(shortcut), self, lambda: button.isVisible() and button.click())
+        return button
+
+    def makeDetectionMenu(self):
+        button, menu = MenuButton(self.detection, objectName="menu"), QMenu(self)
+        button.setAccessibleName("Detection")
+        button.setToolTip("How objects are found. AI copes with several objects and busy backgrounds; it runs on this PC.")
+        self.detectionActions, self.keepActions = {}, {}
+        for actions, choose, names in ((self.detectionActions, self.setDetection, ("Standard", *AI_MODELS)),
+                                       (self.keepActions, self.setKeep, ("Whole case", "Print only"))):
+            group = QActionGroup(self)
+            for name in names:
+                action = menu.addAction(name)
+                action.setCheckable(True)
+                action.triggered.connect(lambda _, name=name, choose=choose: choose(name))
+                group.addAction(action)
+                actions[name] = action
+            if actions is self.detectionActions:
+                menu.addSeparator()
+        button.setMenu(menu)
         return button
 
     def makeNumber(self, low, high, name):
@@ -827,7 +1276,9 @@ class MainWindow(QMainWindow):
     def refresh(self):
         """Buttons and fields follow the current photo; the ones that can do nothing are not shown."""
         onPhoto = self.photoView.hasFocus()
+        self.photoView.changing = True
         self.updateControls()
+        self.photoView.changing = False
         if self.photoView.hasFocus() and not onPhoto:              # a button that hides hands its focus to the photo
             self.detectButton.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -842,6 +1293,20 @@ class MainWindow(QMainWindow):
         self.nextButton.setEnabled(self.index < len(self.photos) - 1 and not self.busy)
         self.saveAllButton.setEnabled(not self.busy)
         self.detectButton.setVisible(ready)
+        useAi = self.detection in AI_MODELS
+        self.detectionButton.setText(self.detection)
+        self.detectionButton.setEnabled(not self.busy)
+        self.detectionActions[self.detection].setChecked(True)
+        self.keepActions["Whole case" if self.keepCase else "Print only"].setChecked(True)
+        for action in self.keepActions.values():
+            action.setEnabled(useAi)
+        current = self.photo.currentObject() if ready else None
+        others = [k for k in range(len(self.photo.objects)) if k != current] if ready else []
+        self.otherButton.setVisible(useAi and bool(others))
+        self.otherButton.setEnabled(not self.busy)
+        self.photoView.picking = useAi and ready
+        self.photoView.others = [self.photo.objects[k][0] for k in others] if useAi else []
+        self.stopButton.setVisible(self.downloading)
         self.undoButton.setVisible(ready and bool(self.photo.undo))
         self.showButton.setVisible(self.savedPath is not None)
         for control in self.flatControls:
@@ -963,8 +1428,16 @@ class MainWindow(QMainWindow):
 
         def work(_):
             image, profile = loadImage(photo.path)
-            edit, found = (photo.edit, photo.found) if photo.edit else startEdit(image)
-            return image, profile, shrinkImage(image, 1600), edit, found
+            failed = False
+            if photo.edit:
+                found = photo.edit, photo.found, photo.objects
+            else:
+                try:
+                    found = self.detect(image)
+                except Exception:                                  # the photo itself is fine, so show it
+                    writeErrorLog(traceback.format_exc())
+                    found, failed = startEdit(image), True
+            return image, profile, shrinkImage(image, 1600), failed, *found
 
         def finished(result, error):
             if error is not None:
@@ -973,10 +1446,124 @@ class MainWindow(QMainWindow):
                 self.say("")
                 self.refresh()
                 return
-            self.image, self.profile, self.small, photo.edit, photo.found = result
+            self.image, self.profile, self.small, failed, photo.edit, photo.found, photo.objects = result
             self.photoView.full = self.image
             self.photoView.show_(toQImage(self.small), QSize(self.image.shape[1], self.image.shape[0]))
-            self.say("" if photo.found else "No corners found, drag them")
+            self.sayFound()
+            if failed:
+                self.say("AI did not work, used Standard", True)
+            self.refresh()
+
+        self.start("Finding corners…", work, finished)
+
+    # ---- detection
+
+    def detect(self, image):
+        """Runs off the window's thread."""
+        if self.detection not in AI_MODELS:
+            return startEdit(image)
+        if self.finderName != self.detection:
+            self.finder = None                                     # frees the other model first
+            self.finder, self.finderName = ObjectFinder(modelFolder(self.detection)), self.detection
+        return startEdit(image, self.finder, self.keepCase)
+
+    def sayFound(self):
+        count = len(self.photo.objects) if self.detection in AI_MODELS else 0
+        self.say("No corners found, drag them" if not self.photo.found else f"{count} objects, click one" if count > 1 else "")
+
+    def setDetection(self, name):
+        if name == self.detection:
+            return
+        if name not in AI_MODELS or isModelReady(name):
+            self.useDetection(name)
+            return
+        self.refresh()                                             # the menu shows the old choice until it is ready
+        question = QMessageBox(QMessageBox.Icon.Question, name, f"Download {name} ({modelSize(name) / 1e6:.0f} MB)?", parent=self)
+        question.setInformativeText("SAM 2.1 by Meta, from Hugging Face. It is downloaded once and runs on this PC: "
+                                    "your photos stay here.")
+        download = question.addButton("Download", QMessageBox.ButtonRole.AcceptRole)
+        question.addButton(QMessageBox.StandardButton.Cancel)
+        question.setDefaultButton(download)
+        question.exec()
+        if question.clickedButton() is not download:
+            return
+
+        def finished(_, error):
+            self.downloading = False
+            if error is None:
+                self.say("")
+                self.useDetection(name)
+                return
+            stopped = isinstance(error, Stopped)
+            self.say("" if stopped else "Not downloaded", not stopped)
+            self.refresh()
+            if not stopped:
+                QMessageBox.warning(self, "Not downloaded", f"{error}.\nCheck the internet connection and choose {name} again.")
+
+        self.stop.clear()
+        self.downloading = True
+        self.start("Downloading 0 %", lambda progress: downloadModel(name, progress, self.stop), finished, "Downloading {} %")
+
+    def useDetection(self, name):
+        self.detection = self.settings["detection"] = name
+        self.refresh()
+        if self.photo and self.photo.edit:
+            self.detectAgain()
+
+    def setKeep(self, name):
+        if (name == "Whole case") == self.keepCase:
+            return
+        self.keepCase = self.settings["keepCase"] = name == "Whole case"
+        if self.photo and self.photo.edit:
+            current = self.photo.currentObject()
+            if current is None:
+                self.detectAgain()
+            else:
+                self.pick(current)
+
+    def pick(self, index):
+        self.placeOn(lambda: self.photo.objects[index])
+
+    def pickNext(self):
+        current = self.photo.currentObject()
+        self.pick(0 if current is None else (current + 1) % len(self.photo.objects))
+
+    def pickAt(self, point):
+        """A click on a listed object chooses it; elsewhere the AI is asked what is there."""
+        photo, current = self.photo, self.photo.currentObject()
+        hits = [k for k, answers in enumerate(photo.objects) if k != current
+                and cv2.pointPolygonTest(np.float32(answers[0]), [float(value) for value in point], False) >= 0]
+        if hits:
+            self.pick(min(hits, key=lambda k: outlineArea(photo.objects[k][0])))
+            return
+        image, corners = self.image, photo.edit.corners
+
+        def ask():
+            if self.finderName != self.detection:
+                self.detect(image)
+            return next((answers for answers in self.finder.findAt(image, point)
+                         if min(overlapShare(answers[0], corners)) < 0.8
+                         and outlineArea(answers[0]) > 0.04 * outlineArea(corners)), None)
+        self.placeOn(ask)
+
+    def placeOn(self, choose):
+        """Moves the corners to the object that choose() gives."""
+        image, photo = self.image, self.photo
+
+        def work(_):
+            answers = choose()
+            return answers, None if answers is None else placeCorners(image, answers, self.keepCase)
+
+        def finished(result, error):
+            answers, corners = result if error is None else (None, None)
+            if corners is None or not isValidOutline(corners):
+                self.say("Nothing found there" if error is None else "AI did not work", error is not None)
+            else:
+                if not any(known is answers for known in photo.objects):
+                    photo.objects.append(answers)
+                self.remember()
+                photo.edit, photo.found = replace(photo.edit, corners=corners), True
+                self.say("")
             self.refresh()
 
         self.start("Finding corners…", work, finished)
@@ -989,14 +1576,17 @@ class MainWindow(QMainWindow):
                 self.say("Could not find corners", True)
                 self.refresh()
                 return
-            edit, found = result
+            edit, found, photo.objects = result
             if found:
+                photo.found = True
                 self.remember()
                 photo.edit = replace(photo.edit, corners=edit.corners)
-            self.say("" if found else "No corners found, drag them")
+            self.say("No corners found, drag them")
+            if found:
+                self.sayFound()
             self.refresh()
 
-        self.start("Finding corners…", lambda _: startEdit(image), finished)
+        self.start("Finding corners…", lambda _: self.detect(image), finished)
 
     def save(self):
         source = self.photo.path
@@ -1034,7 +1624,7 @@ class MainWindow(QMainWindow):
                 try:
                     image, profile = loadImage(photo.path)
                     if photo.edit is None:
-                        photo.edit, photo.found = startEdit(image)
+                        photo.edit, photo.found, photo.objects = self.detect(image)
                     if not photo.found and not photo.undo:         # nobody has set these corners
                         unsure.append(photo)
                         continue
@@ -1074,6 +1664,7 @@ class MainWindow(QMainWindow):
             self.openPhotos([Path(url.toLocalFile()) for url in event.mimeData().urls()])
 
     def closeEvent(self, event):
+        self.stop.set()
         QThreadPool.globalInstance().waitForDone()
         self.settings["size"] = [self.width(), self.height()]
         writeSettings(self.settings)
