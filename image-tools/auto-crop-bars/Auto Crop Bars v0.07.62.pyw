@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import concurrent.futures
 import datetime as dt
+import hashlib
 import importlib.util
 import json
 import os
@@ -18,10 +19,11 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.61"
+VERSION = "0.07.62"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -1283,8 +1285,93 @@ def recogniseText(images, places=False):
     return found
 
 
+# ---------------------------------------------------------------- AI text finder (optional, off by default)
+# PaddleOCR's PP-OCRv6 small text detector (Apache 2.0), run by OpenCV on this computer. It says where rows of text
+# lie on pages where Windows reads none; textRows then measures them as it measures any other row.
+
+AI_TEXT = False              # set for each run by the window's "AI text"
+AI_MODEL_URL = ("https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/"
+                "28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx")
+AI_MODEL_SHA256 = "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"
+AI_PIXEL = 0.2               # how sure the model is of a pixel, and of a whole row: its own published settings
+AI_ROW = 0.45
+AI_WIDEN = 1.4
+AI_MEAN, AI_SPREAD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
+aiLock = threading.Lock()    # one network for all pictures in work: it answers one at a time
+aiNetwork = None
+
+
+def aiModelPath():
+    return findAutoCropBarsDataFolder() / "models" / "PP-OCRv6-small-text.onnx"
+
+
+def downloadAiModel(report, shouldStop):
+    """Fetches the model once. report(percent). A file that is not the expected one is never kept."""
+    path = aiModelPath()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_suffix(".part")
+    try:
+        digest, done = hashlib.sha256(), 0
+        with urllib.request.urlopen(AI_MODEL_URL, timeout=30) as answer, partial.open("wb") as file:
+            size = int(answer.headers.get("Content-Length") or 0)
+            while block := answer.read(1 << 17):
+                if shouldStop():
+                    raise StopRequested()
+                file.write(block)
+                digest.update(block)
+                done += len(block)
+                if size:
+                    report(done * 100 // size)
+        if digest.hexdigest() != AI_MODEL_SHA256:
+            raise OSError("the downloaded file is not complete")
+        partial.replace(path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def aiTextPlaces(images):
+    """The same answer as recogniseText(images, places=True), from the AI model."""
+    global aiNetwork
+    found = {}
+    for name, image in images:
+        checkStop()
+        height, width = image.shape[:2]
+        across, down = (max(32, round(side / 32) * 32) for side in (width, height))
+        ready = (cv2.resize(image, (across, down))[..., ::-1].astype(np.float32) / 255 - np.float32(AI_MEAN)) / np.float32(AI_SPREAD)
+        with aiLock:
+            if aiNetwork is None:
+                aiNetwork = cv2.dnn.readNetFromONNX(np.fromfile(aiModelPath(), np.uint8))
+            aiNetwork.setInput(ready.transpose(2, 0, 1)[None])
+            sure = aiNetwork.forward()[0, 0].copy()
+        rows = []
+        for outline in cv2.findContours((sure > AI_PIXEL).astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            centre, (long, short), turn = cv2.minAreaRect(outline)
+            if min(long, short) < 3:
+                continue
+            x, y, w, h = cv2.boundingRect(outline)
+            inside = np.zeros((h, w), np.uint8)
+            cv2.drawContours(inside, [outline - np.array((x, y))], -1, 1, -1)
+            if sure[y:y + h, x:x + w][inside > 0].mean() < AI_ROW:
+                continue
+            widen = long * short * AI_WIDEN / (long + short)  # the model marks only the core of a row
+            corners = cv2.boxPoints((centre, (long + widen, short + widen), turn)) * (width / across, height / down)
+            tall = min(np.linalg.norm(corners[0] - corners[1]), np.linalg.norm(corners[1] - corners[2]))
+            corners = corners[np.argsort(corners[:, 0])]
+            start, end = corners[:2].mean(0), corners[2:].mean(0)
+            if abs(end[1] - start[1]) > 0.2 * (end[0] - start[0]):  # runs up the page: read in another quarter turn
+                continue
+            count = max(1, int((end[0] - start[0]) / (4 * tall)))  # in pieces, as words: a leaning row is no tall box
+            points = [start + (end - start) * number / count for number in range(count + 1)]
+            rows.append([tuple(int(round(value)) for value in (max(0, a[0]), max(0, (a[1] + b[1] - tall) / 2), b[0] - a[0], tall))
+                         for a, b in zip(points, points[1:])])
+        found[name] = rows
+    return found
+
+
 def isReadable(word):
     if set(word) <= set("01689OoIlHNSXZsxz"):  # reads the same upside down, so it says nothing about which way is up
+        return False
+    if re.search("q(?!u)", word):  # no word of any language: Cyrillic seen upside down reads like that
         return False
     return bool(re.fullmatch(r"\d{4,}|[A-Z]{3,}|[A-Z]?[a-z]{2,}", word))
 
@@ -1382,13 +1469,24 @@ def textLean(rows, width):
 
 def textTurns(rgb):
     """What the rows of text say: [(name of the page, (lean, lines) or None)], one entry for a single page and two
-    for a spread. Text that lies on its side is read as well."""
+    for a spread. Text that lies on its side is read as well. With AI text on, the AI model is asked about the pages
+    where Windows reads no text to level by, and only about those."""
+    told = askText(rgb, lambda images: recogniseText(images, places=True), ((0,), (1, 2, 3)))
+    if AI_TEXT and not all(lean for _, lean in told):
+        debugNote("Windows reads no text to level by on every page: asking the AI model")
+        found = askText(rgb, aiTextPlaces, ((0,), (1,)))  # it sees rows, not which way up they are
+        told = [(name, lean or other) for (name, lean), (_, other) in zip(told, found)]
+    return told
+
+
+def askText(rgb, read, quarters):
+    """textTurns by one reader. quarters: the quarter turns to read at, each group only if the ones before said nothing."""
     height, width = rgb.shape[:2]
     scale = min(1.0, WORK_SIDE / max(height, width))
     small = cv2.resize(rgb, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else rgb
     halves = [("left page", 0, width / 2), ("right page", width / 2, width)] if width > height * 1.5 else [("", 0, width)]
-    for turns in ((0,), (1, 2, 3)):
-        found = recogniseText([(str(quarter), np.ascontiguousarray(np.rot90(small, quarter))) for quarter in turns], places=True)
+    for turns in quarters:
+        found = read([(str(quarter), np.ascontiguousarray(np.rot90(small, quarter))) for quarter in turns])
         best = None
         for quarter in turns:
             rows = textRows(np.ascontiguousarray(np.rot90(rgb, quarter)), [
@@ -4256,10 +4354,10 @@ MEGAPIXELS_AT_ONCE = 300         # decoded pictures held together; a larger one 
 
 
 def cropAutoCropBars(jobs, report, shouldStop, device=None, level=True, crop=True, split=False, active=None,
-                     debug=False, cropGaps=True):
+                     debug=False, cropGaps=True, aiText=False):
     """report(done, total, label, box_or_None_or_Exception); active([labels in work]). Returns the run log path."""
-    global CROP_GAPS
-    CROP_GAPS = cropGaps  # one run at a time
+    global CROP_GAPS, AI_TEXT
+    CROP_GAPS, AI_TEXT = cropGaps, aiText  # one run at a time
     logPath = createAutoCropBarsLogPath("run")
     run = uuid.uuid4().hex
     deviceLine = chooseWarpDevice(len(jobs))
@@ -4269,7 +4367,7 @@ def cropAutoCropBars(jobs, report, shouldStop, device=None, level=True, crop=Tru
     free, busy, done, abandoned = threading.Condition(), {}, [0], [False]
     started = time.perf_counter()
     with logPath.open("w", encoding="utf-8") as log:
-        log.write(f"{PRODUCT} v{VERSION}\nAuto-level: {level}  Crop: {crop}  Split: {split}\nImages: {len(jobs)}"
+        log.write(f"{PRODUCT} v{VERSION}\nAuto-level: {level}  Crop: {crop}  Split: {split}  AI text: {aiText}\nImages: {len(jobs)}"
                   f"  at once: {workers}\n{deviceLine}\n")
 
         def one(job):
@@ -4294,7 +4392,7 @@ def cropAutoCropBars(jobs, report, shouldStop, device=None, level=True, crop=Tru
                     with Image.open(source) as image:
                         record.note(f"{PRODUCT} v{VERSION}\n       {source}\n       {image.width}x{image.height}, "
                                     f"dpi {image.info.get('dpi')}, scan: {isScan(image)}\n       Auto-level: {level}"
-                                    f"  Crop: {crop}  Split: {split}  Replace: {destination == source}  Crop gaps: {cropGaps}"
+                                    f"  Crop: {crop}  Split: {split}  Replace: {destination == source}  Crop gaps: {cropGaps}  AI text: {aiText}"
                                     f"\n       {deviceLine}")
                     debugFile("original", source)
                 outcome = cropOneImage(source, destination, run, level, crop, split)
@@ -4451,9 +4549,9 @@ def runAutoCropBarsWindow(paths=()):
         chosen = Signal(str)
         working = Signal(list)
 
-        def __init__(self, paths, level, crop, replace, split, debug, cropGaps):
+        def __init__(self, paths, level, crop, replace, split, debug, cropGaps, aiText):
             super().__init__()
-            self.debug, self.cropGaps = debug, cropGaps
+            self.debug, self.cropGaps, self.aiText = debug, cropGaps, aiText
             self.paths, self.level, self.crop, self.replace, self.split = paths, level, crop, replace, split
             self.jobs = None
             self.stopRequested = False
@@ -4462,7 +4560,21 @@ def runAutoCropBarsWindow(paths=()):
         def run(self):
             self.logPath = cropAutoCropBars(self.jobs, self.progressed.emit, lambda: self.stopRequested,
                                             self.chosen.emit, self.level, self.crop, self.split, self.working.emit,
-                                            self.debug, self.cropGaps)
+                                            self.debug, self.cropGaps, self.aiText)
+
+    class ModelDownload(QThread):
+        progressed = Signal(int)
+
+        def __init__(self):
+            super().__init__()
+            self.stopRequested = False
+            self.error = None
+
+        def run(self):
+            try:
+                downloadAiModel(self.progressed.emit, lambda: self.stopRequested)
+            except (OSError, StopRequested) as error:
+                self.error = error
 
     def appIcon():
         """The program's own icon, drawn here so the program stays one file: a photo lying a little crooked,
@@ -4505,10 +4617,11 @@ def runAutoCropBarsWindow(paths=()):
             super().__init__()
             self.setWindowTitle(f"{PRODUCT} v{VERSION} - Under construction ⚠️")
             self.setWindowIcon(appIcon())
-            self.resize(1040, 560)
-            self.setMinimumSize(1040, 420)
+            self.resize(1200, 560)
+            self.setMinimumSize(1200, 420)  # the whole top row fits, Stop included
             self.setAcceptDrops(True)
             self.worker = None
+            self.download, self.waiting = None, None
             self.counts = {}
             canvas = QWidget()
             canvas.setObjectName("canvas")
@@ -4558,10 +4671,17 @@ def runAutoCropBarsWindow(paths=()):
             self.debugBox.setToolTip("Save every step as a picture, with a log, in a folder named after the image, "
                                      "beside it")
             self.debugBox.setChecked(settings.get("debug", False))
-            for box in (self.levelBox, self.cropBox, self.gapsBox, self.splitBox, self.replaceBox, self.debugBox):
+            self.aiBox = QCheckBox("AI text")
+            self.aiBox.setToolTip("Where Windows can't read any text to level by, let an AI model on this computer look "
+                                  "for it. Downloads 10 MB the first time; your pictures are never sent anywhere")
+            self.aiBox.setChecked(settings.get("aiText", False))
+            for box in (self.levelBox, self.aiBox, self.cropBox, self.gapsBox, self.splitBox, self.replaceBox, self.debugBox):
                 top.addWidget(box)
-            for box in (self.levelBox, self.cropBox, self.gapsBox, self.splitBox, self.debugBox):
+            for box in (self.levelBox, self.aiBox, self.cropBox, self.gapsBox, self.splitBox, self.debugBox):
                 box.toggled.connect(self.saveSettings)
+            self.levelBox.toggled.connect(self.aiBox.setEnabled)  # it only helps levelling
+            self.aiBox.setEnabled(self.levelBox.isChecked())
+            self.aiBox.toggled.connect(self.fetchModel)
             top.addWidget(self.undoButton)
             top.addWidget(self.stopButton)
             top.addWidget(self.chooseButton)
@@ -4591,6 +4711,41 @@ def runAutoCropBarsWindow(paths=()):
             layout.addWidget(self.activity, 1)
             self.setStyleSheet(STYLESHEET)
             self.undoButton.setEnabled(UndoBuffer().count() > 0)
+            self.fetchModel()
+
+        def fetchModel(self):
+            """Downloads the AI model when it is wanted and not here yet."""
+            if not self.aiBox.isChecked():
+                if self.download:
+                    self.download.stopRequested = True
+                return
+            if self.download or aiModelPath().is_file():
+                return
+            self.download = ModelDownload()
+            self.download.progressed.connect(self.showDownload)
+            self.download.finished.connect(self.onDownloaded)
+            self.showDownload(0)
+            self.download.start()
+
+        def showDownload(self, percent):
+            if not self.worker:
+                self.stage.setText(f"Downloading the AI model… {percent}%")
+
+        def onDownloaded(self):
+            error, self.download = self.download.error, None
+            waiting, self.waiting = self.waiting, None
+            if isinstance(error, StopRequested):
+                self.stage.setText("Drop images or folders here.")
+                self.fetchModel()  # ticked again meanwhile
+            elif error:
+                self.aiBox.setChecked(False)
+                self.stage.setText("The AI model could not be downloaded. Check the internet connection, then tick AI text again.")
+                self.stage.setToolTip(str(error))
+                return
+            else:
+                self.stage.setText("AI model ready. Drop images or folders here.")
+            if waiting:
+                self.start(waiting)
 
         def chooseFolder(self):
             folder = QFileDialog.getExistingDirectory(self, "Folder with screenshots")
@@ -4607,17 +4762,21 @@ def runAutoCropBarsWindow(paths=()):
         def saveSettings(self):
             writeSettings({"level": self.levelBox.isChecked(), "crop": self.cropBox.isChecked(),
                            "split": self.splitBox.isChecked(), "debug": self.debugBox.isChecked(),
-                           "gaps": self.gapsBox.isChecked()})
+                           "gaps": self.gapsBox.isChecked(), "aiText": self.aiBox.isChecked()})
 
         def setBusy(self, busy):
             for widget in (self.chooseButton, self.levelBox, self.cropBox, self.gapsBox, self.splitBox,
                            self.replaceBox, self.debugBox):
                 widget.setEnabled(not busy)
+            self.aiBox.setEnabled(not busy and self.levelBox.isChecked())
             self.undoButton.setEnabled(not busy and UndoBuffer().count() > 0)
             self.stopButton.setEnabled(busy)
             self.stopButton.setVisible(busy)
 
         def start(self, paths):
+            if self.download and self.aiBox.isChecked() and self.levelBox.isChecked():
+                self.waiting = paths  # begins by itself once the model is here
+                return
             level, crop, replace = self.levelBox.isChecked(), self.cropBox.isChecked(), self.replaceBox.isChecked()
             split = self.splitBox.isChecked()
             if not level and not crop and not split:
@@ -4644,7 +4803,7 @@ def runAutoCropBarsWindow(paths=()):
             self.logRow.setVisible(False)
             self.startedAt = dt.datetime.now()
             self.worker = CropWorker(paths, level, crop, replace, split, self.debugBox.isChecked(),
-                                     self.gapsBox.isChecked())
+                                     self.gapsBox.isChecked(), level and self.aiBox.isChecked())
             self.worker.jobs = jobs
             self.worker.progressed.connect(self.onProgress)
             self.worker.chosen.connect(self.showDevice)
@@ -4709,6 +4868,9 @@ def runAutoCropBarsWindow(paths=()):
             self.setBusy(False)
 
         def closeEvent(self, event):
+            if self.download:
+                self.download.stopRequested = True
+                self.download.wait()
             if self.worker:
                 self.worker.stopRequested = True
                 self.worker.wait()
