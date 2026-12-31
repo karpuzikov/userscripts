@@ -23,7 +23,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.64"
+VERSION = "0.07.65"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -522,6 +522,34 @@ def faintLine(side):
     return np.maximum(0, np.polyval(np.polyfit(along[seen], depth[seen], 1), along)) if seen.sum() >= TIGHT_SHOWN else fitted
 
 
+HIDDEN_STEP = 50        # how much darker than the pale strip print must be for the strip to show against it
+
+
+def hiddenLine(side):
+    """lidLine for a pale strip, such as the page under a cover, that shows only against the darker print: pale print
+    says nothing either way, but nearly all of the darker print must end on one straight line. None without one."""
+    band = side[:30, :, :3].astype(np.float32)
+    if len(band) < 30:
+        return None
+    rows = np.stack([np.median(part, axis=1) for part in np.array_split(band, TIGHT_PARTS, axis=1)]).min(2)
+    ink, peak = np.median(rows[:, 18:], axis=1), rows[:, :6].max(1)
+    told = ink < np.percentile(peak, 75) - HIDDEN_STEP
+    if told.sum() < TIGHT_SHOWN:
+        return None
+    pale = np.clip((rows[told] - ink[told, None]) / np.maximum(peak - ink, HIDDEN_STEP)[told, None], 0, 1)
+    last = np.array([seen[-1] if len(seen) else -1 for seen in map(np.flatnonzero, pale > 0.5)])
+    # the rows at the edge itself count for as much of a pixel as they are pale
+    depth = np.array([place + row[place] + row[place + 1] if place >= 0 else 0.0
+                      for place, row in zip(last, np.pad(pale, ((0, 0), (0, 1))))])
+    along = (np.arange(TIGHT_PARTS) + 0.5) / TIGHT_PARTS * side.shape[1]
+    fitted, slant, _ = fitLid(depth, along[told], along)
+    on = (depth > 0) & (np.abs(depth - fitted[told]) <= 1.5)
+    if (on.sum() < TIGHT_SHOWN or on.mean() < 0.85 or fitted[told].min() < 1 or fitted.max() < EDGE_LINE_DEEP
+            or fitted.max() > TIGHT_DEEPEST or abs(slant) >= 0.9):
+        return None
+    return np.maximum(0, np.polyval(np.polyfit(along[told][on], depth[on], 1), along))
+
+
 def lidLine(side):
     """Where the thin lid along a border ends, as its depth in px at TIGHT_PARTS places: a straight line that may
     run out of the picture. None when there is no lid; False when something is there that is no straight line."""
@@ -545,6 +573,8 @@ def lidLine(side):
             return fitted
         ragged = ragged or on.sum() >= TIGHT_PARTS * 0.5
     faint = faintLine(side)
+    if faint is None:
+        faint = hiddenLine(side)
     if faint is not None:
         return faint
     if ragged:
@@ -609,6 +639,13 @@ def tightBox(rgb, lines, angle):
         dark = (pieces[:5] - np.median(pieces[10:], axis=0)).min(2) <= -SHADOW_DROP
         shadow = np.nonzero(dark.mean(1) >= 0.6)[0]
         soft = max(soft, int(shadow.max()) + 1) if len(shadow) else soft
+        # the paper's pale cut edge, where darker print shows it
+        parts = np.stack([np.median(part, axis=1) for part in np.array_split(strip, min(TIGHT_PARTS, int(on.sum())), axis=1)], 1).min(2)
+        ink = np.median(parts[10:], axis=0)
+        shown = parts[0] - ink > HIDDEN_STEP
+        if shown.sum() >= TIGHT_PARTS * 0.1:
+            half = (parts[:5, shown] - ink[shown] > (parts[0] - ink)[shown] / 2).mean(1) >= 0.8
+            soft = max(soft, 5 if half.all() else int(half.argmin()))
         if line.max() <= 1.5:  # the scanner's own dark line, not the edge of paper
             soft = min(soft, 1)
         deep = line[on] + soft
