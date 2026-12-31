@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Decline All Cookies
 // @namespace    karpuzikov
-// @version      1.2.6
+// @version      1.2.7
 // @description  Automatically rejects cookie/consent banners (known CMPs + generic text matching). No UI.
 // @match        *://*/*
 // @exclude      https://challenges.cloudflare.com/*
@@ -27,7 +27,8 @@
     '#cookie-law-info-bar .cli_action_button.wt-cli-reject-btn', '.wt-cli-reject-btn',
     '.iubenda-cs-reject-btn', '#iubenda-cs-banner .iubenda-cs-reject-btn',
     '[data-cookiefirst-action="reject"]', '.cookie-consent__reject', '#reject-cookies', '.cookiesplus-reject',
-    '[data-role="reject-rodo"]'
+    '[data-role="reject-rodo"]',
+    '#cookieBannerWrapper .cbSecondaryCTA'
   ];
 
   const REJECT_RE = new RegExp('^(' + [
@@ -186,6 +187,9 @@
     // Sourcepoint (runs in its own iframe) with only Agree/Settings: open Settings, "Reject All" is there
     const spSettings = document.querySelector('button.sp_choice_type_12');
     if (spSettings && visible(spSettings) && clickEl(spSettings)) return;
+    // Banner with only OK/Customize: open Customize, "Accept only essential cookies" is there
+    const customize = document.querySelector('.js-customizeGlobalCookies');
+    if (customize && visible(customize) && clickEl(customize)) return;
     const buttons = 'button, a[role="button"], [role="button"], input[type="button"], input[type="submit"], a.btn, a';
     for (const el of document.querySelectorAll(buttons)) {
       if (el.dataset.dcDone || !visible(el)) continue;
