@@ -23,7 +23,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.63"
+VERSION = "0.07.64"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -1243,43 +1243,67 @@ def checkStop():
         raise StopRequested()
 
 
-def recogniseText(images, places=False):
-    """{name: (text angle or None, [(word, centre x)])} from Windows' own text recognition; with places, {name: the
-    lines of text, each a list of its words' (x, y, width, height)}."""
-    with tempfile.TemporaryDirectory() as folder:
-        for name, image in images:
-            Image.fromarray(image).save(os.path.join(folder, f"{name}.png"), compress_level=1)
+OCR_AT_ONCE = 4              # readers for one picture that is read at many turns
+OCR_SHARE = 8                # pictures worth starting one more reader for
+ocrReaders = threading.BoundedSemaphore(max(1, (os.cpu_count() or 2) // 2))  # for all pictures in work together
+
+
+def readFolder(folder, check):
+    """The lines one Windows text reader answers for the pictures in a folder."""
+    STOP_LOCAL.check = check  # this runs in a thread of its own
+    while not ocrReaders.acquire(timeout=0.2):
         checkStop()
-        try:
-            process = subprocess.Popen(
-                ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
-                 base64.b64encode(OCR_SCRIPT.encode("utf-16-le")).decode()],
-                env={**os.environ, "ACB_OCR_FOLDER": folder}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            waited = 0.0
-            while True:
-                try:
-                    output = process.communicate(timeout=0.2)[0]
-                    break
-                except subprocess.TimeoutExpired:
-                    waited += 0.2
-                    if waited >= 120 or stopPressed():
-                        process.kill()
-                        process.communicate()
-                        checkStop()
-                        return {}
-            answer = output.decode("ascii", "replace")
-        except (OSError, subprocess.SubprocessError):
-            return {}
+    try:
+        process = subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+             base64.b64encode(OCR_SCRIPT.encode("utf-16-le")).decode()],
+            env={**os.environ, "ACB_OCR_FOLDER": folder}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        waited = 0.0
+        while True:
+            try:
+                return process.communicate(timeout=0.2)[0].decode("ascii", "replace").splitlines()
+            except subprocess.TimeoutExpired:
+                waited += 0.2
+                if waited >= 120 or stopPressed():
+                    process.kill()
+                    process.communicate()
+                    checkStop()
+                    return []
+    except (OSError, subprocess.SubprocessError):
+        return []
+    finally:
+        ocrReaders.release()
+
+
+def recogniseText(images, places=False, named=False):
+    """{name: (text angle or None, [(word, centre x)])} from Windows' own text recognition; with places, {name: the
+    lines of text, each a list of its words' (x, y, width, height)}; with named, {name: [(word, (x, y, width, height))]}."""
+    images = list(images)
+    count = max(1, min(OCR_AT_ONCE, len(images) // OCR_SHARE))
+    with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor(count) as pool:
+        parts = [os.path.join(folder, str(number)) for number in range(count)]
+        for part in parts:
+            os.mkdir(part)
+        for number, (name, image) in enumerate(images):
+            Image.fromarray(image).save(os.path.join(parts[number % count], f"{name}.png"), compress_level=1)
+        checkStop()
+        check = getattr(STOP_LOCAL, "check", None)
+        answer = [line for lines in pool.map(lambda part: readFolder(part, check), parts) for line in lines]
     found = {}
-    for line in answer.splitlines():
+    for line in answer:
         parts = line.split("\t")
         if len(parts) != 4:
             continue
+        boxes = [[tuple(map(int, word.split(","))) for word in row.split(" ")] for row in parts[3].split("|") if row]
         if places:
-            found[parts[0]] = [[tuple(map(int, word.split(","))) for word in row.split(" ")] for row in parts[3].split("|") if row]
+            found[parts[0]] = boxes
             continue
         words = [word.rsplit("@", 1) for word in base64.b64decode(parts[2]).decode("utf-8", "replace").split(" ") if "@" in word]
+        if named:
+            boxes = [box for row in boxes for box in row]
+            found[parts[0]] = [(word, box) for (word, _), box in zip(words, boxes)] if len(words) == len(boxes) else []
+            continue
         found[parts[0]] = (float(parts[1].replace(",", ".")) if parts[1] else None,
                            [(word, float(centre)) for word, centre in words])
     return found
@@ -1735,6 +1759,64 @@ def readDiscAngle(gray, disc):
     return round(angle + measureTilt(cv2.cvtColor(levelled, cv2.COLOR_GRAY2RGB)), 2)
 
 
+DISC_WORD_LETTERS = 5        # a word this long, read the same at DISC_WORD_READS turns in one place, is no chance reading
+DISC_WORD_READS = 3
+DISC_WORD_AGREE = 1.0        # degrees between measured words that lie level together
+DISC_RIM = 0.88              # of the radius: print beyond it runs round the rim and is level nowhere
+
+
+def readDiscWords(gray, disc):
+    """Degrees that level a disc with only a few straight words on it, or None. Windows tells no angle for so little
+    text: the turns at which a word can be read say roughly how it lies, and there the line under the letters of
+    every word is measured."""
+    checkStop()
+    scale = min(2.0, 1000 / disc[2])
+    small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA)
+    x, y, radius = (value * scale for value in disc)
+    rows, columns = np.ogrid[:small.shape[0], :small.shape[1]]
+    distance = np.hypot(columns - x, rows - y) / radius
+    small[(distance > DISC_RIM) | (distance < 0.36)] = int(np.median(small[(distance > 0.4) & (distance < 0.8)]))
+
+    def read(turns):
+        """[(turn, its picture, the way back from it, word, box)], turned counter-clockwise."""
+        ways = {str(turn): cv2.getRotationMatrix2D((x, y), turn, 1) for turn in turns}
+        pictures = {name: cv2.warpAffine(small, way, small.shape[::-1], flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+                    for name, way in ways.items()}
+        return [(int(name), pictures[name], cv2.invertAffineTransform(ways[name]), word, box)
+                for name, words in recogniseText(pictures.items(), named=True).items() for word, box in words]
+
+    seen = [(turn, word, back @ (left + across / 2, top + down / 2, 1))
+            for turn, _, back, word, (left, top, across, down) in read(range(-180, 180, DISC_STEP))
+            if sum(sign.isalnum() for sign in word) >= DISC_WORD_LETTERS and isReadable(word)]
+    best, rough = [], 0
+    for turn, word, place in seen:
+        apart = [(other - turn + 180) % 360 - 180 for other, same, where in seen
+                 if same == word and np.hypot(*(where - place)) < radius * 0.05]
+        if len(apart) >= DISC_WORD_READS and max(apart) - min(apart) <= 45 and len(apart) * len(word) > len(best):
+            best, rough = apart * len(word), round(turn + float(np.mean(apart)))
+    if not best:
+        return None
+    lines = []  # (angle that levels it, word, line on the disc, letters)
+    for turn, picture, back, word, box in read(range(rough - 6, rough + 7)):
+        if sum(sign.isalnum() for sign in word) < 4:
+            continue
+        for (x0, y0, x1, y1), lean, _, letters in textRows(cv2.cvtColor(picture, cv2.COLOR_GRAY2RGB), [[box]]):
+            if abs(lean) <= 3:  # further off, the box round a leaning word holds its neighbours too
+                lines.append((turn + lean, word, [float(value) / scale for point in ((x0, y0, 1), (x1, y1, 1))
+                                                  for value in back @ point], letters))
+    lines.sort(key=lambda line: line[0])
+    agreeing = max(([line for line in lines if abs(line[0] - one[0]) <= DISC_WORD_AGREE] for one in lines),
+                   key=lambda group: sum(line[3] for line in group), default=[])
+    if len(agreeing) < DISC_WORD_READS:
+        return None
+    share = np.cumsum([line[3] for line in agreeing])
+    angle, word, line, _ = agreeing[int(np.searchsorted(share, share[-1] / 2))]
+    debugNote(f"straight words on the disc lean alike in {len(agreeing)} readings, {agreeing[0][0]:.2f} to {agreeing[-1][0]:.2f} "
+              f"degrees: {', '.join(sorted({line[1] for line in agreeing}))}")
+    levelBy(lambda: [(f"the word {word}", tuple(line))])
+    return round(float((angle + 180) % 360 - 180), 2)
+
+
 def readLogoAngle(gray, disc):
     """For a disc whose only readable print is a slanted title logo: the angle that levels it, or None.
     Noise reads as a different word at every turn; a real word comes out the same at many, so each
@@ -1742,6 +1824,10 @@ def readLogoAngle(gray, disc):
     checkStop()
     x, y, radius = disc
     edge = 0.1 * radius
+    rows, columns = np.ogrid[:gray.shape[0], :gray.shape[1]]
+    distance = np.hypot(columns - x, rows - y) / radius
+    gray = gray.copy()  # a word of the rim text comes back at many turns too, and says nothing
+    gray[distance > DISC_RIM] = int(np.median(gray[(distance > 0.4) & (distance < 0.8)]))
 
     def apart(a, b):
         return (a - b + 180) % 360 - 180
@@ -2514,8 +2600,8 @@ def logoMatches(gray, disc, work, angles, scales, centre=None, reach=None, drawi
         if centre is not None:
             allowed = np.hypot(mapColumns + side / 2 - centre[0] * ratio,
                                mapRows + side / 2 - centre[1] * ratio) < reach * ratio
-        for angle in angles:
-            checkStop()
+
+        def match(angle):
             matrix = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
             matrix[0, 2] += (side - width) / 2
             matrix[1, 2] += (side - height) / 2
@@ -2528,8 +2614,11 @@ def logoMatches(gray, disc, work, angles, scales, centre=None, reach=None, drawi
                 own * np.sqrt(np.maximum(crowd, 0)) + 1e-6)
             score = np.where(allowed & np.isfinite(score), score, -1)
             _, best, _, place = cv2.minMaxLoc(score)
-            found.append((float(best), angle, scale, (place[0] + side / 2) / ratio, (place[1] + side / 2) / ratio,
-                          drawing))
+            return (float(best), angle, scale, (place[0] + side / 2) / ratio, (place[1] + side / 2) / ratio, drawing)
+
+        checkStop()
+        with concurrent.futures.ThreadPoolExecutor(OCR_AT_ONCE) as pool:
+            found += pool.map(match, angles)
     return sorted(found, reverse=True)
 
 
@@ -2655,7 +2744,9 @@ def analyzeDisc(rgb, level, crop):
         if angle is None:
             angle, reader = readHubAngle(gray, fitDiscOutline(rgb, disc, fill)), "the print around the hole"
         if angle is None:
-            angle, reader = readLogoAngle(gray, disc), "the title logo"
+            angle, reader = readDiscWords(gray, fitDiscOutline(rgb, disc, fill)), "the straight words"
+        if angle is None:
+            angle, reader = readLogoAngle(gray, fitDiscOutline(rgb, disc, fill)), "the title logo"
         if angle is None:
             rows, columns = np.ogrid[:height, :width]
             inside = np.hypot(columns - disc[0], rows - disc[1]) < disc[2] * 0.8
