@@ -23,7 +23,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.62"
+VERSION = "0.07.63"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -1289,7 +1289,7 @@ def recogniseText(images, places=False):
 # PaddleOCR's PP-OCRv6 small text detector (Apache 2.0), run by OpenCV on this computer. It says where rows of text
 # lie on pages where Windows reads none; textRows then measures them as it measures any other row.
 
-AI_TEXT = False              # set for each run by the window's "AI text"
+AI_TEXT = False              # set for each run by the window's "with AI"
 AI_MODEL_URL = ("https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/"
                 "28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx")
 AI_MODEL_SHA256 = "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"
@@ -1469,7 +1469,7 @@ def textLean(rows, width):
 
 def textTurns(rgb):
     """What the rows of text say: [(name of the page, (lean, lines) or None)], one entry for a single page and two
-    for a spread. Text that lies on its side is read as well. With AI text on, the AI model is asked about the pages
+    for a spread. Text that lies on its side is read as well. With AI on, the model is asked about the pages
     where Windows reads no text to level by, and only about those."""
     told = askText(rgb, lambda images: recogniseText(images, places=True), ((0,), (1, 2, 3)))
     if AI_TEXT and not all(lean for _, lean in told):
@@ -4367,7 +4367,7 @@ def cropAutoCropBars(jobs, report, shouldStop, device=None, level=True, crop=Tru
     free, busy, done, abandoned = threading.Condition(), {}, [0], [False]
     started = time.perf_counter()
     with logPath.open("w", encoding="utf-8") as log:
-        log.write(f"{PRODUCT} v{VERSION}\nAuto-level: {level}  Crop: {crop}  Split: {split}  AI text: {aiText}\nImages: {len(jobs)}"
+        log.write(f"{PRODUCT} v{VERSION}\nAuto-level: {level}  Crop: {crop}  Split: {split}  With AI: {aiText}\nImages: {len(jobs)}"
                   f"  at once: {workers}\n{deviceLine}\n")
 
         def one(job):
@@ -4392,7 +4392,7 @@ def cropAutoCropBars(jobs, report, shouldStop, device=None, level=True, crop=Tru
                     with Image.open(source) as image:
                         record.note(f"{PRODUCT} v{VERSION}\n       {source}\n       {image.width}x{image.height}, "
                                     f"dpi {image.info.get('dpi')}, scan: {isScan(image)}\n       Auto-level: {level}"
-                                    f"  Crop: {crop}  Split: {split}  Replace: {destination == source}  Crop gaps: {cropGaps}  AI text: {aiText}"
+                                    f"  Crop: {crop}  Split: {split}  Replace: {destination == source}  Crop gaps: {cropGaps}  With AI: {aiText}"
                                     f"\n       {deviceLine}")
                     debugFile("original", source)
                 outcome = cropOneImage(source, destination, run, level, crop, split)
@@ -4671,16 +4671,21 @@ def runAutoCropBarsWindow(paths=()):
             self.debugBox.setToolTip("Save every step as a picture, with a log, in a folder named after the image, "
                                      "beside it")
             self.debugBox.setChecked(settings.get("debug", False))
-            self.aiBox = QCheckBox("AI text")
-            self.aiBox.setToolTip("Where Windows can't read any text to level by, let an AI model on this computer look "
-                                  "for it. Downloads 10 MB the first time; your pictures are never sent anywhere")
+            self.aiBox = QCheckBox("with AI")
+            self.aiBox.setToolTip("Straightens more scans: AI helps when Auto-level finds nothing to go by. "
+                                  "Downloads 10 MB the first time; your pictures never leave this computer")
             self.aiBox.setChecked(settings.get("aiText", False))
-            for box in (self.levelBox, self.aiBox, self.cropBox, self.gapsBox, self.splitBox, self.replaceBox, self.debugBox):
+            levelling = QHBoxLayout()  # close together, so it reads as one: Auto-level, with AI
+            levelling.setSpacing(8)
+            levelling.addWidget(self.levelBox)
+            levelling.addWidget(self.aiBox)
+            top.addLayout(levelling)
+            for box in (self.cropBox, self.gapsBox, self.splitBox, self.replaceBox, self.debugBox):
                 top.addWidget(box)
             for box in (self.levelBox, self.aiBox, self.cropBox, self.gapsBox, self.splitBox, self.debugBox):
                 box.toggled.connect(self.saveSettings)
-            self.levelBox.toggled.connect(self.aiBox.setEnabled)  # it only helps levelling
-            self.aiBox.setEnabled(self.levelBox.isChecked())
+            self.levelBox.toggled.connect(self.aiBox.setVisible)  # it is a part of levelling
+            self.aiBox.setVisible(self.levelBox.isChecked())
             self.aiBox.toggled.connect(self.fetchModel)
             top.addWidget(self.undoButton)
             top.addWidget(self.stopButton)
@@ -4729,7 +4734,7 @@ def runAutoCropBarsWindow(paths=()):
 
         def showDownload(self, percent):
             if not self.worker:
-                self.stage.setText(f"Downloading the AI model… {percent}%")
+                self.stage.setText(f"Downloading AI… {percent}%")
 
         def onDownloaded(self):
             error, self.download = self.download.error, None
@@ -4739,11 +4744,11 @@ def runAutoCropBarsWindow(paths=()):
                 self.fetchModel()  # ticked again meanwhile
             elif error:
                 self.aiBox.setChecked(False)
-                self.stage.setText("The AI model could not be downloaded. Check the internet connection, then tick AI text again.")
+                self.stage.setText("AI could not be downloaded. Check the internet connection, then try again.")
                 self.stage.setToolTip(str(error))
                 return
             else:
-                self.stage.setText("AI model ready. Drop images or folders here.")
+                self.stage.setText("AI is ready. Drop images or folders here.")
             if waiting:
                 self.start(waiting)
 
@@ -4768,7 +4773,7 @@ def runAutoCropBarsWindow(paths=()):
             for widget in (self.chooseButton, self.levelBox, self.cropBox, self.gapsBox, self.splitBox,
                            self.replaceBox, self.debugBox):
                 widget.setEnabled(not busy)
-            self.aiBox.setEnabled(not busy and self.levelBox.isChecked())
+            self.aiBox.setEnabled(not busy)
             self.undoButton.setEnabled(not busy and UndoBuffer().count() > 0)
             self.stopButton.setEnabled(busy)
             self.stopButton.setVisible(busy)
