@@ -23,7 +23,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.65"
+VERSION = "0.07.66"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -2822,7 +2822,7 @@ def findHubHole(gray):
             continue
         left, top, across, down, area = stats[label]
         x, y = centres[label]
-        if (abs(across - down) < 0.05 * across and abs(area / (np.pi * across * down / 4) - 1) < 0.08
+        if (abs(across - down) < 0.08 * across and abs(area / (np.pi * across * down / 4) - 1) < 0.08
                 and left > 0 and top > 0 and left + across < width and top + down < height
                 and 0.2 < across / min(width, height) < 0.6
                 and np.hypot(x - width / 2, y - height / 2) <= 0.1 * min(width, height)):
@@ -2830,6 +2830,7 @@ def findHubHole(gray):
     return None
 
 
+NUMBER_NEAR = 15        # degrees: letters read with the number shift its middle
 MATRIX_HOLE = 130       # px: the hole's radius a close-up is brought down to
 
 
@@ -2880,9 +2881,9 @@ def readMatrixAngle(gray, hole):
     for name, (_, words) in recogniseText([(name, item[3]) for name, item in pieces.items()]).items():
         start, width, scale, _ = pieces[name]
         clear += [(name[0], word, start + (centre / scale if name[0] == "o" else width - centre / scale))
-                  for word, centre in words if re.fullmatch(r"\d{4,}", word) and isReadable(word)]
+                  for text, centre in words for word in re.findall(r"\d{4,}", text) if isReadable(word)]
     for way, word, column in sorted(clear, key=lambda item: -len(item[1])):
-        same = [other for other in clear if other[:2] == (way, word) and abs(apart(*(np.degrees(c * perPixel) for c in (other[2], column)))) <= 3]
+        same = [other for other in clear if other[:2] == (way, word) and abs(apart(*(np.degrees(c * perPixel) for c in (other[2], column)))) <= NUMBER_NEAR]
         ends = printEnds(strip, column, around) if len(same) >= 2 else None
         if ends:
             debugNote(f"matrix close-up: the number is read clearly, {len(same)} times")
@@ -2958,7 +2959,7 @@ def findHubRing(gray):
     for outline in outlines:
         left, top, across, down = cv2.boundingRect(outline)
         if (cv2.pointPolygonTest(outline, (width / 2, height / 2), False) > 0
-                and abs(across - down) < 0.05 * across and 0.3 < across / min(width, height) < 0.6
+                and abs(across - down) < 0.08 * across and 0.3 < across / min(width, height) < 0.6
                 and abs(cv2.contourArea(outline) / (np.pi * across * down / 4) - 1) < 0.08
                 and left > 0 and top > 0 and left + across < width and top + down < height):
             return left + across / 2, top + down / 2, (across + down) / 4
