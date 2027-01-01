@@ -7,6 +7,7 @@ from PyQt6 import QtCore, QtGui, QtNetwork, QtWidgets
 
 from picard.plugin3.api import BaseAction, OptionsPage, ScriptParser
 
+from . import acoustid_browser
 from .current_artist_names import (
     _migrate_legacy_exceptions,
     normalize_album_artist_names,
@@ -921,6 +922,7 @@ class _BarcodeToolbarWatcher(QtCore.QObject):
 
 
 def disable():
+    acoustid_browser.stop()
     global _BARCODE_TOOLBAR_ACTION, _BARCODE_TOOLBAR_WATCHER, _LOOKUP_API
 
     api = _LOOKUP_API
@@ -1126,5 +1128,6 @@ def enable(api):
     global _LOOKUP_API, _BARCODE_TOOLBAR_WATCHER
     _LOOKUP_API = api
     api.register_tools_menu_action(BarcodeLookupToolsAction)
+    api.register_album_action(acoustid_browser.CheckAcoustIDs)
     _BARCODE_TOOLBAR_WATCHER = _BarcodeToolbarWatcher(api)
     _install_barcode_lookup_button(api)
