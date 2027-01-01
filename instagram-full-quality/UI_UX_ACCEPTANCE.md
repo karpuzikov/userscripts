@@ -35,3 +35,7 @@ Target: the userscript's media overlay controls and native image context menu on
 - [UXDT Accessibility](https://www.uxdt.nic.in/guidelines/understanding-ux/accessibility/): operable input methods, keyboard navigation, visible focus, simple predictable behavior.
 - [UXDT Accessibility Testing Checklist](https://www.uxdt.nic.in/guidelines/ux-design-guidelines/accessibility-testing-checklist/): keyboard operability, focus, manual browser/device validation.
 - [UXDT WCAG](https://www.uxdt.nic.in/guidelines/technical-considerations/wcag-web-content-accessibility-guidelines/): semantic controls and keyboard accessibility.
+
+## v4.4.7
+- The empty cover over post pictures (`._aagv + .xtijo5x`) is click-through, so right-click reaches the image.
+- Live post page, logged out, CSS rule injected: the image is the top element and `contextmenu` is not cancelled.
