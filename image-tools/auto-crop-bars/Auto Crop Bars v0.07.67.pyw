@@ -23,7 +23,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.66"
+VERSION = "0.07.67"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -3156,6 +3156,29 @@ def leaningSides(rgb, background):
     return (0.0, skew) if EDGE_MIN_SKEW <= abs(skew) < EDGE_MAX_SKEW else None
 
 
+PALE_STEP = 1.5          # brightness levels paper stands above a white lid
+
+
+def paleItem(rgb):
+    """Mask of one rectangle of paper only a little lighter than the scanner lid, or None."""
+    gray = cv2.GaussianBlur(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32), (0, 0), 3)
+    lid = np.median(gray)  # the lid takes up most of the picture
+    mask = cv2.morphologyEx((gray > lid + PALE_STEP).astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    if count < 2:
+        return None
+    biggest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    left, top, across, down, area = stats[biggest]
+    item = (labels == biggest).astype(np.uint8)
+    contours, _ = cv2.findContours(item, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    hull = cv2.convexHull(np.vstack(contours))  # dark print inside and at the edges belongs to it
+    solid = cv2.contourArea(hull) / np.prod(cv2.minAreaRect(hull)[1])
+    if solid < 0.95 or not 0.1 < across * down / gray.size < 0.5:
+        return None
+    cv2.fillConvexPoly(item, hull, 1)
+    return item * 255
+
+
 def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     """Returns (angle, straightened width, height, (left, top, right, bottom) inside the straightened image,
     paper colour or None, skew). lidless: what looked like a lid turned out to be print."""
@@ -3252,6 +3275,16 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     if tight:
         return cutTight(angle)
     debugNote(f"turn applied to the whole picture: {angle}, skew {skew}")
+    if background and scanned and crop and not skew and not any(sideCut(side, background) for side in fourSides(work)):
+        pale = paleItem(rgb)
+        if pale is not None:
+            paper = lidColour(background)
+            turned = straightenImage(np.dstack([pale] * 3), angle, (1, 1, 1)) if angle else pale[..., None]
+            left, top, across, down = cv2.boundingRect((turned[..., 0] > 127).astype(np.uint8))
+            debugNote("paper only a little lighter than the lid: cut to its edges")
+            turnedWidth, turnedHeight = straightSize(width, height, angle, paper)
+            return (angle, turnedWidth, turnedHeight, (left, top, left + across, top + down),
+                    paper, 0.0)
     if (background and (angle or skew) and keepsWhole(angle, None, skew)
             and max(sideCut(side, background) for side in fourSides(work)) <= SCAN_MARGIN):
         debugNote("only a sliver of white around the picture: handled as having no lid")
