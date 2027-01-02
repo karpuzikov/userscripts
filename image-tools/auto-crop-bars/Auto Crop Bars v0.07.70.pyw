@@ -23,7 +23,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.69"
+VERSION = "0.07.70"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -1434,7 +1434,7 @@ def isReadable(word):
         return False
     if re.search("q(?!u)", word):  # no word of any language: Cyrillic seen upside down reads like that
         return False
-    return bool(re.fullmatch(r"\d{4,}|[A-Z]{3,}|[A-Z]?[a-z]{2,}", word))
+    return bool(re.fullmatch(r"\d{4,}|[A-Z]{3,}|[A-Z]?[a-z]{2,}|[A-Z]{2,}\d{2,}[-–—]\d{2,}", word))
 
 
 TEXT_LETTERS = 8         # letters standing on straight rows before text is believed
@@ -1822,7 +1822,7 @@ def readDiscWords(gray, disc):
         return [(int(name), pictures[name], cv2.invertAffineTransform(ways[name]), word, box)
                 for name, words in recogniseText(pictures.items(), named=True).items() for word, box in words]
 
-    seen = [(turn, word, back @ (left + across / 2, top + down / 2, 1))
+    seen = [(turn, re.sub("[–—]", "-", word), back @ (left + across / 2, top + down / 2, 1))
             for turn, _, back, word, (left, top, across, down) in read(range(-180, 180, DISC_STEP))
             if sum(sign.isalnum() for sign in word) >= DISC_WORD_LETTERS and isReadable(word)]
     best, rough = [], 0
@@ -3179,6 +3179,35 @@ def paleItem(rgb):
     return item * 255
 
 
+VOID_MAX = 8             # brightness: the black a scanner's software fills the corners of a turned scan with
+VOID_LID_SHARE = 0.9     # of what lies beside it must be white lid: black print has print beside it
+
+
+def voidFill(rgb):
+    """The picture with the black fill around a turned scan painted as the white lid beside it: its edge is neither
+    the lid's nor the paper's. The same picture when there is none."""
+    black = (rgb.max(2) <= VOID_MAX).astype(np.uint8)
+    if not (black[0].any() or black[-1].any() or black[:, 0].any() or black[:, -1].any()):
+        return rgb
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(black)
+    height, width = black.shape
+    painted = rgb
+    for index in range(1, count):
+        left, top, across, down, _ = stats[index]
+        if not (left == 0 or top == 0 or left + across == width or top + down == height):
+            continue
+        window = np.s_[max(0, top - 6):top + down + 6, max(0, left - 6):left + across + 6]
+        part = (labels[window] == index).astype(np.uint8)
+        # past the soft pixels of the fill's own edge
+        inner, outer = (cv2.dilate(part, np.ones((size, size), np.uint8)) for size in (5, 11))
+        beside = rgb[window][(outer > 0) & (inner == 0)].astype(np.int16)
+        lid = beside[(beside.min(1) > 225) & (beside.max(1) - beside.min(1) < 25)] if len(beside) else beside
+        if len(lid) and len(lid) >= VOID_LID_SHARE * len(beside):
+            painted = rgb.copy() if painted is rgb else painted
+            painted[window][inner > 0] = np.median(lid, axis=0)
+    return painted
+
+
 def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     """Returns (angle, straightened width, height, (left, top, right, bottom) inside the straightened image,
     paper colour or None, skew). lidless: what looked like a lid turned out to be print."""
@@ -3186,6 +3215,8 @@ def analyzeImage(rgb, scanned=False, level=True, crop=True, lidless=False):
     STOP_LOCAL.wideLid = False
     STOP_LOCAL.tight = False
     STOP_LOCAL.guide = None
+    if scanned:
+        rgb = voidFill(rgb)
     found = analyzeDisc(rgb, level, crop) or level and analyzeCloseUp(rgb)
     if found and not crop:
         found = (found[0], found[1], found[2], (0, 0, found[1], found[2]), *found[4:])
@@ -3461,8 +3492,15 @@ def splitItems(pixels):
             if other != index:
                 near = cv2.dilate(mask[inside[1]:inside[3], inside[0]:inside[2]], np.ones((9, 9), np.uint8))
                 piece[(near > 0) & (masks[index][inside[1]:inside[3], inside[0]:inside[2]] == 0)] = fill
-        piece = cv2.copyMakeBorder(piece, inside[1] - top, bottom - inside[3], inside[0] - left, right - inside[2],
-                                   cv2.BORDER_CONSTANT, value=fill)
+        pads = inside[1] - top, bottom - inside[3], inside[0] - left, right - inside[2]
+        if any(pads):  # the margin past the scan's border continues the lid there: a flat colour would end in an edge
+            grown = cv2.copyMakeBorder(piece, *pads, cv2.BORDER_REPLICATE)
+            beyond = np.ones(grown.shape[:2], bool)
+            beyond[pads[0]:pads[0] + piece.shape[0], pads[2]:pads[2] + piece.shape[1]] = False
+            apart = np.abs(grown.astype(np.int16) - np.array(fill, np.int16))
+            beyond &= (apart if apart.ndim == 2 else apart.max(2)) > PAPER_TOLERANCE  # where the item meets the border
+            grown[beyond] = fill
+            piece = grown
         pieces.append(piece)
     return pieces
 
