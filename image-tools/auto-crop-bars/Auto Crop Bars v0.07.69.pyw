@@ -23,7 +23,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.68"
+VERSION = "0.07.69"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -3491,7 +3491,7 @@ def collectAutoCropBarsImages(sourceFolder):
                                for part in path.relative_to(sourceFolder).parts[:-1])), key=lambda path: str(path).lower())
 
 
-def planAutoCropBarsJobs(paths, replace, crop=True, level=True):
+def planAutoCropBarsJobs(paths, replace, crop=True, level=True, format=""):
     """(source, destination, label) for every image in the dropped files and folders."""
     jobs = {}
     suffix = findResultSuffix(level, crop)
@@ -3503,6 +3503,15 @@ def planAutoCropBarsJobs(paths, replace, crop=True, level=True):
         elif path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS:
             beside = path.with_name(path.stem + suffix + path.suffix)
             jobs[path] = (path if replace else beside, path.name)
+    if format:
+        taken = set()
+        for source, (destination, label) in jobs.items():
+            target = destination.with_suffix(format)
+            # two pictures of one name, or another file already there: keep the old type in the name
+            if str(target).lower() in taken or replace and target != source and target.exists():
+                target = destination.with_name(f"{destination.stem}_{source.suffix[1:].lower()}{format}")
+            taken.add(str(target).lower())
+            jobs[source] = (target, label)
     return [(source, destination, label) for source, (destination, label) in jobs.items()]
 
 
@@ -3621,6 +3630,9 @@ def saveCroppedImage(image, destination, original):
         exif[0x0112] = 1  # pixels are already rotated upright
         options["exif"] = exif.tobytes()
     suffix = destination.suffix.lower()
+    if image.mode == "CMYK" and suffix in {".png", ".webp"}:  # neither holds CMYK, nor its colour profile
+        image = image.convert("RGB")
+        options.pop("icc_profile", None)
     if suffix in {".jpg", ".jpeg", ".jpe"}:
         image = image.convert("RGB") if image.mode not in {"RGB", "L"} else image
         # saving is a second compression: the original's own settings would lose detail again
@@ -4484,6 +4496,10 @@ def cropOneImage(source, destination, run, level=True, crop=True, split=False):
             pieces = [Image.fromarray(piece) for piece in splitItems(np.asarray(whole))]
         if not pieces:
             result, box = processImage(upright, scanned, level, crop)
+            # a replaced or converted picture has the chosen type even when nothing else about it changes
+            converted = destination.suffix.lower() != source.suffix.lower()
+            if result is None and converted:
+                result, box = upright, (0, 0, *upright.size)
             if result is None:
                 if destination != source and destination.parent != source.parent:
                     UndoBuffer().write(run, destination, lambda partial: shutil.copy2(source, partial))
@@ -4494,6 +4510,8 @@ def cropOneImage(source, destination, run, level=True, crop=True, split=False):
     if not pieces:
         UndoBuffer().write(run, destination, lambda partial: saveCroppedImage(result, partial, original))
         debugFile("result", destination)
+        if destination != source and destination.parent == source.parent and destination.stem == source.stem:
+            UndoBuffer().remove(run, source)  # Replace with another type
         return box
     # several items: name_1, name_2 ... (on top of the _Cropped / _Leveled / _Split the plain result would get)
     boxes = []
@@ -4505,7 +4523,7 @@ def cropOneImage(source, destination, run, level=True, crop=True, split=False):
         UndoBuffer().write(run, target, lambda partial: saveCroppedImage(result, partial, original))
         debugFile(f"result of item {number}", target)
         boxes.append(box)
-    if destination == source:  # Replace: the parts take the original's place
+    if destination.parent == source.parent and destination.with_suffix("") == source.with_suffix(""):  # Replace: the parts take the original's place
         UndoBuffer().remove(run, source)
     return boxes
 
@@ -4636,6 +4654,11 @@ QPushButton:disabled { color: #848E9C; border-color: #2B3139; }
 QPushButton#primary { background: #C6F432; border-color: #C6F432; color: #181A20; padding: 0 24px; }
 QPushButton#primary:hover, QPushButton#primary:pressed { background: #A9D61C; border-color: #A9D61C; }
 QPushButton#primary:disabled { background: #2F3A14; border-color: #2F3A14; color: #848E9C; }
+QComboBox { background: #1E2329; border: 1px solid #474D57; border-radius: 6px; padding: 0 10px; min-height: 30px; }
+QComboBox:hover { border-color: #848E9C; }
+QComboBox:focus { border-color: #3B82F6; }
+QComboBox:disabled { color: #848E9C; border-color: #2B3139; }
+QComboBox QAbstractItemView { background: #1E2329; border: 1px solid #474D57; selection-background-color: #2B3139; }
 QToolButton { background: transparent; border: none; border-radius: 6px; padding: 6px; }
 QToolButton:hover { background: #2B3139; }
 QToolButton:focus { background: #2B3139; }
@@ -4665,7 +4688,7 @@ def runAutoCropBarsWindow(paths=()):
     from PySide6.QtCore import QByteArray, Qt, QThread, QUrl, Signal
     from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap, QPolygonF
     from PySide6.QtCore import QPointF, QRectF
-    from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
+    from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
                                    QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QToolButton, QVBoxLayout,
                                    QWidget)
 
@@ -4779,8 +4802,8 @@ def runAutoCropBarsWindow(paths=()):
             super().__init__()
             self.setWindowTitle(f"{PRODUCT} v{VERSION} - Under construction ⚠️")
             self.setWindowIcon(appIcon())
-            self.resize(1200, 560)
-            self.setMinimumSize(1200, 420)  # the whole top row fits, Stop included
+            self.resize(1240, 560)
+            self.setMinimumSize(1240, 420)  # the whole top row fits, Stop included
             self.setAcceptDrops(True)
             self.worker = None
             self.download, self.waiting = None, None
@@ -4849,6 +4872,15 @@ def runAutoCropBarsWindow(paths=()):
             self.levelBox.toggled.connect(self.aiBox.setVisible)  # it is a part of levelling
             self.aiBox.setVisible(self.levelBox.isChecked())
             self.aiBox.toggled.connect(self.fetchModel)
+            self.formatBox = QComboBox()
+            for name, value in (("Same format", ""), ("JPG", ".jpg"), ("PNG", ".png"), ("TIFF", ".tif"),
+                                ("WebP", ".webp")):
+                self.formatBox.addItem(name, value)
+            self.formatBox.setCurrentIndex(max(0, self.formatBox.findData(settings.get("format", ""))))
+            self.formatBox.setToolTip("File type of the results")
+            self.formatBox.setAccessibleName("Output format")
+            self.formatBox.currentIndexChanged.connect(self.saveSettings)
+            top.addWidget(self.formatBox)
             top.addWidget(self.undoButton)
             top.addWidget(self.stopButton)
             top.addWidget(self.chooseButton)
@@ -4877,8 +4909,11 @@ def runAutoCropBarsWindow(paths=()):
             self.activity.setPlaceholderText("Cropped files appear here")
             layout.addWidget(self.activity, 1)
             self.setStyleSheet(STYLESHEET)
-            self.undoButton.setEnabled(UndoBuffer().count() > 0)
+            self.showUndo(True)
             self.fetchModel()
+
+        def showUndo(self, idle):
+            self.undoButton.setVisible(idle and UndoBuffer().count() > 0)
 
         def fetchModel(self):
             """Downloads the AI model when it is wanted and not here yet."""
@@ -4929,14 +4964,16 @@ def runAutoCropBarsWindow(paths=()):
         def saveSettings(self):
             writeSettings({"level": self.levelBox.isChecked(), "crop": self.cropBox.isChecked(),
                            "split": self.splitBox.isChecked(), "debug": self.debugBox.isChecked(),
-                           "gaps": self.gapsBox.isChecked(), "aiText": self.aiBox.isChecked()})
+                           "gaps": self.gapsBox.isChecked(), "aiText": self.aiBox.isChecked(),
+                           "format": self.formatBox.currentData()})
 
         def setBusy(self, busy):
             for widget in (self.chooseButton, self.levelBox, self.cropBox, self.gapsBox, self.splitBox,
-                           self.replaceBox, self.debugBox):
+                           self.replaceBox, self.debugBox, self.formatBox):
                 widget.setEnabled(not busy)
             self.aiBox.setEnabled(not busy)
-            self.undoButton.setEnabled(not busy and UndoBuffer().count() > 0)
+            self.showUndo(not busy)
+            self.chooseButton.setVisible(not busy)  # Stop takes its place
             self.stopButton.setEnabled(busy)
             self.stopButton.setVisible(busy)
 
@@ -4949,7 +4986,7 @@ def runAutoCropBarsWindow(paths=()):
             if not level and not crop and not split:
                 self.stage.setText("Check Auto-level, Crop or Split first.")
                 return
-            jobs = planAutoCropBarsJobs(paths, replace, crop, level)
+            jobs = planAutoCropBarsJobs(paths, replace, crop, level, self.formatBox.currentData())
             if not jobs:
                 self.stage.setText("No images found.")
                 return
@@ -4987,7 +5024,7 @@ def runAutoCropBarsWindow(paths=()):
                 self.activity.appendPlainText(f"NOT UNDONE {path}  {error}" if error else f"UNDONE     {path}")
             self.stage.setText(f"Undid {len(results) - failed} file(s)" + (f", {failed} not undone." if failed else "."))
             self.numbers.setVisible(False)
-            self.undoButton.setEnabled(UndoBuffer().count() > 0)
+            self.showUndo(True)
 
         def showDevice(self, line):
             self.device.setText("GPU" if line.split(" -> ")[-1].startswith("using GPU") else "CPU")
