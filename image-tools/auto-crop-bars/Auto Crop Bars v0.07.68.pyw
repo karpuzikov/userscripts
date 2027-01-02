@@ -23,7 +23,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.07.67"
+VERSION = "0.07.68"
 PRODUCT = "Auto Crop Bars"
 OUTPUT_SUFFIX = "_Cropped"       # C:\Scans -> C:\Scans_Cropped
 LEVEL_SUFFIX = "_Leveled"        # when Crop is off
@@ -2694,7 +2694,7 @@ def refineDiscAngle(rgb, disc, angle):
         inner = cv2.warpAffine(rgb, matrix, (2 * reach, 2 * reach), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
         inner[np.hypot(columns - reach, rows - reach) > reach] = 128
         rest = measureTilt(inner)
-        if not rest or abs(rest) > 1.5:
+        if not rest or abs(rest) > DISC_NEAR_UPRIGHT:
             break
         angle = round(angle + rest, 2)
     return angle
